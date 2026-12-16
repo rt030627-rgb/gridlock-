@@ -1,0 +1,211 @@
+"""gridlock CLI: snap, pixelize, bench, serve (M2), sheet (M3). Exit codes per §6.3."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+EXIT_OK = 0
+EXIT_INPUT = 2
+EXIT_GRID = 3
+EXIT_GATE = 4
+EXIT_INTERNAL = 5
+
+
+def _emit_report(report: dict, out: str | None) -> None:
+    text = json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True)
+    if out:
+        Path(out).write_text(text + "\n", encoding="utf-8")
+    else:
+        print(text)
+
+
+def cmd_snap(args) -> int:
+    from .preprocess import InputError, load_rgba
+    from .pipeline import run_stage_a
+    from .png_io import encode_indexed_png
+
+    try:
+        rgba = load_rgba(args.input)
+    except InputError as e:
+        print(f"error: {e.code}: {e}", file=sys.stderr)
+        return EXIT_INPUT
+    except Exception as e:  # unreadable file
+        print(f"error: E_INPUT_FORMAT: {e}", file=sys.stderr)
+        return EXIT_INPUT
+
+    params = {}
+    if getattr(args, "w_e", None) is not None:
+        params["w_e"] = args.w_e
+    if getattr(args, "w_w", None) is not None:
+        params["w_w"] = args.w_w
+    if getattr(args, "lambda_cell", None) is not None:
+        params["lambda_cell"] = args.lambda_cell
+    res = run_stage_a(
+        rgba, params, mode="snap",
+        outline_mode=args.outline or "none",
+        outline_index=getattr(args, "outline_index", None),
+        dither=bool(getattr(args, "dither", False)),
+        palette_size=getattr(args, "palette_size", None),
+    )
+    if res.grid.ambiguous or res.report.warnings.count("bg_needs_hitl") > 0:
+        # still produce output but signal low confidence
+        rc = EXIT_GRID
+    else:
+        rc = EXIT_OK
+    if args.output:
+        out_png = args.output
+    else:
+        out_png = str(Path(args.input).with_suffix("")) + ".snap.png"
+    data = encode_indexed_png(
+        res.idx.shape[1], res.idx.shape[0],
+        [tuple(int(v) for v in c) for c in res.palette.rgb],
+        res.idx.tobytes(), deterministic=bool(args.deterministic_png),
+    )
+    Path(out_png).write_bytes(data)
+    if args.report:
+        _emit_report(res.report.to_dict(), args.report)
+    return rc
+
+
+def cmd_pixelize(args) -> int:
+    from .preprocess import InputError, load_rgba
+    from .pipeline import run_stage_a
+    from .png_io import encode_indexed_png
+
+    try:
+        rgba = load_rgba(args.input)
+    except InputError as e:
+        print(f"error: {e.code}: {e}", file=sys.stderr)
+        return EXIT_INPUT
+    res = run_stage_a(
+        rgba, mode="pixelize", target_size=args.size,
+        palette_size=getattr(args, "palette_size", None),
+        outline_mode=getattr(args, "outline", None) or "none",
+    )
+    out_png = args.output or (str(Path(args.input).with_suffix("")) + ".pixelize.png")
+    Path(out_png).write_bytes(
+        encode_indexed_png(
+            res.idx.shape[1], res.idx.shape[0],
+            [tuple(int(v) for v in c) for c in res.palette.rgb],
+            res.idx.tobytes(), deterministic=bool(args.deterministic_png),
+        )
+    )
+    if args.report:
+        _emit_report(res.report.to_dict(), args.report)
+    return EXIT_OK
+
+
+def cmd_bench(args) -> int:
+    from .bench.generator import CORRUPTIONS, build_originals, corrupt
+    from .bench.metrics import index_accuracy, grid_exact, summarize
+    from .pipeline import run_stage_a
+
+    originals = build_originals()
+    if args.split:
+        originals = [o for o in originals if o.split == args.split]
+    cats = [c for c in CORRUPTIONS if (args.corruption is None or c in args.corruption)]
+    results = []
+    for o in originals:
+        for cat in cats:
+            im, meta = corrupt(o, cat, k=args.scale, seed=args.seed)
+            rgba = __import__("numpy").asarray(im.convert("RGBA")).copy()
+            try:
+                r = run_stage_a(rgba, palette_size=args.palette_size)
+            except Exception as e:  # record and continue
+                results.append({"name": o.name, "category": cat, "accuracy": 0.0,
+                                "grid_exact": False, "error": str(e)})
+                continue
+            truth = __import__("numpy").frombuffer(o.index_grid, dtype="uint8").reshape(o.logical_h, o.logical_w)
+            acc = index_accuracy(r.idx, [tuple(int(v) for v in c) for c in r.palette.rgb], truth, o.palette)
+            results.append({
+                "name": o.name, "category": cat, "accuracy": round(float(acc), 4),
+                "grid_exact": bool(grid_exact(
+                    {"logical_w": r.idx.shape[1], "logical_h": r.idx.shape[0], "pitch_x": r.grid.pitch_x},
+                    {"logical_w": o.logical_w, "logical_h": o.logical_h, "scale": meta["scale"]},
+                )),
+            })
+    summary = summarize(results)
+    payload = {"split": args.split or "all", "n": len(results), "summary": summary, "results": results}
+    out = args.out or "reports/bench.json"
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
+    Path(out).write_text(json.dumps(payload, ensure_ascii=False, indent=2))
+    print(json.dumps(summary["overall"], ensure_ascii=False))
+    return EXIT_OK
+
+
+def cmd_serve(args) -> int:  # M2
+    from .server.app import serve
+
+    return serve(port=args.port, no_browser=args.no_browser, project_dir=args.project)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="gridlock")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("snap", help="restore a pixel-art grid from a corrupted/upscaled image")
+    s.add_argument("input")
+    s.add_argument("-o", "--output")
+    s.add_argument("--report")
+    s.add_argument("--palette-size", type=int)
+    s.add_argument("--outline", choices=["none", "auto", "preset"], default="none")
+    s.add_argument("--outline-index", type=int)
+    s.add_argument("--dither", action="store_true")
+    s.add_argument("--deterministic-png", action="store_true")
+    s.add_argument("--w-e", type=float)
+    s.add_argument("--w-w", type=float)
+    s.add_argument("--lambda-cell", type=float)
+    s.set_defaults(func=cmd_snap)
+
+    px = sub.add_parser("pixelize", help="pixelize a continuous-tone image to a target size")
+    px.add_argument("input")
+    px.add_argument("--size", type=int, default=32)
+    px.add_argument("-o", "--output")
+    px.add_argument("--report")
+    px.add_argument("--palette-size", type=int)
+    px.add_argument("--outline", choices=["none", "auto", "preset"], default="none")
+    px.add_argument("--deterministic-png", action="store_true")
+    px.set_defaults(func=cmd_pixelize)
+
+    b = sub.add_parser("bench", help="run the P0 benchmark")
+    b.add_argument("--split", choices=["calibration", "evaluation"])
+    b.add_argument("--corruption", nargs="*")
+    b.add_argument("--scale", type=int, default=6)
+    b.add_argument("--seed", type=int, default=7)
+    b.add_argument("--palette-size", type=int, default=16)
+    b.add_argument("--out", default="reports/bench.json")
+    b.set_defaults(func=cmd_bench)
+
+    sv = sub.add_parser("serve", help="local cockpit web server (M2)")
+    sv.add_argument("--port", type=int, default=0)
+    sv.add_argument("--no-browser", action="store_true")
+    sv.add_argument("--project")
+    sv.set_defaults(func=cmd_serve)
+
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    parser = build_parser()
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as e:
+        return EXIT_INPUT if e.code != 0 else EXIT_OK
+    try:
+        return int(args.func(args) or 0)
+    except KeyboardInterrupt:
+        return EXIT_INTERNAL
+    except SystemExit as e:
+        return int(e.code or 0)
+    except Exception as e:
+        print(f"error: E_INTERNAL: {e}", file=sys.stderr)
+        return EXIT_INTERNAL
+
+
+if __name__ == "__main__":
+    sys.exit(main())

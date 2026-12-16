@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GridLock Cockpit</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header>
+  <h1>GridLock</h1>
+  <span id="status" class="muted">세션 교환 중…</span>
+</header>
+<main>
+  <section id="candidates" class="panel">
+    <h2>후보 3종</h2>
+    <div class="row" id="candidate-grid"></div>
+  </section>
+  <section class="panel">
+    <h2>캔버스</h2>
+    <canvas id="canvas" width="512" height="512"></canvas>
+    <div class="row">
+      <label>위상 보정 <input id="phase" type="range" min="-6" max="6" step="0.25" value="0"></label>
+      <label><input id="overlay" type="checkbox"> 진단 오버레이</label>
+    </div>
+  </section>
+  <section class="panel">
+    <h2>팔레트</h2>
+    <div id="palette" class="palette"></div>
+    <div class="row">
+      <button id="swap">팔레트 스왑</button>
+      <button id="mask-toggle">보호 마스크</button>
+      <button id="undo">Undo</button>
+      <button id="redo">Redo</button>
+    </div>
+  </section>
+</main>
+<script src="/js/app.js"></script>
+</body>
+</html>

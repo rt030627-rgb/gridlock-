@@ -1,0 +1,157 @@
+"""Stage A pipeline: A0 -> A1 -> A2 -> A3 -> A4 -> A5, deterministic end to end."""
+
+from __future__ import annotations
+
+import hashlib
+import time
+from dataclasses import dataclass, field, asdict
+from typing import Any
+
+import numpy as np
+
+from . import TOOL_VERSION
+from .grid_recover import cell_edges, recover_grid
+from .palette import PaletteResult, assign_indices, build_palette
+from .png_io import semantic_digest
+from .preprocess import A0Result, step_a0
+from .sampler import CellSample, sample_cells
+from .schemas import DEFAULT_PARAMS, DiagnosticReport
+from .topology import apply_outline, apply_outline_to_grid, clean_topology
+
+
+@dataclass
+class StageAResult:
+    idx: np.ndarray              # (rows, cols) uint8, 0 = transparent
+    palette: PaletteResult
+    report: DiagnosticReport
+    a0: A0Result | None = None
+    grid: Any = None
+    sample: CellSample | None = None
+
+
+def _config_hash(params: dict) -> str:
+    import json
+
+    return hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def run_stage_a(
+    rgba: np.ndarray,
+    params: dict[str, Any] | None = None,
+    *,
+    mode: str = "snap",
+    target_size: int | None = None,
+    outline_mode: str = "none",
+    outline_index: int | None = None,
+    dither: bool = False,
+    palette_size: int | None = None,
+) -> StageAResult:
+    p = dict(DEFAULT_PARAMS)
+    if params:
+        p.update(params)
+    if palette_size is not None:
+        p["palette_size"] = palette_size
+    timings: dict[str, float] = {}
+    warnings: list[str] = []
+    t0 = time.perf_counter()
+
+    # A0
+    a0 = step_a0(rgba, tau_bg=p["tau_bg"], alpha_threshold=p["alpha_threshold"], warnings_out=warnings)
+    timings["a0_ms"] = (time.perf_counter() - t0) * 1000
+
+    if a0.bg_mode == "needs_hitl" and mode == "snap":
+        warnings.append("bg_needs_hitl")
+    if a0.bg_mode == "solid":
+        # a solid background found by flood fill is only trusted when the resulting
+        # foreground stays small — otherwise the key ate the whole subject
+        if a0.fg.mean() > 0.6:
+            warnings.append("bg_low_confidence")
+            a0.bg_mode = "needs_hitl"
+
+    # A1
+    t1 = time.perf_counter()
+    grid = recover_grid(
+        rgba, a0.fg, w_alpha=p["w_alpha"], w_e=p["w_e"], w_w=p["w_w"],
+        lambda_cell=p["lambda_cell"],
+    )
+    timings["a1_ms"] = (time.perf_counter() - t1) * 1000
+
+    if mode == "pixelize" and target_size:
+        # uniform grid of target_size over the bbox
+        ys, xs = np.nonzero(a0.fg)
+        h, w = rgba.shape[:2]
+        k = max(w, h) / float(target_size)
+        grid.pitch_x = grid.pitch_y = k
+        grid.cols = target_size
+        grid.rows = target_size
+        grid.phase_x = grid.phase_y = 0.0
+
+    edges_x = cell_edges(grid.phase_x, grid.pitch_x, grid.cols, rgba.shape[1])
+    edges_y = cell_edges(grid.phase_y, grid.pitch_y, grid.rows, rgba.shape[0])
+
+    # A2
+    t2 = time.perf_counter()
+    sample = sample_cells(
+        rgba, a0.fg, edges_x, edges_y,
+        alpha_core=p["alpha_core_ratio"], alpha_bg=p["alpha_bg_ratio"],
+    )
+    timings["a2_ms"] = (time.perf_counter() - t2) * 1000
+
+    # A3
+    t3 = time.perf_counter()
+    weights = np.where(sample.opaque, sample.alpha_ratio, 0.0)
+    pal = build_palette(
+        sample.ok, weights,
+        palette_size=p["palette_size"], seed=p["k_seed"],
+        merge_delta_e=p["merge_delta_e"],
+    )
+    idx = assign_indices(sample.ok, sample.opaque, pal)
+    timings["a3_ms"] = (time.perf_counter() - t3) * 1000
+
+    if dither:
+        from .palette import apply_bayer_dither
+
+        idx = apply_bayer_dither(idx, sample.ok, pal)
+    if palette_size is not None and pal.k > palette_size:
+        warnings.append("palette_over_limit")
+
+    # A4
+    t4 = time.perf_counter()
+    fixes: list = []
+    idx = clean_topology(idx, pal.oklab, max_rounds=3, fixes_log=fixes)
+    timings["a4_ms"] = (time.perf_counter() - t4) * 1000
+
+    # A5
+    t5 = time.perf_counter()
+    if outline_mode != "none":
+        mapping, _st = apply_outline(
+            idx, pal.oklab, mode=("preset" if outline_index else "auto"),
+            outline_index=outline_index, warnings=warnings,
+        )
+        idx = apply_outline_to_grid(idx, mapping, outline_mode)
+    timings["a5_ms"] = (time.perf_counter() - t5) * 1000
+
+    # digest over the logical grid
+    pal_rgb = [(int(r), int(g), int(b)) for r, g, b in pal.rgb]
+    digest = semantic_digest(idx.shape[1], idx.shape[0], pal_rgb, idx.tobytes())
+
+    report = DiagnosticReport(
+        tool_version=TOOL_VERSION,
+        revision=1,
+        config_hash=_config_hash(p),
+        bg_mode=a0.bg_mode,
+        bg_confidence=a0.bg_confidence,
+        grid_candidates=grid.candidates,
+        grid_score_uniform=grid.score_uniform,
+        grid_score_dp=grid.score_dp,
+        grid_chosen={"pitch_x": grid.pitch_x, "pitch_y": grid.pitch_y,
+                     "cols": grid.cols, "rows": grid.rows},
+        phase_x=grid.phase_x,
+        phase_y=grid.phase_y,
+        palette_hex=pal.hexes,
+        semantic_digest=digest,
+        warnings=warnings + grid.warnings,
+        topology_fixes=fixes[:200],
+        timings_ms={k: round(v, 2) for k, v in timings.items()},
+    )
+    return StageAResult(idx, pal, report, a0, grid, sample)

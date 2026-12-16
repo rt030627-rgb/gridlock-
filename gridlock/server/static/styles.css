@@ -1,0 +1,19 @@
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, -apple-system, "Noto Sans KR", sans-serif; background: #14161a; color: #e8eaed; }
+header { display: flex; gap: 12px; align-items: baseline; padding: 12px 16px; border-bottom: 1px solid #2a2e36; }
+h1 { font-size: 16px; margin: 0; letter-spacing: .02em; }
+h2 { font-size: 13px; margin: 0 0 8px; color: #9aa3af; font-weight: 600; }
+main { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; padding: 12px; align-items: start; }
+.panel { background: #1b1e24; border: 1px solid #2a2e36; border-radius: 8px; padding: 12px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+canvas { width: 100%; max-width: 512px; image-rendering: pixelated; background: #0d0f12; border-radius: 4px; display: block; }
+.palette { display: flex; flex-wrap: wrap; gap: 4px; }
+.swatch { width: 20px; height: 20px; border-radius: 3px; border: 1px solid #0006; cursor: pointer; }
+button { background: #2a2e36; color: #e8eaed; border: 1px solid #3a3f4a; border-radius: 6px; padding: 6px 10px; cursor: pointer; }
+button:hover { background: #333844; }
+label { font-size: 12px; color: #9aa3af; }
+.muted { color: #9aa3af; font-size: 12px; }
+.cand { border: 1px solid #2a2e36; border-radius: 6px; padding: 6px; cursor: pointer; background: #14161a; }
+.cand.active { border-color: #5b9dd9; }
+.cand canvas { width: 96px; height: 96px; }

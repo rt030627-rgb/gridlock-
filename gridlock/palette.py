@@ -1,0 +1,264 @@
+"""Step A3 — palette: seeded OKLab K-Means++, complete-linkage merge, OKLCH ramp.
+
+Also holds palette preset parsing (.hex/.gpl/.pal) and optional Bayer dithering.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from .color_arr import oklab_to_rgb8_arr, rgb8_to_oklab_arr
+from .color_space import delta_e_ok, oklab_to_oklch, oklch_to_oklab
+from .rng import SplitMix64
+
+
+@dataclass
+class PaletteResult:
+    rgb: np.ndarray            # (N, 3) uint8, idx1 order
+    oklab: np.ndarray          # (N, 3) float64
+    hexes: list[str]
+    k: int
+    level_assign: np.ndarray | None = None
+
+
+def kmeans_pp(
+    points: np.ndarray,
+    weights: np.ndarray,
+    k: int,
+    seed: int = 42,
+    max_iter: int = 100,
+    tol: float = 1e-6,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Weighted K-Means++ (SplitMix64 seeded). Returns (centers (k,3), labels (n,))."""
+    rng = SplitMix64(seed)
+    n = points.shape[0]
+    if n == 0 or k < 1:
+        return np.zeros((0, 3)), np.zeros(0, dtype=int)
+    k = min(k, n)
+    # k-means++ initialisation
+    first = rng.choice_index(list(weights))
+    centers = [points[first].copy()]
+    d2 = np.sum((points - centers[0]) ** 2, axis=1)
+    for _ in range(1, k):
+        w = np.clip(d2, 0, None) * weights
+        if float(w.sum()) <= 0:
+            idx = rng.randrange(n)
+        else:
+            idx = rng.choice_index(list(w))
+        centers.append(points[idx].copy())
+        d2 = np.minimum(d2, np.sum((points - centers[-1]) ** 2, axis=1))
+    centers = np.array(centers)
+
+    labels = np.zeros(n, dtype=int)
+    for _ in range(max_iter):
+        d = np.sum((points[:, None, :] - centers[None, :, :]) ** 2, axis=2)
+        new_labels = np.argmin(d, axis=1)
+        moved = 0.0
+        for j in range(k):
+            m = new_labels == j
+            if not m.any():
+                # re-initialise empty cluster at the farthest point
+                far = int(np.argmax(d.min(axis=1)))
+                centers[j] = points[far].copy()
+                continue
+            w = weights[m]
+            new_c = (points[m] * w[:, None]).sum(axis=0) / max(1e-12, w.sum())
+            moved = max(moved, float(np.linalg.norm(new_c - centers[j])))
+            centers[j] = new_c
+        labels = new_labels
+        if moved < tol:
+            break
+    return centers, labels
+
+
+def complete_linkage_merge(centers: np.ndarray, weights: np.ndarray, threshold: float = 0.03) -> tuple[np.ndarray, list[int]]:
+    """Merge clusters whose max pairwise distance < threshold (complete linkage)."""
+    pts = [c.copy() for c in centers]
+    ws = list(weights)
+    groups = [[i] for i in range(len(pts))]
+    merged = True
+    while merged and len(pts) > 1:
+        merged = False
+        best = None
+        for i in range(len(pts)):
+            for j in range(i + 1, len(pts)):
+                # complete linkage: worst pairwise distance between members
+                members_i = [centers[m] for m in groups[i]]
+                members_j = [centers[m] for m in groups[j]]
+                d = max(
+                    float(np.linalg.norm(a - b)) for a in members_i for b in members_j
+                )
+                if d < threshold and (best is None or d < best[0]):
+                    best = (d, i, j)
+        if best is not None:
+            _, i, j = best
+            wi, wj = ws[i], ws[j]
+            new_c = (pts[i] * wi + pts[j] * wj) / (wi + wj)
+            pts[i] = new_c
+            ws[i] = wi + wj
+            groups[i] = groups[i] + groups[j]
+            del pts[j], ws[j], groups[j]
+            merged = True
+    return np.array(pts), [g[0] for g in groups]
+
+
+def build_ramp(
+    seeds: np.ndarray,
+    total_max: int = 64,
+    steps: int = 5,
+    L_offsets: tuple[float, ...] = (-0.18, -0.09, 0.0, 0.09, 0.18),
+) -> np.ndarray:
+    """Generate an OKLCH ramp around seeds (max 8 seeds, ΔE>=0.15 apart)."""
+    chosen = []
+    for s in seeds:
+        if all(delta_e_ok(s, c) >= 0.15 for c in chosen):
+            chosen.append(s)
+        if len(chosen) >= 8:
+            break
+    if not chosen:
+        return np.zeros((0, 3))
+    n = len(chosen)
+    # steps reduce from 5 to 3 if seed*steps exceeds max
+    if n * steps > total_max:
+        steps = 3
+        L_offsets = (-0.18, 0.0, 0.18)
+    out = []
+    for seed in chosen:
+        L0, a, b = seed
+        Lc, C0, h = oklab_to_oklch(L0, a, b)
+        for off in L_offsets[:steps]:
+            Ln = min(0.98, max(0.02, Lc + off))
+            Cs = C0 * (0.92 if off < 0 else 0.85 if off > 0 else 1.0)
+            dh = max(-35.0, min(35.0, 120.0 * abs(off)))
+            hh = (h + (265.0 - h) / 180.0 * dh if off < 0 else h + dh) % 360.0 if C0 >= 0.02 else h
+            out.append(oklch_to_oklab(Ln, Cs, hh))
+    return np.array(out)
+
+
+def build_palette(
+    cell_lab: np.ndarray,
+    cell_weights: np.ndarray,
+    palette_size: int = 16,
+    seed: int = 42,
+    merge_delta_e: float = 0.03,
+    use_ramp: bool = True,
+) -> PaletteResult:
+    """Cluster opaque cell representatives into a palette and return idx1-ordered RGB."""
+    pts = cell_lab.reshape(-1, 3)
+    ws = cell_weights.reshape(-1)
+    m = ws > 0
+    pts, ws = pts[m], ws[m]
+    # compress duplicate colours (quantised) while keeping frequency weight
+    if pts.shape[0] == 0:
+        return PaletteResult(np.zeros((0, 3), dtype=np.uint8), np.zeros((0, 3)), [], 0)
+
+    uniq: dict[tuple, float] = {}
+    for p, w in zip(pts, ws):
+        key = (round(float(p[0]), 3), round(float(p[1]), 3), round(float(p[2]), 3))
+        uniq[key] = uniq.get(key, 0.0) + float(w)
+    u_pts = np.array(list(uniq.keys()))
+    u_ws = np.array(list(uniq.values()))
+
+    # When the distinct cell colours already fit the palette, use them exactly
+    # (spec §5.3: "고유 색 < K 시 고유 색 수로 축소") — no clustering distortion.
+    if u_pts.shape[0] <= palette_size:
+        centers = u_pts
+        rgb = oklab_to_rgb8_arr(centers).astype(np.uint8)
+        hexes = ["#%02X%02X%02X" % (int(r), int(g), int(b)) for r, g, b in rgb]
+        return PaletteResult(rgb, rgb8_to_oklab_arr(rgb), hexes, len(hexes))
+
+    k = min(palette_size, u_pts.shape[0])
+    centers, _ = kmeans_pp(u_pts, u_ws, k, seed=seed)
+    centers, _ = complete_linkage_merge(centers, u_ws[: len(centers)] if len(u_ws) >= len(centers) else u_ws,
+                                        threshold=merge_delta_e)
+    if use_ramp and 0 < len(centers) < palette_size:
+        ramped = build_ramp(centers, total_max=palette_size)
+        if len(ramped) > len(centers):
+            centers = ramped
+
+    rgb = oklab_to_rgb8_arr(centers).astype(np.uint8)
+    hexes = ["#%02X%02X%02X" % (int(r), int(g), int(b)) for r, g, b in rgb]
+    return PaletteResult(rgb, rgb8_to_oklab_arr(rgb), hexes, len(hexes))
+
+
+def assign_indices(cell_lab: np.ndarray, opaque: np.ndarray, palette: PaletteResult) -> np.ndarray:
+    """Assign each opaque cell to nearest palette colour (idx1 = palette index + 1)."""
+    idx = np.zeros(cell_lab.shape[:2], dtype=np.uint8)
+    if palette.k == 0:
+        return idx
+    d = np.sqrt(((cell_lab[:, :, None, :] - palette.oklab[None, None, :, :]) ** 2).sum(axis=-1))
+    best = np.argmin(d, axis=-1).astype(np.uint8) + 1
+    idx = np.where(opaque, best, 0).astype(np.uint8)
+    return idx
+
+
+# --- preset parsers ---------------------------------------------------------
+
+def parse_palette_file(path: str | Path) -> tuple[list[tuple[int, int, int]], list[str]]:
+    """Parse .hex (Lospec), .gpl (GIMP) or JASC .pal; returns (rgb list, warnings)."""
+    p = Path(path)
+    text = p.read_text(errors="ignore")
+    lines = [ln.strip() for ln in text.splitlines()]
+    warnings: list[str] = []
+    colors: list[tuple[int, int, int]] = []
+
+    if p.suffix.lower() == ".gpl":
+        for ln in lines:
+            if not ln or ln.startswith("#") or ln.startswith("GIMP") or ln.startswith("Name:") \
+                    or ln.startswith("Columns:") or ln == "":
+                continue
+            parts = ln.split()
+            if len(parts) >= 3 and all(q.isdigit() for q in parts[:3]):
+                colors.append((int(parts[0]), int(parts[1]), int(parts[2])))
+    elif p.suffix.lower() == ".pal" and "JASC-PAL" in (lines[0] if lines else ""):
+        for ln in lines[3:]:
+            if not ln:
+                continue
+            parts = ln.split()
+            if len(parts) >= 3:
+                colors.append((int(parts[0]), int(parts[1]), int(parts[2])))
+    else:  # .hex / plain hex list
+        for ln in lines:
+            h = ln.lstrip("#").strip()
+            if len(h) == 6:
+                try:
+                    colors.append((int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)))
+                except ValueError:
+                    pass
+
+    # dedupe keeping first occurrence
+    seen = set()
+    out = []
+    for c in colors:
+        if c in seen:
+            warnings.append(f"duplicate palette colour {c} ignored")
+            continue
+        seen.add(c)
+        out.append(c)
+    if len(out) > 64:
+        warnings.append(f"palette has {len(out)} colours (>64)")
+    return out, warnings
+
+
+def apply_bayer_dither(idx: np.ndarray, cell_lab: np.ndarray, palette: PaletteResult,
+                       strength: float = 0.02) -> np.ndarray:
+    """Optional 4x4 Bayer ordered dithering on OKLab L before nearest assignment."""
+    if palette.k == 0:
+        return idx
+    bayer4 = np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]], dtype=np.float64)
+    h, w = idx.shape
+    out = idx.copy()
+    for y in range(h):
+        for x in range(w):
+            if out[y, x] == 0:
+                continue
+            t = (bayer4[y % 4, x % 4] + 0.5) / 16.0 - 0.5
+            lab = cell_lab[y, x].copy()
+            lab[0] += t * strength * 2
+            d = np.sqrt(((palette.oklab - lab) ** 2).sum(axis=1))
+            out[y, x] = int(np.argmin(d)) + 1
+    return out

@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gridlock"
+version = "0.4.0-dev"
+description = "Deterministic pixel-art refinement (pixelizer) and consistent sprite-sheet generator"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = ["Pillow>=10", "numpy>=1.24"]
+
+[project.optional-dependencies]
+web = ["fastapi>=0.110", "uvicorn>=0.29"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+gridlock = "gridlock.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["gridlock*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

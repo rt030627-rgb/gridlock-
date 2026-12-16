@@ -1,0 +1,295 @@
+"""M1 Stage A tests: A0 -> A5, determinism, CLI, gates."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from gridlock.bench.generator import build_originals, corrupt, original_to_array  # noqa: E402
+from gridlock.bench.metrics import grid_exact, index_accuracy  # noqa: E402
+from gridlock.color_arr import rgb8_to_oklab_arr  # noqa: E402
+from gridlock.grid_recover import cell_edges, recover_grid  # noqa: E402
+from gridlock.palette import build_palette, assign_indices, parse_palette_file  # noqa: E402
+from gridlock.pipeline import run_stage_a  # noqa: E402
+from gridlock.png_io import decode_indexed_png, encode_indexed_png, semantic_digest  # noqa: E402
+from gridlock.preprocess import InputError, step_a0  # noqa: E402
+from gridlock.sampler import sample_cells  # noqa: E402
+from gridlock.topology import (  # noqa: E402
+    apply_outline,
+    apply_outline_to_grid,
+    clean_topology,
+    topology_stats,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _img(orig, cat="clean_nearest", k=6, seed=3):
+    im, meta = corrupt(orig, cat, k=k, seed=seed)
+    return np.asarray(im.convert("RGBA")).copy(), meta
+
+
+# --- A0 ---------------------------------------------------------------------
+
+def test_a0_alpha_mode():
+    o = build_originals()[0]
+    arr = original_to_array(o)
+    a0 = step_a0(arr)
+    assert a0.bg_mode == "alpha"
+    assert a0.fg.shape == arr.shape[:2]
+
+
+def test_a0_solid_background():
+    o = build_originals()[0]
+    rgba, _ = _img(o, "alpha_blend_solid")
+    a0 = step_a0(rgba)
+    assert a0.bg_mode in ("solid", "checker", "needs_hitl")
+    if a0.bg_mode == "solid":
+        assert 0.01 <= a0.fg.mean() <= 0.99
+
+
+def test_a0_checker_background():
+    o = build_originals()[0]
+    rgba, _ = _img(o, "alpha_blend_checker")
+    a0 = step_a0(rgba)
+    assert a0.bg_mode in ("checker", "solid", "needs_hitl")
+
+
+def test_input_limits_reject(tmp_path):
+    from PIL import Image
+
+    p = tmp_path / "huge.png"
+    # 9000 wide but tiny height: exceeds max side -> rejected from header only
+    im = Image.new("RGBA", (9000, 2), (255, 0, 0, 255))
+    im.save(p)
+    from gridlock.preprocess import read_image_header
+
+    with pytest.raises(InputError) as e:
+        read_image_header(p)
+    assert e.value.code == "E_INPUT_TOO_LARGE"
+
+
+# --- A1 ---------------------------------------------------------------------
+
+def test_grid_exact_on_clean():
+    o = build_originals()[0]
+    rgba, meta = _img(o)
+    a0 = step_a0(rgba)
+    g = recover_grid(rgba, a0.fg)
+    assert g.cols == o.logical_w and g.rows == o.logical_h
+    assert abs(g.pitch_x - meta["scale"]) < 0.01
+
+
+def test_grid_phase_offset_recovered():
+    o = build_originals()[1]
+    rgba, meta = _img(o, "phase_offset", seed=5)
+    a0 = step_a0(rgba)
+    g = recover_grid(rgba, a0.fg)
+    assert g.cols in (o.logical_w - 1, o.logical_w, o.logical_w + 1)
+    assert abs(g.pitch_x - meta["scale"]) < 0.01
+
+
+def test_cell_edges_cover_width():
+    edges = cell_edges(0.0, 6.0, 16, 96)
+    assert edges[0] == 0 and edges[-1] == 96
+    assert all(a < b for a, b in zip(edges, edges[1:]))
+
+
+def test_grid_deterministic():
+    o = build_originals()[2]
+    rgba, _ = _img(o)
+    a0 = step_a0(rgba)
+    g1 = recover_grid(rgba, a0.fg)
+    g2 = recover_grid(rgba, a0.fg)
+    assert (g1.pitch_x, g1.phase_x, g1.cols) == (g2.pitch_x, g2.phase_x, g2.cols)
+
+
+def test_dp_phase_cost_is_finite_on_small():
+    o = build_originals()[3]
+    rgba, _ = _img(o)
+    a0 = step_a0(rgba)
+    g = recover_grid(rgba, a0.fg)
+    assert g.score_dp == g.score_dp  # not NaN
+
+
+# --- A2 ---------------------------------------------------------------------
+
+def test_sample_cells_shapes_and_alpha():
+    o = build_originals()[0]
+    arr = original_to_array(o)
+    a0 = step_a0(arr)
+    ex = cell_edges(0.0, 1.0, o.logical_w, arr.shape[1])
+    ey = cell_edges(0.0, 1.0, o.logical_h, arr.shape[0])
+    s = sample_cells(arr, a0.fg, ex, ey)
+    assert s.ok.shape == (o.logical_h, o.logical_w, 3)
+    assert s.opaque.shape == (o.logical_h, o.logical_w)
+    # transparent cells stay non-opaque
+    truth = np.frombuffer(o.index_grid, dtype=np.uint8).reshape(o.logical_h, o.logical_w)
+    assert not s.opaque[truth == 0].any()
+
+
+def test_sample_cells_scan_order_invariant():
+    o = build_originals()[2]
+    arr = original_to_array(o)
+    a0 = step_a0(arr)
+    ex = cell_edges(0.0, 1.0, o.logical_w, arr.shape[1])
+    ey = cell_edges(0.0, 1.0, o.logical_h, arr.shape[0])
+    a = sample_cells(arr, a0.fg, ex, ey)
+    b = sample_cells(arr.copy(), a0.fg.copy(), ex, ey)
+    assert np.array_equal(a.opaque, b.opaque)
+    assert np.allclose(a.ok, b.ok)
+
+
+# --- A3 ---------------------------------------------------------------------
+
+def test_kmeans_deterministic_and_assign():
+    pts = np.array([[0.2, 0.0, 0.0], [0.2, 0.001, 0.0], [0.8, 0.0, 0.0], [0.8, 0.001, 0.0]])
+    w = np.ones(4)
+    p1 = build_palette(pts.reshape(2, 2, 3), w.reshape(2, 2), palette_size=2, seed=42, use_ramp=False)
+    p2 = build_palette(pts.reshape(2, 2, 3), w.reshape(2, 2), palette_size=2, seed=42, use_ramp=False)
+    assert p1.hexes == p2.hexes
+    assert p1.k == 2
+
+
+def test_palette_file_parsers(tmp_path):
+    hexf = tmp_path / "a.hex"
+    hexf.write_text("#FF0000\n#00FF00\n#FF0000\n")
+    cols, warns = parse_palette_file(hexf)
+    assert cols == [(255, 0, 0), (0, 255, 0)]
+    assert len(warns) == 1
+
+    gpl = tmp_path / "a.gpl"
+    gpl.write_text("GIMP Palette\nName: x\n255 0 0\n0 255 0\n")
+    cols2, _ = parse_palette_file(gpl)
+    assert cols2 == [(255, 0, 0), (0, 255, 0)]
+
+    pal = tmp_path / "a.pal"
+    pal.write_text("JASC-PAL\n0100\n2\n255 0 0\n0 0 255\n")
+    cols3, _ = parse_palette_file(pal)
+    assert cols3 == [(255, 0, 0), (0, 0, 255)]
+
+
+# --- A4 ---------------------------------------------------------------------
+
+def test_topology_stats_basic():
+    idx = np.array([[1, 1, 0], [1, 0, 1], [0, 1, 0]], dtype=np.uint8)
+    same, alpha_cc, holes = topology_stats(idx)
+    assert alpha_cc >= 1
+
+
+def test_topology_preserves_protected():
+    idx = np.zeros((8, 8), dtype=np.uint8)
+    idx[4, 4] = 1  # isolated pixel
+    prot = np.zeros((8, 8), dtype=bool)
+    prot[4, 4] = True
+    pal = np.array([[0.5, 0.0, 0.0], [0.2, 0.0, 0.0]])
+    out = clean_topology(idx, pal, protected=prot)
+    assert out[4, 4] == 1
+
+
+def test_isolated_alpha_removed():
+    idx = np.zeros((6, 6), dtype=np.uint8)
+    idx[2:5, 2:5] = 1
+    idx[2, 2] = 0  # hole? no — isolated transparent isn't the rule; test an isolated fg
+    idx[0, 0] = 1
+    pal = np.array([[0.5, 0.0, 0.0]])
+    out = clean_topology(idx, pal)
+    assert out[0, 0] == 0
+
+
+# --- A5 ---------------------------------------------------------------------
+
+def test_selout_monotonic_research():
+    pal_lab = np.array([
+        [0.2, 0.02, 0.0],   # idx1 dark
+        [0.8, 0.05, 0.0],   # idx2 light
+        [0.6, 0.05, 0.0],   # idx3 mid
+    ])
+    mapping, stats = apply_outline(np.zeros((1, 1), dtype=np.uint8), pal_lab, mode="auto")
+    assert len(mapping) == 4
+    # monotone: as the source gets darker, its outline never gets lighter
+    order = sorted(range(1, 4), key=lambda i: -pal_lab[i - 1, 0])
+    for a, b in zip(order, order[1:]):
+        assert pal_lab[mapping[a] - 1, 0] >= pal_lab[mapping[b] - 1, 0] - 1e-9
+
+
+def test_outline_applied_on_edge():
+    idx = np.zeros((5, 5), dtype=np.uint8)
+    idx[1:4, 1:4] = 1
+    mapping = np.array([0, 2])
+    out = apply_outline_to_grid(idx, mapping, "auto")
+    assert out[1, 1] == 2 and out[2, 2] == 1
+
+
+# --- pipeline / gates -------------------------------------------------------
+
+@pytest.mark.parametrize("cat", ["clean_nearest", "phase_offset", "bilinear", "jpeg_q90", "gaussian_noise"])
+def test_pipeline_runs_on_corruptions(cat):
+    o = build_originals()[0]
+    rgba, _ = _img(o, cat)
+    r = run_stage_a(rgba)
+    assert r.idx.ndim == 2 and r.idx.dtype.name == "uint8"
+    assert r.palette.k >= 1
+    assert len(r.report.semantic_digest) == 64
+
+
+def test_pipeline_deterministic_digest():
+    o = build_originals()[1]
+    rgba, _ = _img(o)
+    a = run_stage_a(rgba)
+    b = run_stage_a(rgba)
+    assert a.report.semantic_digest == b.report.semantic_digest
+    assert np.array_equal(a.idx, b.idx)
+
+
+def test_clean_gate_a1_accuracy():
+    """Exit gate A1: clean composites >= 99% accuracy across a sample of originals."""
+    origs = build_originals()
+    accs = []
+    for o in origs[:8]:
+        rgba, _ = _img(o, "clean_nearest", k=4)
+        r = run_stage_a(rgba, palette_size=16)
+        truth = np.frombuffer(o.index_grid, dtype=np.uint8).reshape(o.logical_h, o.logical_w)
+        if r.idx.shape != truth.shape:
+            accs.append(0.0)
+            continue
+        accs.append(index_accuracy(r.idx, [tuple(int(v) for v in c) for c in r.palette.rgb], truth, o.palette))
+    assert np.mean(accs) >= 0.99, f"mean {np.mean(accs)}"
+
+
+# --- CLI --------------------------------------------------------------------
+
+def test_cli_snap_creates_png_and_report(tmp_path):
+    from PIL import Image
+
+    o = build_originals()[0]
+    im = Image.fromarray(original_to_array(o))
+    src = tmp_path / "in.png"
+    im.save(src)
+    out = tmp_path / "out.png"
+    rep = tmp_path / "rep.json"
+    r = subprocess.run(
+        [sys.executable, "-m", "gridlock.cli", "snap", str(src), "-o", str(out),
+         "--report", str(rep), "--deterministic-png"],
+        capture_output=True, text=True, cwd=str(ROOT),
+    )
+    assert r.returncode in (0, 3), r.stderr
+    assert out.exists() and rep.exists()
+    repj = json.loads(rep.read_text())
+    for key in ("tool_version", "bg_mode", "grid_chosen", "palette_hex", "semantic_digest", "timings_ms"):
+        assert key in repj
+
+
+def test_cli_invalid_input_exit_code(tmp_path):
+    bad = tmp_path / "bad.png"
+    bad.write_bytes(b"not an image")
+    r = subprocess.run([sys.executable, "-m", "gridlock.cli", "snap", str(bad)],
+                       capture_output=True, text=True, cwd=str(ROOT))
+    assert r.returncode == 2

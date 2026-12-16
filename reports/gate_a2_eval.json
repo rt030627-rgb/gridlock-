@@ -1,0 +1,22 @@
+{
+  "clean_nearest": {
+    "acc_mean": 1.0,
+    "exact_rate": 1.0
+  },
+  "phase_offset": {
+    "acc_mean": 0.0,
+    "exact_rate": 0.0
+  },
+  "bilinear": {
+    "acc_mean": 0.0,
+    "exact_rate": 0.0
+  },
+  "jpeg_q90": {
+    "acc_mean": 0.055,
+    "exact_rate": 0.333
+  },
+  "gaussian_noise": {
+    "acc_mean": 0.157,
+    "exact_rate": 0.167
+  }
+}
