@@ -29,7 +29,7 @@ gridlock snap input.jpg -o output.png   # 0토큰 CLI
 - **게임용 내보내기** — Indexed PNG(`IHDR` 컬러 타입 3 + `tRNS`), GIMP/Aseprite `.gpl`, Aseprite JSON, 또는 셋을 묶은 `.zip`.
 - **Stage B 일관성 게이트** — 스프라이트 시트 게이트 8종(팔레트·알파·높이 드리프트·지면 정렬·중심 드리프트·폭 드리프트·아웃라인·플리커/루프 이음), 신장 보정, 패커, 멀티 시트 분할.
 - **로컬 전용 데스크톱 스튜디오** — 3단 바닐라 JS 스튜디오(후보·분할 비교·팔레트 편집·마스크 브러시·Undo/Redo·줌/팬). `127.0.0.1`에만 열리고 일회용 `#token=` 세션 교환을 씁니다.
-- **카피레프트 의존성 0개** — 코어 의존성은 Pillow + numpy뿐(MIT/BSD/Apache만).
+- **카피레프트 의존성 0개** — 코어 의존성은 Pillow·numpy·scipy뿐(MIT/BSD/Apache만).
 
 ## 벤치마크
 

@@ -10,7 +10,7 @@ import re
 import sys
 
 COPYLEFT_MARKERS = ("GPL", "AGPL", "LGPL", "GNU General Public", "GNU Lesser", "GNU Affero")
-ROOT_DEPS = ("Pillow", "numpy", "fastapi", "uvicorn", "httpx", "python-multipart")
+ROOT_DEPS = ("Pillow", "numpy", "scipy", "fastapi", "uvicorn", "httpx", "python-multipart")
 
 NORM = re.compile(r"[-_.]+")
 

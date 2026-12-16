@@ -29,7 +29,7 @@ gridlock snap input.jpg -o output.png   # zero-token CLI
 - **Game-ready exports** — Indexed PNG (`IHDR` colour type 3 + `tRNS`), GIMP/Aseprite `.gpl`, Aseprite JSON, or a `.zip` bundle of all three.
 - **Stage B consistency gates** — 8 sprite-sheet gates (palette, alpha, height drift, ground align, centre drift, width drift, outline, flicker/loop seam), height correction, packer, multi-sheet split.
 - **Local-only desktop studio** — a 3-pane vanilla-JS studio (candidates, split compare, palette editing, mask brush, undo/redo, zoom/pan) served on `127.0.0.1` with a one-time `#token=` session exchange.
-- **No copyleft dependencies** — only Pillow + numpy in the core closure (MIT/BSD/Apache only).
+- **No copyleft dependencies** — only Pillow, numpy and scipy in the core closure (MIT/BSD/Apache only).
 
 ## Benchmarks
 
