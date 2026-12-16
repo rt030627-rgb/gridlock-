@@ -45,14 +45,32 @@ def split_sheet(
     return out
 
 
-def align_sheet_phase(frame_idx: np.ndarray, ref_idx: np.ndarray) -> tuple[int, int]:
+def shift_zero_pad(frame_arr: np.ndarray, dx: int, dy: int) -> np.ndarray:
+    """Shift an array by (dx, dy) with zero padding — no wrap-around.
+
+    ``np.roll`` was used here and wrapped the last column/row onto the first,
+    which changed the comparison at the sheet border (A-10).
+    """
+    h, w = frame_arr.shape[:2]
+    out = np.zeros_like(frame_arr)
+    if abs(dx) >= w or abs(dy) >= h:
+        return out
+    dst_y0, dst_y1 = max(0, dy), min(h, h + dy)
+    dst_x0, dst_x1 = max(0, dx), min(w, w + dx)
+    src_y0, src_y1 = dst_y0 - dy, dst_y1 - dy
+    src_x0, src_x1 = dst_x0 - dx, dst_x1 - dx
+    if dst_y1 > dst_y0 and dst_x1 > dst_x0:
+        out[dst_y0:dst_y1, dst_x0:dst_x1] = frame_arr[src_y0:src_y1, src_x0:src_x1]
+    return out
+
+
+def align_sheet_phase(frame_idx: np.ndarray, ref_idx: np.ndarray, max_shift: int = 2) -> tuple[int, int]:
     """Local phase DP: find integer (dx, dy) aligning frame_idx to ref_idx (min mismatches)."""
     best = (0, 0)
     best_cost = None
-    h, w = ref_idx.shape
-    for dy in range(-2, 3):
-        for dx in range(-2, 3):
-            shifted = np.roll(np.roll(frame_idx, dy, axis=0), dx, axis=1)
+    for dy in range(-max_shift, max_shift + 1):
+        for dx in range(-max_shift, max_shift + 1):
+            shifted = shift_zero_pad(frame_idx, dx, dy)
             cost = int((shifted != ref_idx).sum())
             if best_cost is None or cost < best_cost:
                 best_cost = cost
@@ -232,29 +250,127 @@ def un_premultiply(rgba: np.ndarray, alpha_min: int = 13) -> np.ndarray:
     return out.astype(np.uint8)
 
 
+def _resize_premultiplied(pre: np.ndarray, new_w: int, new_h: int) -> np.ndarray:
+    """Scale a premultiplied RGBA float array: BOX when shrinking, NEAREST when enlarging."""
+    from PIL import Image
+
+    orig_h, orig_w = pre.shape[:2]
+    shrinking = new_h < orig_h or new_w < orig_w
+    # PIL takes integer RGBA; premultiplied floats are quantised to uint8.
+    im = Image.fromarray(np.clip(pre, 0, 255).astype(np.uint8), mode="RGBA")
+    resample = Image.BOX if shrinking else Image.NEAREST
+    return np.asarray(im.resize((max(1, new_w), max(1, new_h)), resample), dtype=np.float64)
+
+
+def _premultiply(rgba: np.ndarray) -> np.ndarray:
+    out = rgba.astype(np.float64).copy()
+    a = out[:, :, 3:4] / 255.0
+    out[:, :, :3] = out[:, :, :3] * a
+    return out
+
+
+def _un_premultiply_floor(pre: np.ndarray, alpha_min: int = 13) -> np.ndarray:
+    """Spec §7.2 straight restore: alpha>=13 -> C = clamp(C_pre*255/alpha); else alpha=0,RGB=0."""
+    out = np.zeros_like(pre, dtype=np.float64)
+    a = np.round(pre[:, :, 3]).clip(0, 255)
+    keep = a >= alpha_min
+    for c in range(3):
+        out[:, :, c] = np.where(keep, np.clip(pre[:, :, c] * 255.0 / np.maximum(a, 1.0), 0, 255), 0.0)
+    out[:, :, 3] = np.where(keep, a, 0.0)
+    return np.round(out).astype(np.uint8)
+
+
+def _rgba_height_loop_step(
+    raw: np.ndarray,
+    ref_height: int,
+    palette_rgb: list[tuple[int, int, int]],
+) -> tuple[np.ndarray | None, dict[str, Any]]:
+    """One §7.2 correction pass: A0 fg -> premultiplied scale -> un-premultiply -> Stage A re-run."""
+    from .pipeline import run_stage_a
+    from .preprocess import step_a0
+
+    a0 = step_a0(raw)
+    ys, xs = np.nonzero(a0.fg)
+    if ys.size == 0:
+        return None, {"error": "empty_foreground"}
+    y0, y1, x0, x1 = int(ys.min()), int(ys.max()) + 1, int(xs.min()), int(xs.max()) + 1
+    crop = raw[y0:y1, x0:x1].copy()
+    crop[~a0.fg[y0:y1, x0:x1]] = 0
+    hgt = y1 - y0
+    wdt = x1 - x0
+    scale = ref_height / float(max(1, hgt))
+    new_h = max(1, int(round(hgt * scale)))
+    new_w = max(1, int(round(wdt * scale)))
+    pre = _premultiply(crop)
+    scaled = _resize_premultiplied(pre, new_w, new_h)
+    straight = _un_premultiply_floor(scaled, 13)
+
+    # bottom-center align onto a canvas of the source frame's size (grown if needed)
+    H, W = raw.shape[:2]
+    canvas_h = max(H, y1)
+    canvas_w = max(W, x1)
+    canvas = np.zeros((canvas_h, canvas_w, 4), dtype=np.uint8)
+    dst_x = max(0, min(canvas_w - new_w, int(round((x0 + x1) / 2.0 - new_w / 2.0))))
+    dst_y = max(0, y1 - new_h)
+    canvas[dst_y:dst_y + new_h, dst_x:dst_x + new_w] = straight
+
+    res = run_stage_a(canvas, palette_lock=palette_rgb)
+    log = {
+        "bbox": [x0, y0, x1, y1],
+        "scale": round(float(scale), 4),
+        "scaled_size": [new_w, new_h],
+        "canvas_size": [canvas_w, canvas_h],
+        "placed": [dst_x, dst_y],
+        "stage_a_shape": list(res.idx.shape),
+    }
+    return res.idx, log
+
+
 def correct_height(
     frame_idx: np.ndarray,
     ref_height: int,
     palette_hex: list[str],
     max_iters: int = 2,
     tol: int = 1,
+    frames_raw: list[np.ndarray] | np.ndarray | None = None,
 ) -> tuple[np.ndarray, dict[str, Any]]:
-    """Attempt up to 2 correction loops; returns (final idx, log)."""
-    log: dict[str, Any] = {"attempts": []}
+    """Height correction loop (§7.2, up to 2 passes); returns (final idx, log).
+
+    With ``frames_raw`` the loop follows §7.2 for real: A0 foreground -> premultiplied
+    BOX/NEAREST scale -> alpha>=13 un-premultiply -> bottom-center placement -> Stage A
+    re-run with the palette locked. Without it (legacy callers) the logical index is
+    resampled with nearest rows as before.
+    """
+    log: dict[str, Any] = {"attempts": [], "mode": "rgba" if frames_raw is not None else "logical_nearest"}
     cur = frame_idx
+    palette_rgb: list[tuple[int, int, int]] = []
+    for hx in palette_hex:
+        hx = hx.lstrip("#")
+        if len(hx) == 6:
+            palette_rgb.append((int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16)))
+    raw = None
+    if frames_raw is not None:
+        raw = frames_raw[0] if isinstance(frames_raw, list) else frames_raw
     for it in range(max_iters):
         hgt = _height(cur)
         log["attempts"].append({"iter": it, "height": hgt, "ref": ref_height})
         if abs(hgt - ref_height) <= tol:
             log["ok"] = True
             return cur, log
-        # nearest-neighbour row scaling to the reference height is not possible on
-        # logical indices without the source RGBA — Stage A re-run handles it in the
-        # full pipeline. Here we do a deterministic nearest resampling.
-        scale = ref_height / max(1, hgt)
-        new_h = max(1, int(round(cur.shape[0] * scale)))
-        ys = np.floor(np.arange(new_h) / scale).astype(int).clip(0, cur.shape[0] - 1)
-        cur = cur[ys]
+        if raw is not None and palette_rgb:
+            nxt, step_log = _rgba_height_loop_step(raw, ref_height, palette_rgb)
+            log["attempts"][-1].update(step_log)
+            if nxt is None:
+                break
+            cur = nxt
+        elif raw is not None and not palette_rgb:
+            log["attempts"][-1]["error"] = "no_palette_for_lock"
+            break
+        else:
+            scale = ref_height / max(1, hgt)
+            new_h = max(1, int(round(cur.shape[0] * scale)))
+            ys = np.floor(np.arange(new_h) / scale).astype(int).clip(0, cur.shape[0] - 1)
+            cur = cur[ys]
     log["ok"] = abs(_height(cur) - ref_height) <= tol
     return cur, log
 

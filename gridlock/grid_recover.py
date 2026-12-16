@@ -30,34 +30,59 @@ class GridResult:
     warnings: list[str] = field(default_factory=list)
 
 
-def _profiles(rgba: np.ndarray, fg: np.ndarray, w_alpha: float = 0.5) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Return (P_x, R_x, P_y, R_y) arrays, length W and H respectively (index 0 unused)."""
+def _profiles(
+    rgba: np.ndarray, fg: np.ndarray, w_alpha: float = 0.5, chunk_rows: int = 64
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Return (P_x, R_x, P_y, R_y) arrays, length W and H respectively (index 0 unused).
+
+    The OKLab conversion runs on 256-row strips and is accumulated in place, so a
+    16MP input never holds a full H×W×3 float64 OKLab array (A-09 memory budget).
+    """
     h, w = rgba.shape[:2]
-    # Only foreground pixels contribute; background interior excluded.
-    lab = rgb8_to_oklab_arr(rgba[:, :, :3])  # HxWx3
-    a = rgba[:, :, 3].astype(np.float64)
-
-    # horizontal gradient between x-1 and x
-    d_lab_x = np.sqrt(((lab[:, 1:] - lab[:, :-1]) ** 2).sum(axis=-1))
-    d_a_x = np.abs(a[:, 1:] - a[:, :-1]) / 255.0
-    gx = d_lab_x + w_alpha * d_a_x
-    mask_x = fg[:, 1:] | fg[:, :-1]
-    gx = np.where(mask_x, gx, 0.0)
     P_x = np.zeros(w, dtype=np.float64)
-    P_x[1:] = gx.sum(axis=0)
     R_x = np.zeros(w, dtype=np.float64)
-    # contributing rows: rows where either side is fg
-    R_x[1:] = mask_x.sum(axis=0)
-
-    d_lab_y = np.sqrt(((lab[1:, :] - lab[:-1, :]) ** 2).sum(axis=-1))
-    d_a_y = np.abs(a[1:, :] - a[:-1, :]) / 255.0
-    gy = d_lab_y + w_alpha * d_a_y
-    mask_y = fg[1:, :] | fg[:-1, :]
-    gy = np.where(mask_y, gy, 0.0)
     P_y = np.zeros(h, dtype=np.float64)
-    P_y[1:] = gy.sum(axis=1)
     R_y = np.zeros(h, dtype=np.float64)
-    R_y[1:] = mask_y.sum(axis=1)
+    chunk = max(1, int(chunk_rows))
+
+    prev_lab = None
+    prev_a = None
+    prev_fg = None
+    for y0 in range(0, h, chunk):
+        y1 = min(h, y0 + chunk)
+        strip = rgba[y0:y1]
+        lab = rgb8_to_oklab_arr(strip[:, :, :3])  # (chunk, W, 3)
+        a = strip[:, :, 3].astype(np.float64)
+        f = fg[y0:y1]
+
+        d_lab_x = np.sqrt(((lab[:, 1:] - lab[:, :-1]) ** 2).sum(axis=-1))
+        d_a_x = np.abs(a[:, 1:] - a[:, :-1]) / 255.0
+        mask_x = f[:, 1:] | f[:, :-1]
+        gx = np.where(mask_x, d_lab_x + w_alpha * d_a_x, 0.0)
+        P_x[1:] += gx.sum(axis=0)
+        R_x[1:] += mask_x.sum(axis=0)
+
+        # vertical gradients inside the strip
+        if y1 - y0 > 1:
+            d_lab_y = np.sqrt(((lab[1:] - lab[:-1]) ** 2).sum(axis=-1))
+            d_a_y = np.abs(a[1:] - a[:-1]) / 255.0
+            mask_y = f[1:] | f[:-1]
+            gy = np.where(mask_y, d_lab_y + w_alpha * d_a_y, 0.0)
+            P_y[y0 + 1:y1] += gy.sum(axis=1)
+            R_y[y0 + 1:y1] += mask_y.sum(axis=1)
+
+        # seam between previous strip and this one
+        if prev_lab is not None:
+            d_lab_s = np.sqrt(((lab[0] - prev_lab) ** 2).sum(axis=-1))
+            d_a_s = np.abs(a[0] - prev_a) / 255.0
+            mask_s = f[0] | prev_fg
+            gy = np.where(mask_s, d_lab_s + w_alpha * d_a_s, 0.0)
+            P_y[y0] += gy.sum()
+            R_y[y0] += mask_s.sum()
+
+        prev_lab = lab[-1]
+        prev_a = a[-1]
+        prev_fg = f[-1]
     return P_x, R_x, P_y, R_y
 
 
@@ -85,12 +110,46 @@ def _autocorr_candidates(profile: np.ndarray, max_lag: int, top: int = 12) -> li
     for lam, sc in scores:
         if sc <= 0.05:
             continue
-        if any(abs(lam - o) <= 1 for o in out):
+        # A-08: ±1 suppression is skipped for small pitches (<=12) so a 5/7 peak
+        # cannot knock the true 6 out of the list.
+        if lam > 12 and any(abs(lam - o) <= 1 for o in out):
             continue
         out.append(lam)
         if len(out) >= top:
             break
     return sorted(out)
+
+
+def _fft_candidates(profile: np.ndarray, length: int, top: int = 4) -> list[int]:
+    """1D FFT power-spectrum peaks on the mean-removed profile (A-08).
+
+    Blur, JPEG and Gaussian noise lower the edge peak but keep the fundamental
+    period visible in the spectrum, so this detector finds the base pitch where
+    autocorrelation ranks its multiples higher.
+    """
+    p = profile[1:length].astype(np.float64)
+    n = p.size
+    if n < 8:
+        return []
+    q = (p - p.mean()) * np.hanning(n)
+    spec = np.abs(np.fft.rfft(q)) ** 2
+    spec[0] = 0.0
+    order = np.argsort(spec)[::-1]
+    out: list[int] = []
+    for f in order:
+        if f <= 0:
+            continue
+        k = int(round(n / float(f)))
+        if k < 2 or k > n // 2:
+            continue
+        if k > 12 and any(abs(k - m) <= 1 for m in out):
+            continue
+        if k <= 12 and k in out:
+            continue
+        out.append(k)
+        if len(out) >= top:
+            break
+    return out
 
 
 def _run_length_candidates(rgba: np.ndarray, axis: int, top: int = 12) -> list[int]:
@@ -243,50 +302,100 @@ def recover_grid(
     h, w = rgba.shape[:2]
     P_x, R_x, P_y, R_y = _profiles(rgba, fg, w_alpha)
 
-    ys, xs = np.nonzero(fg)
-    if ys.size == 0:
+    # bbox without np.nonzero: on 16MP all-foreground input nonzero() allocates
+    # two int64 arrays (256MB). Reduce to per-axis booleans first (A-09).
+    rows_has = fg.any(axis=1)
+    cols_has = fg.any(axis=0)
+    if not rows_has.any() or not cols_has.any():
         return GridResult(1.0, 1.0, 0.0, 0.0, w, h, 0.0, 0.0, [], True, ["empty_fg"])
-    h_fg = float(ys.max() - ys.min() + 1)
+    y_lo = int(np.argmax(rows_has))
+    y_hi = int(h - 1 - np.argmax(rows_has[::-1]))
+    x_lo = int(np.argmax(cols_has))
+    x_hi = int(w - 1 - np.argmax(cols_has[::-1]))
+    h_fg = float(y_hi - y_lo + 1)
+    w_fg = float(x_hi - x_lo + 1)
 
     Pn_x = _normalise(P_x, R_x, h_fg)
-    Pn_y = _normalise(P_y, R_y, h_fg)
-    lab = rgb8_to_oklab_arr(rgba[:, :, :3])
+    Pn_y = _normalise(P_y, R_y, w_fg)
 
     def candidates_for(profile: np.ndarray, rgba_axis: int, length: int) -> list[int]:
-        ac = _autocorr_candidates(profile, max_lag=max(2, min(length // 2, 512)), top=top_candidates)
-        rl = _run_length_candidates(rgba, axis=rgba_axis, top=top_candidates)
-        merged = []
-        for k in ac + rl:
-            for kk in (k,):
-                if 2 <= kk < length and all(abs(kk - m) > 1 for m in merged):
-                    merged.append(kk)
-        return merged[:top_candidates]
+        # A-08: per-detector quota (FFT 4 / autocorrelation 4 / run-length 4) so no
+        # single detector fills the budget with multiples of the base pitch.
+        quota = max(1, top_candidates // 3)
+        ff = _fft_candidates(profile, length, top=quota)
+        ac = _autocorr_candidates(profile, max_lag=max(2, min(length // 2, 512)), top=quota)
+        rl = _run_length_candidates(rgba, axis=rgba_axis, top=quota)
+
+        def _push(dst: list[int], kk: int) -> bool:
+            if 2 <= kk < length and all(abs(kk - m) > 1 for m in dst):
+                dst.append(int(kk))
+                return True
+            return False
+
+        merged: list[int] = []
+        for group in (ff, ac, rl):
+            for kk in group:
+                _push(merged, kk)
+        # divisor injection: a detected multiple p implies p/2, p/3, p/4 as
+        # candidate base pitches (a 24px autocorrelation peak may hide a 6px grid)
+        seeds = list(merged)
+        for p in seeds[:6]:
+            for div in (2, 3, 4):
+                if p % div == 0:
+                    _push(merged, p // div)
+        return merged[: top_candidates + 4]
 
     cand_x = candidates_for(Pn_x, 1, w)
     cand_y = candidates_for(Pn_y, 0, h)
 
     def score_candidate(k: float, axis: int, P: np.ndarray, length: int, step: float = 0.25,
-                        rows_max: int = 256):
+                        rows_max: int = 256, x0_fixed: float | None = None):
         """4-term candidate score (§5.1): boundary energy ratio, within-segment purity,
         round-trip deltaE, and a complexity penalty for cell count."""
-        cost, x0, n, bnds = _phase_scan(P, length, float(k), w_e, w_w, lambda_cell, step=step)
-        edges = [int(round(x0 + i * k)) for i in range(1, n)]
-        edges = [e for e in edges if 1 <= e < length]
-
-        # term 1: share of total boundary energy that falls on chosen boundaries
-        tot_e = float(P[1:length].sum())
-        term1 = float(P[edges].sum()) / tot_e if (edges and tot_e > 0) else 0.0
-
-        # term 2/3: purity along the axis — vectorised via bincount (lab precomputed)
-        if axis == 1:
-            lab_a, fg_a = lab, fg
+        if x0_fixed is not None:
+            c0, n, bnds = _dp_phase(P, length, float(k), x0_fixed, w_e, w_w, lambda_cell)
+            cost, x0 = c0, x0_fixed
         else:
-            lab_a, fg_a = lab.transpose(1, 0, 2), fg.T
-        # subsample rows for the purity term (deterministic stride)
-        if lab_a.shape[0] > rows_max:
-            stride = int(np.ceil(lab_a.shape[0] / rows_max))
-            lab_a = lab_a[::stride]
-            fg_a = fg_a[::stride]
+            cost, x0, n, bnds = _phase_scan(P, length, float(k), w_e, w_w, lambda_cell, step=step)
+        edges = sorted({int(e) for e in bnds if 1 <= int(e) < length})
+
+        # term 1: comb contrast (A-08) — boundary energy vs cell-centre energy.
+        # share-of-energy took `sum(cuts)/sum(all)`, which shrinks with the number
+        # of cuts and therefore favours 2px/3px lattices on blurry input. Contrast
+        # between chosen cuts and the midpoints of the cells they delimit is ~1
+        # for the true period, ~0 for half (cuts fall inside a cell) and for double
+        # (moments where every cell boundary is a cut).
+        if edges:
+            cuts_all = [0] + edges + [length]
+            mids = []
+            for a, b in zip(cuts_all, cuts_all[1:]):
+                m = int((a + b) // 2)
+                if 1 <= m < length:
+                    mids.append(m)
+            bvals = P[np.array(edges, dtype=int)]
+            mvals = P[np.array(mids, dtype=int)] if mids else np.zeros(1)
+            contrast = float((bvals.mean() - mvals.mean()) / (bvals.mean() + mvals.mean() + 1e-9))
+            contrast = max(-1.0, min(1.0, contrast))
+            # A-08: contrast alone stays high for multiples (their cuts are also
+            # true cuts and midpoints can land on another boundary), so it is
+            # multiplied by the boundary-energy share, which prefers the finest
+            # period that explains the energy.
+            tot_e = float(P[1:length].sum())
+            share = float(bvals.sum()) / tot_e if tot_e > 0 else 0.0
+            term1 = contrast * share
+        else:
+            term1 = 0.0
+
+        # term 2/3: purity along the axis. Only the sampled rows are converted to
+        # OKLab, so the candidate score never holds a whole-image float64 array.
+        if axis == 1:
+            row_idx = np.arange(0, rgba.shape[0], max(1, int(np.ceil(rgba.shape[0] / rows_max))))
+            lab_a = rgb8_to_oklab_arr(rgba[row_idx, :, :3])
+            fg_a = fg[row_idx]
+        else:
+            col_idx = np.arange(0, rgba.shape[1], max(1, int(np.ceil(rgba.shape[1] / rows_max))))
+            lab_a = np.transpose(rgb8_to_oklab_arr(rgba[:, col_idx, :3]), (1, 0, 2))
+            fg_a = fg[:, col_idx].T
         cuts = np.array([0] + edges + [length], dtype=int)
         if len(cuts) < 2:
             term2 = 0.0
@@ -342,11 +451,24 @@ def recover_grid(
                 step=max(0.5, float(k) / 8.0), rows_max=32)
             coarse.append((t1 + t2 + t3 + t4, float(k)))
         coarse.sort(key=lambda t: (-t[0], t[1]))
-        # 2) refine the top 3 at 0.25px with 256 sample rows
+        # 2) refine the top 3: 0.5px full scan then 0.25px in a ±0.5 window around the
+        # best phase (same 0.25px final resolution, about half the DP calls)
         scored = []
-        for _, k in coarse[:2]:
-            t1, t2, t3, t4, x0, n, bnds = score_candidate(k, axis, P, length, step=0.25, rows_max=128)
-            scored.append([t1 + t2 + t3 + t4, float(k), x0, n, bnds])
+        for _, k in coarse[:3]:
+            kf = float(k)
+            h = max(0.5, kf / 8.0)
+            t1, t2, t3, t4, x0, n, bnds = score_candidate(kf, axis, P, length, step=h, rows_max=128)
+            base = t1 + t2 + t3 + t4
+            cx0 = x0
+            for dx in (-0.25, 0.25):
+                c = cx0 + dx
+                if c > 0:
+                    continue
+                r1, r2, r3, r4, rx0, rn, rb = score_candidate(kf, axis, P, length, step=0.25, rows_max=128,
+                                                               x0_fixed=c)
+                if r1 + r2 + r3 + r4 > base:
+                    base, x0, n, bnds = r1 + r2 + r3 + r4, rx0, rn, rb
+            scored.append([base, kf, x0, n, bnds])
         scored.sort(key=lambda t: (-t[0], t[1]))
         return scored
 

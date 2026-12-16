@@ -185,6 +185,13 @@ def build_palette(
     return PaletteResult(rgb, rgb8_to_oklab_arr(rgb), hexes, len(hexes))
 
 
+def palette_from_rgb(rgb: list[tuple[int, int, int]] | np.ndarray) -> PaletteResult:
+    """Build a locked PaletteResult (idx1 order) from explicit RGB colours (§7.2)."""
+    arr = np.asarray(rgb, dtype=np.uint8).reshape(-1, 3)
+    hexes = ["#%02X%02X%02X" % (int(r), int(g), int(b)) for r, g, b in arr]
+    return PaletteResult(arr, rgb8_to_oklab_arr(arr), hexes, len(hexes))
+
+
 def assign_indices(cell_lab: np.ndarray, opaque: np.ndarray, palette: PaletteResult) -> np.ndarray:
     """Assign each opaque cell to nearest palette colour (idx1 = palette index + 1)."""
     idx = np.zeros(cell_lab.shape[:2], dtype=np.uint8)

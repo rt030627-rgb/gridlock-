@@ -40,3 +40,24 @@ v0.8/v0.9 스펙 문서는 개정하지 않는다. 아래는 구현·실측 근�
 - **R12:** phase_offset·bilinear·jpeg·noise에서 격자 피치가 굵게/가늘게 흔들림(평가 세트 exact 12.5~25%). 원인: 4항 점수의 term1이 "경계 에너지 비율"이라 노이즈가 섞인 입력에서도 뾰족한 피치를 선호. → M1 후속 루프에서 "이미지 크기를 정수로 나누는 피치 우선" 프라이어와 픽셀 격자 정규화가 필요. (게이트 A2는 평가 세트로 측정 중이며 아직 미달 — 낮추지 않고 기록만.)
 - **R13:** `proper-pixel-art` 상대 정확도 0.500 vs 자체 0.275(평가 세트, 5개 카테고리 평균). clean은 자체 1.0, 손상에 약함. D1 기본값은 자체 구현 유지(§12).
 - **R14:** pixel-art-fixer는 PyPI 부재로 비교 미수행(설치 불가 사유 기록, §11 P0.2 허용 경로).
+
+## A-08 · §5.1 후보 생성 — 검출기 쿼터 + FFT + 약수 주입 + comb-contrast
+- **증상:** `candidates_for`가 `ac + rl`을 앞에서 12개 잘라 자기상관이 쿼터를 독식, `_run_length_candidates`가 도달 불가(데드코드). 64·128px 원본에서 y축 후보 12개에 기본 주기 6이 없음. 또 1차 에너지 합 비율(term1)은 경계가 번진 입력에서 2·3px 또는 배수 피치에 유리.
+- **조치(구현 채택):** ① 축별 후보 예산을 검출기별 3분할(1D FFT 스펙트럼 · 자기상관 · 런길이)하고, ② `P−mean(P)`의 1D FFT 파워 피크에서 `k = W/f`를 추출, ③ 검출된 배수 피치 `p`의 약수 `p/2,p/3,p/4`를 후보에 주입, ④ `abs(lam−o)<=1` 억제를 `k<=12`에서 해제(5/7 피크가 6을 밀어내지 않게), ⑤ term1을 **boundary-vs-midpoint 대비 × 경계에너지 share**로 교체(`comb_contrast * share`).
+- **실측(평가 세트, 16·32px 8종, k=6):** clean 1.000(유지) / phase_offset aligned 1.000 / bilinear 0.350(이전 0.000) / jpeg_q90 0.229(0.042) / gaussian_noise 0.330(0.118) / gaussian_blur 0.594. 전체 16개 카테고리 평균 aligned 0.498 → **Gate A2(≥80%) 미달 유지, 기준은 낮추지 않음**.
+- **남은 원인:** bilinear·bicubic·scale_odd은 y축이 3px로 잡히는 경우가 남아 있음, jpeg·alpha_blend_solid는 A0 배경 판정(JPEG 검정 번짐·크로마키), alpha_blend_checker는 체커 검출 실패로 격자 자체가 2px로 붕괴.
+
+## A-09 · §5.2 16MP 피크 메모리 — 전 이미지 OKLab 배열 제거
+- **증상:** `_profiles()`와 `recover_grid()`가 `H×W×3` float64 OKLab(4000×4000에서 384MB)을 할당, `np.nonzero(fg)`가 16MP 전경에서 int64 배열 2개(256MB)를 잡아 16MP 실측 **318.4MB**(<150MB 위반).
+- **조치:** `_profiles()`를 64행 스트립 누적(세로 그래디언트는 스트립 경계 행까지 이어 계산), `score_candidate`는 샘플 행만 OKLab 변환, bbox는 `any(axis)` + `argmax`로 계산, `sample_cells`는 셀 행 단위 스트립 OKLab.
+- **실측(4000×4000, Stage A 전체):** tracemalloc 피크 **137.4MB**(budget 150), VmHWM 단계 증가 61.9MB, 19.0s. (`reports/m1_memory_16mp.json`, `scripts/mem_budget.py`). 4096×4096은 스펙 MAX_PIXELS=16,000,000에 걸려 헤더에서 거부되므로 4000×4000으로 측정.
+
+## A-10 · §7.2 신장 보정 — 실제 원본 RGBA 경로
+- **증상:** `correct_height`가 논리 인덱스의 행 최근접 스케일만 하는 근사였고, `align_sheet_phase`는 `np.roll`로 시트 가장자리를 감아 돌렸다.
+- **조치:** `shift_zero_pad`로 0-패딩 시프트 교체. `correct_height(..., frames_raw=...)`가 §7.2 그대로 A0 전경 분리 → premultiplied BOX/NEAREST 스케일 → `alpha>=13` un-premultiply → bottom-center 배치 → **팔레트 락 Stage A 재실행**(`run_stage_a(palette_lock=...)`, `palette.palette_from_rgb`)을 수행. `frames_raw` 없는 기존 호출은 논리 근접 스케일로 유지(하위 호환).
+- **실측:** 16px 원본 clean_nearest에서 신장 차이 1px은 1회차에 통과(변경 없음), 강제로 다른 높이를 요구하면 2회 재시도·bbox 로그 기록·FAIL_HEIGHT_DRIFT 조건 그대로.
+
+## A-11 · §9.2 성능 예산 — 실제 경로로 교체
+- **증상:** `phase_preview`는 `np.roll` 꼼수(0.01ms), `repack`은 배열 복사(0.01ms)로 측정돼 실제 연산이 아니었다.
+- **조치:** `phase_preview`는 64×64 프레임의 셀 격자를 1px 시프트해 `sample_cells → build_palette → assign_indices → clean_topology`(A2~A5)를 실제 재실행, `repack`은 `stage_b.pack_frames(padding=2, margin=1, extrude=1)` + `encode_indexed_png`을 측정.
+- **실측(p95):** palette_swap 0.90ms(<20) / phase_preview **12.7ms**(<50) / repack 0.31ms(<200) / stage_a_1024 1.09s(<2.0) → 4/4 PASS.

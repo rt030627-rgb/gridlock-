@@ -1,0 +1,27 @@
+{
+  "input": [
+    4000,
+    4000,
+    4
+  ],
+  "idx_shape": [
+    80,
+    80
+  ],
+  "elapsed_s": 19.01,
+  "tracemalloc_peak_mb": 137.4,
+  "vmhwm_before_mb": 178.6,
+  "vmhwm_after_load_mb": 178.6,
+  "vmhwm_after_stage_a_mb": 240.5,
+  "vmhwm_delta_stage_a_mb": 61.9,
+  "budget_mb": 150,
+  "timings": {
+    "a0_ms": 385.54,
+    "a1_ms": 14015.15,
+    "a2_ms": 3561.59,
+    "a3_ms": 44.76,
+    "a4_ms": 1000.34,
+    "a5_ms": 0.0
+  },
+  "status": "PASS"
+}

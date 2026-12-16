@@ -41,25 +41,30 @@ def sample_cells(
     rows = len(edges_y) - 1
     cols = len(edges_x) - 1
     H, W = rgba.shape[:2]
-    lab = rgb8_to_oklab_arr(rgba[:, :, :3])
-    alpha = rgba[:, :, 3].astype(np.float64) / 255.0
-
     ok = np.zeros((rows, cols, 3), dtype=np.float64)
     ar = np.zeros((rows, cols), dtype=np.float64)
 
-    for r, c, x0, x1, y0, y1 in _cell_bounds(edges_x, edges_y):
-        x0c, x1c = max(0, x0), min(W, x1)
+    # Stream by cell row: only the current strip is converted to OKLab so a
+    # 16MP input never holds a full H×W×3 float64 array (A-09 memory budget).
+    for r in range(rows):
+        y0, y1 = edges_y[r], edges_y[r + 1]
         y0c, y1c = max(0, y0), min(H, y1)
-        if x1c <= x0c or y1c <= y0c:
+        if y1c <= y0c:
             continue
-        area = (x1 - x0) * (y1 - y0)
-        sub_fg = fg[y0c:y1c, x0c:x1c]
-        sub_a = alpha[y0c:y1c, x0c:x1c]
-        w = sub_a * (0.5 + 0.5 * sub_fg)
-        ar[r, c] = float(w.sum() / max(1, area))
-        wsum = float(w.sum())
-        if wsum > 0:
-            ok[r, c] = (lab[y0c:y1c, x0c:x1c] * w[..., None]).sum(axis=(0, 1)) / wsum
+        strip_lab = rgb8_to_oklab_arr(rgba[y0c:y1c, :, :3])
+        strip_a = rgba[y0c:y1c, :, 3].astype(np.float64) / 255.0
+        strip_fg = fg[y0c:y1c]
+        for c in range(cols):
+            x0, x1 = edges_x[c], edges_x[c + 1]
+            x0c, x1c = max(0, x0), min(W, x1)
+            if x1c <= x0c:
+                continue
+            area = (x1 - x0) * (y1 - y0)
+            w = strip_a[:, x0c:x1c] * (0.5 + 0.5 * strip_fg[:, x0c:x1c])
+            ar[r, c] = float(w.sum() / max(1, area))
+            wsum = float(w.sum())
+            if wsum > 0:
+                ok[r, c] = (strip_lab[:, x0c:x1c] * w[..., None]).sum(axis=(0, 1)) / wsum
 
     opaque = ar >= alpha_core
     # hysteresis: 0.35..0.5 promoted only when 8-connected to >=2 confirmed opaque

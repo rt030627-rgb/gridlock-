@@ -158,3 +158,58 @@ def test_aseprite_json_has_pivot_and_tag():
     assert j["meta"]["frameTags"][0]["name"] == "default"
     assert j["meta"]["slices"][0]["keys"][0]["pivot"] == {"x": 8, "y": 12}
     assert len(j["frames"]) == 8
+
+
+# --- A-10: zero-pad shift (no wrap-around) ----------------------------------
+
+def test_shift_zero_pad_does_not_wrap():
+    from gridlock.stage_b import shift_zero_pad
+
+    a = np.zeros((4, 4), dtype=np.uint8)
+    a[0, 0] = 1
+    a[3, 3] = 2
+    s = shift_zero_pad(a, 1, 0)
+    assert s[0, 1] == 1 and s[0, 0] == 0      # right shift: last column wraps only with np.roll
+    assert s[3, 0] == 0                        # right-edge pixel (3,3)=2 must fall off, not wrap
+    s2 = shift_zero_pad(a, 0, 1)
+    assert s2[1, 0] == 1 and s2[0, 3] == 0 and s2[0, 0] == 0
+
+
+def test_align_sheet_phase_ignores_wrapped_border():
+    from gridlock.stage_b import shift_zero_pad
+
+    ref = np.zeros((8, 8), dtype=np.uint8)
+    ref[2:6, 2:6] = 1
+    # shift by +1 without wrap; np.roll would have put a stray column at x=0
+    moved = shift_zero_pad(ref, 1, 0)
+    dx, dy = align_sheet_phase(moved, ref)
+    assert (dx, dy) == (-1, 0)
+
+
+# --- A-09/A-10: RGBA height correction path ---------------------------------
+
+def test_correct_height_rgba_path_runs_stage_a_locked():
+    from gridlock.pipeline import run_stage_a
+
+    o = [x for x in __import__("gridlock.bench.generator", fromlist=["build_originals"]).build_originals()
+         if x.split == "evaluation"][0]
+    from gridlock.bench.generator import corrupt
+
+    im, _ = corrupt(o, "clean_nearest", k=6, seed=7)
+    raw = np.asarray(im.convert("RGBA")).copy()
+    r = run_stage_a(raw, palette_size=16)
+    # ask for a different height: the loop must re-run Stage A on the RGBA path
+    out, log = correct_height(r.idx, 10, r.palette.hexes, max_iters=2, frames_raw=raw)
+    assert log["mode"] == "rgba"
+    if not log["ok"]:
+        assert len(log["attempts"]) == 2
+        assert all("bbox" in a for a in log["attempts"])
+    else:
+        assert log["attempts"][0]["iter"] == 0
+
+
+def test_palette_lock_assignment_uses_given_colours():
+    from gridlock.palette import palette_from_rgb
+
+    p = palette_from_rgb([(255, 0, 0), (0, 0, 255)])
+    assert p.k == 2 and p.hexes == ["#FF0000", "#0000FF"]

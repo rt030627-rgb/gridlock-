@@ -1,33 +1,99 @@
 {
   "clean_nearest": {
-    "accuracy_mean": 1.0,
-    "aligned_accuracy_mean": 1.0,
+    "accuracy_mean": 0.9999,
+    "aligned_accuracy_mean": 0.9999,
     "grid_exact_rate": 1.0,
     "n": 8
   },
   "phase_offset": {
     "accuracy_mean": 0.0,
-    "aligned_accuracy_mean": 1.0,
+    "aligned_accuracy_mean": 0.9999,
     "grid_exact_rate": 0.0,
     "n": 8
   },
   "bilinear": {
     "accuracy_mean": 0.0,
-    "aligned_accuracy_mean": 0.0,
+    "aligned_accuracy_mean": 0.3497,
+    "grid_exact_rate": 0.0,
+    "n": 8
+  },
+  "bicubic": {
+    "accuracy_mean": 0.0,
+    "aligned_accuracy_mean": 0.1079,
     "grid_exact_rate": 0.0,
     "n": 8
   },
   "jpeg_q90": {
-    "accuracy_mean": 0.042,
-    "aligned_accuracy_mean": 0.042,
-    "grid_exact_rate": 0.25,
+    "accuracy_mean": 0.1699,
+    "aligned_accuracy_mean": 0.2285,
+    "grid_exact_rate": 0.875,
+    "n": 8
+  },
+  "jpeg_q60": {
+    "accuracy_mean": 0.2025,
+    "aligned_accuracy_mean": 0.2406,
+    "grid_exact_rate": 0.75,
+    "n": 8
+  },
+  "gaussian_blur": {
+    "accuracy_mean": 0.5936,
+    "aligned_accuracy_mean": 0.5936,
+    "grid_exact_rate": 0.875,
     "n": 8
   },
   "gaussian_noise": {
-    "accuracy_mean": 0.118,
-    "aligned_accuracy_mean": 0.118,
+    "accuracy_mean": 0.3304,
+    "aligned_accuracy_mean": 0.3304,
+    "grid_exact_rate": 0.5,
+    "n": 8
+  },
+  "salt_pepper": {
+    "accuracy_mean": 0.4866,
+    "aligned_accuracy_mean": 0.4866,
+    "grid_exact_rate": 0.625,
+    "n": 8
+  },
+  "palette_reduce": {
+    "accuracy_mean": 0.5144,
+    "aligned_accuracy_mean": 0.5144,
+    "grid_exact_rate": 1.0,
+    "n": 8
+  },
+  "contrast_saturation": {
+    "accuracy_mean": 0.5291,
+    "aligned_accuracy_mean": 0.5291,
+    "grid_exact_rate": 1.0,
+    "n": 8
+  },
+  "alpha_blend_checker": {
+    "accuracy_mean": 0.0,
+    "aligned_accuracy_mean": 0.0,
+    "grid_exact_rate": 0.0,
+    "n": 8
+  },
+  "alpha_blend_solid": {
+    "accuracy_mean": 0.5144,
+    "aligned_accuracy_mean": 0.5144,
+    "grid_exact_rate": 1.0,
+    "n": 8
+  },
+  "mixed_alpha_edge": {
+    "accuracy_mean": 0.9999,
+    "aligned_accuracy_mean": 0.9999,
+    "grid_exact_rate": 1.0,
+    "n": 8
+  },
+  "pixel_jitter": {
+    "accuracy_mean": 0.9996,
+    "aligned_accuracy_mean": 0.9996,
+    "grid_exact_rate": 1.0,
+    "n": 8
+  },
+  "scale_odd": {
+    "accuracy_mean": 0.0791,
+    "aligned_accuracy_mean": 0.0791,
     "grid_exact_rate": 0.125,
     "n": 8
   },
-  "_note": "evaluation split, logical_w<=32 originals (8 of 20), k=6, seed=7; aligned allows w+1 cell per §2 edge-partial rule"
+  "_note": "evaluation split, logical_w<=32 originals (8 of 20), k=6, seed=7; aligned allows one extra row/col per \u00a72 edge-partial rule; all 16 corruption categories of generator.CORRUPTIONS"
 }

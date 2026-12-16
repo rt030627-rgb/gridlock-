@@ -11,7 +11,7 @@ import numpy as np
 
 from . import TOOL_VERSION
 from .grid_recover import cell_edges, recover_grid
-from .palette import PaletteResult, assign_indices, build_palette
+from .palette import PaletteResult, assign_indices, build_palette, palette_from_rgb
 from .png_io import semantic_digest
 from .preprocess import A0Result, step_a0
 from .sampler import CellSample, sample_cells
@@ -45,6 +45,7 @@ def run_stage_a(
     outline_index: int | None = None,
     dither: bool = False,
     palette_size: int | None = None,
+    palette_lock: list[tuple[int, int, int]] | None = None,
 ) -> StageAResult:
     p = dict(DEFAULT_PARAMS)
     if params:
@@ -100,11 +101,15 @@ def run_stage_a(
     # A3
     t3 = time.perf_counter()
     weights = np.where(sample.opaque, sample.alpha_ratio, 0.0)
-    pal = build_palette(
-        sample.ok, weights,
-        palette_size=p["palette_size"], seed=p["k_seed"],
-        merge_delta_e=p["merge_delta_e"],
-    )
+    if palette_lock:
+        # §7.2: Stage A re-run keeps the logical size and the locked palette
+        pal = palette_from_rgb(palette_lock)
+    else:
+        pal = build_palette(
+            sample.ok, weights,
+            palette_size=p["palette_size"], seed=p["k_seed"],
+            merge_delta_e=p["merge_delta_e"],
+        )
     idx = assign_indices(sample.ok, sample.opaque, pal)
     timings["a3_ms"] = (time.perf_counter() - t3) * 1000
 

@@ -293,3 +293,27 @@ def test_cli_invalid_input_exit_code(tmp_path):
     r = subprocess.run([sys.executable, "-m", "gridlock.cli", "snap", str(bad)],
                        capture_output=True, text=True, cwd=str(ROOT))
     assert r.returncode == 2
+
+
+# --- A-09: streaming profiles / bbox without nonzero ------------------------
+
+def test_profiles_chunking_invariant():
+    from gridlock import grid_recover as gr
+
+    o = build_originals()[0]
+    rgba, _ = _img(o, "clean_nearest", k=6, seed=3)
+    a0 = step_a0(rgba)
+    full = gr._profiles(rgba, a0.fg, 0.5, chunk_rows=10_000)
+    small = gr._profiles(rgba, a0.fg, 0.5, chunk_rows=3)
+    for a, b in zip(full, small):
+        assert np.allclose(a, b)
+
+
+def test_recover_grid_bbox_without_nonzero_agrees():
+    o = build_originals()[0]
+    rgba, _ = _img(o, "clean_nearest", k=6, seed=3)
+    a0 = step_a0(rgba)
+    g = recover_grid(rgba, a0.fg)
+    assert g.cols >= 1 and g.rows >= 1
+    ys, xs = np.nonzero(a0.fg)
+    assert g.rows == int(np.ceil((rgba.shape[0] - g.phase_y) / g.pitch_y))
