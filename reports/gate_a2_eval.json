@@ -27,12 +27,12 @@
   "jpeg_q90": {
     "n": 8,
     "grid_exact_rate": 1.0,
-    "aligned_accuracy_mean": 0.2285
+    "aligned_accuracy_mean": 0.5677
   },
   "jpeg_q60": {
     "n": 8,
     "grid_exact_rate": 1.0,
-    "aligned_accuracy_mean": 0.299
+    "aligned_accuracy_mean": 0.5781
   },
   "gaussian_blur": {
     "n": 8,
@@ -52,7 +52,7 @@
   "palette_reduce": {
     "n": 8,
     "grid_exact_rate": 1.0,
-    "aligned_accuracy_mean": 0.5144
+    "aligned_accuracy_mean": 0.995
   },
   "contrast_saturation": {
     "n": 8,
@@ -62,12 +62,12 @@
   "alpha_blend_checker": {
     "n": 8,
     "grid_exact_rate": 1.0,
-    "aligned_accuracy_mean": 0.5143
+    "aligned_accuracy_mean": 0.995
   },
   "alpha_blend_solid": {
     "n": 8,
     "grid_exact_rate": 1.0,
-    "aligned_accuracy_mean": 0.5144
+    "aligned_accuracy_mean": 0.995
   },
   "mixed_alpha_edge": {
     "n": 8,
@@ -84,7 +84,7 @@
     "n_categories": 16,
     "grid_exact_mean": 0.8359,
     "grid_exact_min": 0.25,
-    "aligned_accuracy_mean": 0.567
+    "aligned_accuracy_mean": 0.6958
   },
   "_note": "split=evaluation, logical_w<=32 originals (8), k=6, seed=7; grid_exact allows one extra row/col per §2 partial-cell rule; aligned allows ±1 align"
 }

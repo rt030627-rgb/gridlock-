@@ -162,14 +162,19 @@ def make_original(kind: str, size: int, seed: int, split: str) -> Original:
 
 
 def _canonical(o: Original) -> Original:
-    """Apply the §5.4 topology rules once so a "clean" truth grid is a fixed point."""
+    """Apply the §5.4 topology rules once so a "clean" truth grid is a fixed point.
+
+    The truth grid must stay identical to the one the benchmark was authored against,
+    so the A-16 high-contrast orphan protection is disabled here (distance threshold
+    above any OKLab distance).
+    """
     import numpy as np
     from ..color_arr import rgb8_to_oklab_arr
     from ..topology import clean_topology
 
     arr = np.frombuffer(o.index_grid, dtype=np.uint8).reshape(o.logical_h, o.logical_w).copy()
     pal_lab = rgb8_to_oklab_arr(np.array(o.palette, dtype=np.uint8))
-    out = clean_topology(arr, pal_lab)
+    out = clean_topology(arr, pal_lab, orphan_max_delta_e=99.0)
     return Original(o.name, o.kind, o.logical_w, o.logical_h, o.palette, out.tobytes(), o.split)
 
 

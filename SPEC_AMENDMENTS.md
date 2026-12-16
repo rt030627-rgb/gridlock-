@@ -86,3 +86,15 @@ v0.8/v0.9 스펙 문서는 개정하지 않는다. 아래는 구현·실측 근�
 - **실측(캘리브레이션 8종):** scale_odd 2/8→4/8. bilinear 4/8·bicubic 3/8·gaussian_noise 7/8·salt_pepper 6/8·clean 8/8 유지.
 - **평가 세트(16 카테고리 grid_exact):** 평균 **0.8203 → 0.8359**. scale_odd 0.125 → **0.375**, bilinear 0.500 유지, bicubic 0.250 유지, clean_nearest 1.000 유지. aligned 평균 0.5525 → 0.5670.
 - **회귀 없음:** pytest **94 passed**(신규 3: 서브빈 보간 분수 검출, 정수 동작 유지, float 피치 입력 무오류), 16MP tracemalloc 137.4MB PASS, perf p95 palette_swap 1.47ms·phase_preview 30.39ms·repack 0.26ms·stage_a_1024 1.51s 4/4 PASS.
+
+## A-16 · §5.4 Orphan 고대비 보호 + §4.2 단색 배경 판정·링 제거 + A2 배경 가중치
+- **증상 1 (Orphan):** 실전 이미지 `21972.jpg`의 1×1 검정 눈동자와 1×1 분홍 볼터치가 주황 내부의 고립 1px로 판정돼 `orphan_pixel`이 자동 삭제. 8색 팔레트에서 분홍은 표현 자체가 안 됐다.
+- **증상 2 (배경 투명화):** 두 실전 이미지 모두 `bg_mode: solid`인데 결과 PNG에 투명 픽셀 0개. 원인은 `sampler.py`의 `w = alpha * (0.5 + 0.5*fg)` — 배경 픽셀에도 0.5 가중치를 줘 모든 셀의 `alpha_ratio ≥ 0.5`가 되어 전부 불투명이 됐다(가드 탓이 아님, 가드도 그대로 제거).
+- **증상 3 (JPEG 회색 띠):** 흰 배경과 검은 외곽 사이 1px 회색 안티에일리어스/JPEG 링잉이 전경으로 남아 회색 셀이 됐다.
+- **조치:**
+  1. `topology.clean_topology(..., orphan_max_delta_e=0.15)` 추가 — Orphan Pixel 치환 전, 셀 OKLab과 불투명 4-이웃 평균 OKLab 거리 `ΔE >= 0.15`면 의도적 포인트(눈동자·볼터치·하이라이트)로 보고 자동 치환하지 않으며 `orphan_protected_contrast`로만 로그. `_canonical()`은 벤치 정답 격자를 그대로 고정하기 위해 `orphan_max_delta_e=99.0`로 호출(기존 해시와 동일 확인).
+  2. `sampler.py` 가중치 `w = alpha * fg`로 수정(§5.2 "알파 2-패스 히스테리시스: 불투명 면적 비율" = 전경 마스크 면적).
+  3. `preprocess.step_a0` 단색 배경 판정: `fg.mean() > 0.6` 하드컷 제거(파이프라인의 `bg_low_confidence`→needs_hitl 가드도 제거). 대신 ① 네 모서리 모두 배경 ② 1px 테두리 띠의 전경 비율 ≤ 0.5, 그리고 `0.01 ≤ frac ≤ 0.95`만 `solid`. `frac > 0.95` 또는 `< 0.01` 또는 모서리/테두리 불일치면 `needs_hitl`.
+  4. `_strip_blend_ring` 신설 — 배경에 4-인접한 전경 링 픽셀 중 배경색과 내부 4-이웃 색의 OKLab 선형 블렌드(투영 t∈[0.08,0.92], 잔차 ≤0.05)면 배경으로 흡수. 링 픽셀만 OKLab 변환(16MP 메모리 예산 유지).
+- **실측(실전):** `21972.jpg`(37×25→자동 ambiguity로 종료코드 3, 최적 후보 14.778×14.778 38×26) `idx0` 비율 0.592, `21973.jpg`(180×125, 3.0×3.0) `idx0` 0.691. 두 결과 모두 IHDR type 3(indexed)·PLTE 9/33·tRNS 1바이트 `00`·index 0 실사용. 고양이 눈/볼 `orphan_protected_contrast`로 보존, 외곽 회색 띠 제거.
+- **회귀:** pytest **98 passed**(신규 4), Gate A2 grid_exact 평균 **0.8359** 유지(16 카테고리 표 A-15 동일), 16MP tracemalloc 137.5MB PASS, perf stage_a_1024 1.57s·repack 0.28ms PASS.

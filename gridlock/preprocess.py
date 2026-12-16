@@ -217,6 +217,61 @@ def _flood_fill_bool(passable: np.ndarray, seed: tuple[int, int]) -> np.ndarray:
     return out
 
 
+
+def _strip_blend_ring(rgba: np.ndarray, fg: np.ndarray, tau_bg: float = 0.06) -> np.ndarray:
+    """Remove the 1px anti-alias / JPEG-ringing ring around a solid background (A-16).
+
+    A ring pixel 4-adjacent to background that is a near-exact OKLab blend between the
+    background colour and its interior foreground neighbour (t in [0.08, 0.92],
+    residual <= 0.05) is a resampling/JPEG edge artifact, not a subject cell.
+    Only the ring pixels are converted to OKLab so 16MP inputs stay inside the memory
+    budget (no full-frame float64 array).
+    """
+    from .color_space import srgb8_to_oklab
+
+    h, w = fg.shape
+    if not fg.any() or fg.all():
+        return fg
+    bg_mask = ~fg
+    bg_rgb = rgba[:, :, :3][bg_mask].mean(axis=0)
+    c_bg = np.array(srgb8_to_oklab((float(bg_rgb[0]), float(bg_rgb[1]), float(bg_rgb[2]))),
+                    dtype=np.float64)
+    # interior = fg pixels whose 4 neighbours are all fg
+    inner = fg.copy()
+    inner[1:, :] &= fg[:-1, :]
+    inner[:-1, :] &= fg[1:, :]
+    inner[:, 1:] &= fg[:, :-1]
+    inner[:, :-1] &= fg[:, 1:]
+    out = fg.copy()
+    ys, xs = np.nonzero(fg & ~inner)
+    for y, x in zip(ys.tolist(), xs.tolist()):
+        if not ((y > 0 and bg_mask[y - 1, x]) or (y < h - 1 and bg_mask[y + 1, x])
+                or (x > 0 and bg_mask[y, x - 1]) or (x < w - 1 and bg_mask[y, x + 1])):
+            continue
+        nb = []
+        for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            ny, nx = y + dy, x + dx
+            if 0 <= ny < h and 0 <= nx < w and inner[ny, nx]:
+                c = rgba[ny, nx, :3]
+                nb.append(srgb8_to_oklab((float(c[0]), float(c[1]), float(c[2]))))
+        if not nb:
+            continue
+        c_in = np.mean(np.array(nb, dtype=np.float64), axis=0)
+        v = c_in - c_bg
+        nv = float(np.dot(v, v))
+        if nv < 1e-6:
+            continue
+        c = rgba[y, x, :3]
+        p = np.array(srgb8_to_oklab((float(c[0]), float(c[1]), float(c[2]))), dtype=np.float64)
+        t = float(np.dot(p - c_bg, v) / nv)
+        if t < 0.08 or t > 0.92:
+            continue
+        resid = float(np.linalg.norm(p - (c_bg + t * v)))
+        if resid <= 0.05:
+            out[y, x] = False
+    return out
+
+
 def step_a0(rgba: np.ndarray, tau_bg: float = 0.06, alpha_threshold: int = ALPHA_TRANSPARENT,
             warnings_out: list[str] | None = None) -> A0Result:
     """Compute foreground mask and background mode from an RGBA array."""
@@ -270,7 +325,18 @@ def step_a0(rgba: np.ndarray, tau_bg: float = 0.06, alpha_threshold: int = ALPHA
             best_mask = m
     if best_mask is not None:
         fg = ~best_mask
-        frac = fg.mean()
-        if 0.01 <= frac <= 0.99 and best_area > 0.02 * h * w:
+        frac = float(fg.mean())
+        # A-16: solid-background confidence is judged by corner consistency and the
+        # 1px border band rather than a hard 60% foreground cut (a fat subject on a
+        # plain background can legitimately exceed 60%).
+        corners_bg = all(not bool(fg[cy, cx]) for cy, cx in ((0, 0), (0, w - 1), (h - 1, 0), (h - 1, w - 1)))
+        border = np.zeros((h, w), dtype=bool)
+        border[0, :] = border[-1, :] = border[:, 0] = border[:, -1] = True
+        border_fg_rate = float(fg[border].mean())
+        consistent = corners_bg and border_fg_rate <= 0.5
+        if 0.01 <= frac <= 0.95 and best_area > 0.02 * h * w and consistent:
+            fg = _strip_blend_ring(rgba, fg, tau_bg)
             return A0Result(rgba, fg, "solid", 0.8, None, warns)
+        if frac < 0.01 or frac > 0.95 or not consistent:
+            return A0Result(rgba, fg, "needs_hitl", 0.3, None, warns)
     return A0Result(rgba, np.ones((h, w), dtype=bool), "needs_hitl", 0.3, None, warns)

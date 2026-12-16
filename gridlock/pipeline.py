@@ -62,12 +62,8 @@ def run_stage_a(
 
     if a0.bg_mode == "needs_hitl" and mode == "snap":
         warnings.append("bg_needs_hitl")
-    if a0.bg_mode == "solid":
-        # a solid background found by flood fill is only trusted when the resulting
-        # foreground stays small — otherwise the key ate the whole subject
-        if a0.fg.mean() > 0.6:
-            warnings.append("bg_low_confidence")
-            a0.bg_mode = "needs_hitl"
+    # A-16: the old "fg.mean() > 0.6 -> needs_hitl" hard cut was removed. A0 now
+    # judges a solid key by corner consistency + 1px border band (preprocess.step_a0).
 
     # A1
     t1 = time.perf_counter()

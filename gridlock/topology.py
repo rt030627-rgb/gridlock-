@@ -73,8 +73,15 @@ def clean_topology(
     protected: np.ndarray | None = None,
     max_rounds: int = 3,
     fixes_log: list | None = None,
+    orphan_max_delta_e: float = 0.15,
 ) -> np.ndarray:
-    """Apply isolated-alpha / orphan / double-pixel rules with post-recolour invariants."""
+    """Apply isolated-alpha / orphan / double-pixel rules with post-recolour invariants.
+
+    Orphan Pixel protection: an isolated 1px cell whose OKLab distance to the mean of its
+    opaque 4-neighbours is >= ``orphan_max_delta_e`` is treated as an intentional detail
+    (eye, blush, highlight) and is not repainted — only logged as
+    ``orphan_protected_contrast``.
+    """
     idx = idx.copy()
     h, w = idx.shape
     log = fixes_log if fixes_log is not None else []
@@ -116,6 +123,14 @@ def clean_topology(
                         break
                 if not has:
                     vals = [snap[ny, nx] for ny, nx in _n4(y, x, h, w) if snap[ny, nx] > 0]
+                    if vals:
+                        nb_lab = np.array([palette_lab[vv - 1] for vv in vals], dtype=np.float64)
+                        nb_mean = nb_lab.mean(axis=0)
+                        d = float(np.sqrt(((palette_lab[v - 1] - nb_mean) ** 2).sum()))
+                        if d >= orphan_max_delta_e:
+                            log.append({"rule": "orphan_protected_contrast", "at": [y, x], "to": int(v),
+                                        "delta_e": round(d, 4)})
+                            continue
                     if vals:
                         counts = {}
                         for vv in vals:

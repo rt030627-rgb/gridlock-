@@ -60,7 +60,7 @@ def sample_cells(
             if x1c <= x0c:
                 continue
             area = (x1 - x0) * (y1 - y0)
-            w = strip_a[:, x0c:x1c] * (0.5 + 0.5 * strip_fg[:, x0c:x1c])
+            w = strip_a[:, x0c:x1c] * strip_fg[:, x0c:x1c].astype(np.float64)
             ar[r, c] = float(w.sum() / max(1, area))
             wsum = float(w.sum())
             if wsum > 0:

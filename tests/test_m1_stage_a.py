@@ -422,3 +422,66 @@ def test_recover_grid_float_pitch_accepted_no_crash():
     fg = np.ones((h, w), dtype=bool)
     g = gr.recover_grid(rgba, fg)
     assert g.pitch_x >= 2 and g.cols >= 1
+
+
+# --- A-16: orphan contrast protection + solid background keying ---------------
+
+def test_orphan_high_contrast_detail_preserved():
+    """A 1x1 dark eye and 1x1 pink cheek on orange must survive clean_topology (A-16)."""
+    from gridlock.color_space import srgb8_to_oklab
+
+    orange = np.array([246, 150, 8], dtype=np.uint8)
+    dark = np.array([16, 10, 8], dtype=np.uint8)
+    pink = np.array([255, 156, 170], dtype=np.uint8)
+    idx = np.full((9, 9), 1, dtype=np.uint8)
+    pal_rgb = [tuple(int(v) for v in c) for c in (orange, dark, pink)]
+    pal_lab = np.array([srgb8_to_oklab(c) for c in pal_rgb])
+    idx[4, 2] = 2   # 1x1 eye
+    idx[4, 6] = 3   # 1x1 blush
+    log: list = []
+    out = clean_topology(idx, pal_lab, fixes_log=log)
+    assert out[4, 2] == 2, "high-contrast 1px eye must be preserved"
+    assert out[4, 6] == 3, "high-contrast 1px cheek must be preserved"
+    assert any(f["rule"] == "orphan_protected_contrast" for f in log)
+
+
+def test_orphan_low_contrast_still_cleaned():
+    from gridlock.color_space import srgb8_to_oklab
+
+    orange = np.array([246, 150, 8], dtype=np.uint8)
+    near = np.array([187, 116, 22], dtype=np.uint8)  # dL 0.134, dE 0.139 < 0.15
+    idx = np.full((9, 9), 1, dtype=np.uint8)
+    pal_lab = np.array([srgb8_to_oklab(tuple(int(v) for v in c)) for c in (orange, near)])
+    idx[4, 4] = 2
+    out = clean_topology(idx, pal_lab)
+    assert out[4, 4] == 1, "low-contrast orphan should still be repainted"
+
+
+def test_solid_background_keyed_transparent_and_ring_removed():
+    """White background + JPEG-like gray ring -> fg excludes bg and ring; index 0 used."""
+    from gridlock.preprocess import step_a0
+    from gridlock.pipeline import run_stage_a
+
+    arr = np.zeros((48, 48, 4), dtype=np.uint8)
+    arr[:, :, :3] = 255
+    arr[:, :, 3] = 255
+    arr[8:40, 8:40, :3] = (230, 140, 20)
+    arr[9, 8:40, :3] = (18, 14, 12)             # dark outline just inside the edge
+    arr[8, 8:40, :3] = (130, 128, 126)          # gray ring = blend(white, outline)
+    a0 = step_a0(arr)
+    assert a0.bg_mode == "solid"
+    assert not a0.fg[0, 0] and not a0.fg[8, 20], "background and gray ring must be background"
+    r = run_stage_a(arr, mode="snap", palette_size=8, outline_mode="none")
+    assert (r.idx == 0).any(), "index 0 (transparency) must appear in the output"
+
+
+def test_solid_key_allows_large_subject_over_60_percent():
+    """A large subject on a plain background must stay 'solid' (A-16 corner/border rule)."""
+    from gridlock.preprocess import step_a0
+
+    arr = np.zeros((40, 40, 4), dtype=np.uint8)
+    arr[:, :, :3] = 255
+    arr[:, :, 3] = 255
+    arr[4:36, 4:36, :3] = (30, 30, 30)   # 64% of the frame
+    a0 = step_a0(arr)
+    assert a0.bg_mode == "solid"
