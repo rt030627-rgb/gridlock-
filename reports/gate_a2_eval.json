@@ -1,22 +1,33 @@
 {
   "clean_nearest": {
-    "acc_mean": 1.0,
-    "exact_rate": 1.0
+    "accuracy_mean": 1.0,
+    "aligned_accuracy_mean": 1.0,
+    "grid_exact_rate": 1.0,
+    "n": 8
   },
   "phase_offset": {
-    "acc_mean": 0.0,
-    "exact_rate": 0.0
+    "accuracy_mean": 0.0,
+    "aligned_accuracy_mean": 1.0,
+    "grid_exact_rate": 0.0,
+    "n": 8
   },
   "bilinear": {
-    "acc_mean": 0.0,
-    "exact_rate": 0.0
+    "accuracy_mean": 0.0,
+    "aligned_accuracy_mean": 0.0,
+    "grid_exact_rate": 0.0,
+    "n": 8
   },
   "jpeg_q90": {
-    "acc_mean": 0.055,
-    "exact_rate": 0.333
+    "accuracy_mean": 0.042,
+    "aligned_accuracy_mean": 0.042,
+    "grid_exact_rate": 0.25,
+    "n": 8
   },
   "gaussian_noise": {
-    "acc_mean": 0.157,
-    "exact_rate": 0.167
-  }
+    "accuracy_mean": 0.118,
+    "aligned_accuracy_mean": 0.118,
+    "grid_exact_rate": 0.125,
+    "n": 8
+  },
+  "_note": "evaluation split, logical_w<=32 originals (8 of 20), k=6, seed=7; aligned allows w+1 cell per §2 edge-partial rule"
 }
