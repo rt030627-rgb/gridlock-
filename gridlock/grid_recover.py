@@ -297,6 +297,7 @@ def recover_grid(
     w_w: float = 2.0,
     lambda_cell: float = 0.05,
     top_candidates: int = 12,
+    w_aspect: float = 0.20,
 ) -> GridResult:
     """Detect (pitch_x, phase_x, cols) and (pitch_y, phase_y, rows)."""
     h, w = rgba.shape[:2]
@@ -474,8 +475,17 @@ def recover_grid(
 
     scored_x = score_axis(cand_x, Pn_x, w, 1)
     scored_y = score_axis(cand_y, Pn_y, h, 0)
-    bx = scored_x[0]
-    by = scored_y[0]
+
+    # §5.1 pair evaluation (A-12): pick the (k_x, k_y) pair jointly with an aspect
+    # soft penalty, so a blur/resample that makes one axis fall to a divisor (3px
+    # vs 6px) cannot win while the other axis is strongly right.
+    pairs = []
+    for sx in scored_x[:4]:
+        for sy in scored_y[:4]:
+            pen = w_aspect * abs(math.log2(sx[1] / sy[1])) if sx[1] > 0 and sy[1] > 0 else 0.0
+            pairs.append((sx[0] + sy[0] - pen, sx, sy))
+    pairs.sort(key=lambda t: (-t[0], t[1][1], t[2][1]))
+    _pair_score, bx, by = pairs[0]
 
     def uniform_score(P: np.ndarray, k: float, length: int) -> float:
         if k <= 1:

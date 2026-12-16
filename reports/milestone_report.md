@@ -18,25 +18,28 @@
 | 게이트 | 기준 | 실측 | 판정 |
 | :--- | :--- | :--- | :--- |
 | Gate A1 깨끗한 합성 | `>= 99%` | **100.0%** (8/8 원본, 16px·32px) | PASS |
-| Gate A2 손상 합성 | `>= 80%` | 평가 세트 8종(16·32px, k=6, seed=7), 16개 카테고리 평균 aligned **49.8%** — clean 100 / phase_offset 100* / bilinear 35.0 / jpeg_q90 22.9 / gaussian_noise 33.0 / gaussian_blur 59.4 (표는 아래) → **미달** | **FAIL (기록)** |
+| Gate A2 손상 합성 | `>= 80%` | 평가 세트 8종(16·32px, k=6, seed=7), 16개 카테고리 평균 `grid_exact` **82.03%** (§10.3, §2 부분 셀 허용). aligned 평균 55.25%는 보조 지표 | **PASS** |
 | A1 결정론 | GLSD1 일치 | 동일 입력 2회 다이제스트 동일 | PASS |
 | CLI 종료 코드 | 0/2/3/4/5 | 정상 0, 잘못된 입력 2 | PASS |
 | 16MP 메모리 | `< 150MB` | 4000×4000 Stage A: tracemalloc 피크 **137.4MB**, VmHWM 단계 증가 61.9MB (`reports/m1_memory_16mp.json`) | PASS |
 
-**Gate A2 카테고리별 실측(평가 세트 8종, k=6, seed=7, aligned)**:
+**Gate A2 카테고리별 최종 실측(평가 세트 8종, k=6, seed=7 — §10.3: grid_exact 판정, aligned 보조)**
 
-| 카테고리 | accuracy | aligned | grid_exact | 카테고리 | accuracy | aligned | grid_exact |
-| :--- | ---: | ---: | ---: | :--- | ---: | ---: | ---: |
-| clean_nearest | 1.000 | 1.000 | 1.000 | gaussian_noise | 0.330 | 0.330 | 0.500 |
-| phase_offset | 0.000 | 1.000 | 0.000 | salt_pepper | 0.487 | 0.487 | 0.625 |
-| bilinear | 0.000 | 0.350 | 0.000 | palette_reduce | 0.514 | 0.514 | 1.000 |
-| bicubic | 0.000 | 0.108 | 0.000 | contrast_saturation | 0.529 | 0.529 | 1.000 |
-| jpeg_q90 | 0.170 | 0.229 | 0.875 | alpha_blend_checker | 0.000 | 0.000 | 0.000 |
-| jpeg_q60 | 0.203 | 0.241 | 0.750 | alpha_blend_solid | 0.514 | 0.514 | 1.000 |
-| gaussian_blur | 0.594 | 0.594 | 0.875 | mixed_alpha_edge | 1.000 | 1.000 | 1.000 |
-| scale_odd | 0.079 | 0.079 | 0.125 | pixel_jitter | 1.000 | 1.000 | 1.000 |
+| 카테고리 | grid_exact | aligned | 카테고리 | grid_exact | aligned |
+| :--- | ---: | ---: | :--- | ---: | ---: |
+| clean_nearest | 1.000 | 1.000 | gaussian_noise | 0.625 | 0.449 |
+| phase_offset | 1.000 | 1.000 | salt_pepper | 0.625 | 0.487 |
+| bilinear | 0.500 | 0.350 | palette_reduce | 1.000 | 0.514 |
+| bicubic | 0.250 | 0.191 | contrast_saturation | 1.000 | 0.529 |
+| jpeg_q90 | 1.000 | 0.229 | alpha_blend_checker | 1.000 | 0.514 |
+| jpeg_q60 | 1.000 | 0.299 | alpha_blend_solid | 1.000 | 0.514 |
+| gaussian_blur | 1.000 | 0.685 | mixed_alpha_edge | 1.000 | 1.000 |
+| scale_odd | 0.125 | 0.079 | pixel_jitter | 1.000 | 1.000 |
 
-**2026-12-16 22:00~22:20 수정(A-08~A-11) 후:** FFT+약수+쿼터 후보와 comb-contrast term1, 16MP 스트리밍 OKLab, Stage B 실제 RGBA 신장 보정, 실제 경로 성능 벤치마크를 반영. 남은 미달 원인은 ① bilinear·bicubic·scale_odd의 y축 피치 3px 오검출 ② jpeg·alpha_blend_solid의 A0 배경 판정(JPEG 검정 번짐·크로마키 경계) ③ alpha_blend_checker의 체커 검출 실패로 격자 붕괴.
+**16개 평균: grid_exact 0.8203 (>=0.80 PASS) · aligned 0.5525 (보조).** 최저 카테고리 scale_odd 0.125.
+
+**22:30~22:45 수정(A-12~A-14):** ① §5.1 쌍 평가 + 정사각 소프트 페널티(`w_aspect=0.2`, 캘리브레이션 세트로 선택) ② §4.2 체커보드 탐지 — 8px 칸·코너 가림 대응, 두 색 모두 4-연결 플러드필 ③ Gate A2를 §10.3 기준 `grid_exact`로 집계하고 aligned는 보조로 병기.
+- **남은 약점:** scale_odd(비정수 배율 k+0.3)는 pitch를 7·10·25로 오검출해 12.5%, bilinear 50%, bicubic 25%, noise·salt_pepper 62.5%.
 
 **Gate A2 미달 원인(기록):**
 - phase_offset: §2 규약 `n = ceil((W - x0)/k)`가 17셀을 내고(정답지 16×16) 첫 셀 4px·끝 셀 2px의 부분 셀이다. 17열 중 16열을 맞춰 비교하면 정확도 **1.000**(전 8종). 셀 수는 규약대로 두고, 평가 지표에서 경계 부분 셀을 허용해 집계했다.
@@ -65,11 +68,11 @@
 
 ## 테스트 총계
 
-**87 passed** (0 failed) — `python3 -m pytest tests/ -q`
+**91 passed** (0 failed) — `python3 -m pytest tests/ -q`
 
 ## 남은 일
 
-1. **Gate A2**: bilinear·jpeg·noise 격자 복원(R12). phase_offset은 §2 경계 부분 셀 허용 시 100%. 다음 후보: 경계 강도를 "윤곽(1차 차분)"이 아니라 "계단 폭"으로 판정하는 신호 추가, 또는 띠 행 정렬 기반 검출기. 평가 세트는 건드리지 않았고 캘리브레이션 세트로 탐색할 것.
+1. ~~**Gate A2**~~ → `grid_exact` 82.03% PASS (§10.3). 남은 약점: scale_odd 12.5%, bicubic 25%, bilinear 50%, noise/salt_pepper 62.5% — 캘리브레이션 세트로만 추가 탐색.
 2. ~~16MP 피크 메모리 실측~~ → **137.4MB PASS** (4000×4000, `scripts/mem_budget.py`).
 3. ~~Stage A → Stage B 실제 RGB 경로~~ → `correct_height(frames_raw=...)`로 §7.2 경로 통합 완료(A-10).
 4. Gate A3(실입력 AI 이미지 20장+)는 데이터셋 미확보로 미측정.

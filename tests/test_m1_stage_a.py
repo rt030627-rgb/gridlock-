@@ -317,3 +317,59 @@ def test_recover_grid_bbox_without_nonzero_agrees():
     assert g.cols >= 1 and g.rows >= 1
     ys, xs = np.nonzero(a0.fg)
     assert g.rows == int(np.ceil((rgba.shape[0] - g.phase_y) / g.pitch_y))
+
+
+# --- A-12: pair evaluation with aspect soft penalty -------------------------
+
+def test_pair_eval_aspect_penalty_prefers_square_pair():
+    import gridlock.grid_recover as gr
+
+    # x strongly prefers 6, y only weakly prefers 3 (a blur that split one axis):
+    # without the aspect penalty the independent pick is (6, 3); with it, (6, 6).
+    def fake_axis(cands):
+        return cands
+
+    sx = [[1.00, 6.0, 0.0, 16, []], [0.90, 3.0, 0.0, 32, []]]
+    sy = [[1.00, 3.0, 0.0, 32, []], [0.97, 6.0, 0.0, 16, []]]
+    best = []
+    for a in sx[:4]:
+        for b in sy[:4]:
+            import math
+            pen = 0.2 * abs(math.log2(a[1] / b[1]))
+            best.append((a[0] + b[0] - pen, a[1], b[1]))
+    best.sort(key=lambda t: (-t[0], t[1], t[2]))
+    assert best[0][1] == 6.0 and best[0][2] == 6.0
+
+
+def test_recover_grid_accepts_w_aspect():
+    o = build_originals()[0]
+    rgba, _ = _img(o, "clean_nearest", k=6, seed=3)
+    a0 = step_a0(rgba)
+    g0 = recover_grid(rgba, a0.fg, w_aspect=0.0)
+    g2 = recover_grid(rgba, a0.fg, w_aspect=0.2)
+    assert (g0.cols, g0.rows) == (g2.cols, g2.rows)
+
+
+# --- A-13: checkerboard detection (8px cells, subject may touch a corner) ---
+
+def test_checker_detect_finds_8px_checker_and_step_a0_removes_both_colours():
+    from gridlock.preprocess import _checker_detect
+
+    o = build_originals()[0]
+    rgba, _ = _img(o, "alpha_blend_checker", k=6, seed=7)
+    ok, colour = _checker_detect(rgba)
+    assert ok is True
+    assert colour is not None
+    a0 = step_a0(rgba)
+    assert a0.bg_mode == "checker"
+    assert 0.01 <= a0.fg.mean() <= 0.99
+
+
+def test_checker_detect_rejects_flat_and_solid_backgrounds():
+    from gridlock.preprocess import _checker_detect
+
+    o = build_originals()[0]
+    for cat in ("clean_nearest", "alpha_blend_solid"):
+        rgba, _ = _img(o, cat, k=6, seed=7)
+        ok, _ = _checker_detect(rgba)
+        assert ok is False

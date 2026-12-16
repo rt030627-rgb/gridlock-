@@ -1,99 +1,90 @@
 {
   "clean_nearest": {
-    "accuracy_mean": 0.9999,
-    "aligned_accuracy_mean": 0.9999,
+    "n": 8,
     "grid_exact_rate": 1.0,
-    "n": 8
+    "aligned_accuracy_mean": 0.9999
   },
   "phase_offset": {
-    "accuracy_mean": 0.0,
-    "aligned_accuracy_mean": 0.9999,
-    "grid_exact_rate": 0.0,
-    "n": 8
-  },
-  "bilinear": {
-    "accuracy_mean": 0.0,
-    "aligned_accuracy_mean": 0.3497,
-    "grid_exact_rate": 0.0,
-    "n": 8
-  },
-  "bicubic": {
-    "accuracy_mean": 0.0,
-    "aligned_accuracy_mean": 0.1079,
-    "grid_exact_rate": 0.0,
-    "n": 8
-  },
-  "jpeg_q90": {
-    "accuracy_mean": 0.1699,
-    "aligned_accuracy_mean": 0.2285,
-    "grid_exact_rate": 0.875,
-    "n": 8
-  },
-  "jpeg_q60": {
-    "accuracy_mean": 0.2025,
-    "aligned_accuracy_mean": 0.2406,
-    "grid_exact_rate": 0.75,
-    "n": 8
-  },
-  "gaussian_blur": {
-    "accuracy_mean": 0.5936,
-    "aligned_accuracy_mean": 0.5936,
-    "grid_exact_rate": 0.875,
-    "n": 8
-  },
-  "gaussian_noise": {
-    "accuracy_mean": 0.3304,
-    "aligned_accuracy_mean": 0.3304,
-    "grid_exact_rate": 0.5,
-    "n": 8
-  },
-  "salt_pepper": {
-    "accuracy_mean": 0.4866,
-    "aligned_accuracy_mean": 0.4866,
-    "grid_exact_rate": 0.625,
-    "n": 8
-  },
-  "palette_reduce": {
-    "accuracy_mean": 0.5144,
-    "aligned_accuracy_mean": 0.5144,
+    "n": 8,
     "grid_exact_rate": 1.0,
-    "n": 8
-  },
-  "contrast_saturation": {
-    "accuracy_mean": 0.5291,
-    "aligned_accuracy_mean": 0.5291,
-    "grid_exact_rate": 1.0,
-    "n": 8
-  },
-  "alpha_blend_checker": {
-    "accuracy_mean": 0.0,
-    "aligned_accuracy_mean": 0.0,
-    "grid_exact_rate": 0.0,
-    "n": 8
-  },
-  "alpha_blend_solid": {
-    "accuracy_mean": 0.5144,
-    "aligned_accuracy_mean": 0.5144,
-    "grid_exact_rate": 1.0,
-    "n": 8
-  },
-  "mixed_alpha_edge": {
-    "accuracy_mean": 0.9999,
-    "aligned_accuracy_mean": 0.9999,
-    "grid_exact_rate": 1.0,
-    "n": 8
-  },
-  "pixel_jitter": {
-    "accuracy_mean": 0.9996,
-    "aligned_accuracy_mean": 0.9996,
-    "grid_exact_rate": 1.0,
-    "n": 8
+    "aligned_accuracy_mean": 0.9999
   },
   "scale_odd": {
-    "accuracy_mean": 0.0791,
-    "aligned_accuracy_mean": 0.0791,
+    "n": 8,
     "grid_exact_rate": 0.125,
-    "n": 8
+    "aligned_accuracy_mean": 0.0791
   },
-  "_note": "evaluation split, logical_w<=32 originals (8 of 20), k=6, seed=7; aligned allows one extra row/col per \u00a72 edge-partial rule; all 16 corruption categories of generator.CORRUPTIONS"
+  "bilinear": {
+    "n": 8,
+    "grid_exact_rate": 0.5,
+    "aligned_accuracy_mean": 0.3497
+  },
+  "bicubic": {
+    "n": 8,
+    "grid_exact_rate": 0.25,
+    "aligned_accuracy_mean": 0.1914
+  },
+  "jpeg_q90": {
+    "n": 8,
+    "grid_exact_rate": 1.0,
+    "aligned_accuracy_mean": 0.2285
+  },
+  "jpeg_q60": {
+    "n": 8,
+    "grid_exact_rate": 1.0,
+    "aligned_accuracy_mean": 0.299
+  },
+  "gaussian_blur": {
+    "n": 8,
+    "grid_exact_rate": 1.0,
+    "aligned_accuracy_mean": 0.6854
+  },
+  "gaussian_noise": {
+    "n": 8,
+    "grid_exact_rate": 0.625,
+    "aligned_accuracy_mean": 0.4485
+  },
+  "salt_pepper": {
+    "n": 8,
+    "grid_exact_rate": 0.625,
+    "aligned_accuracy_mean": 0.4866
+  },
+  "palette_reduce": {
+    "n": 8,
+    "grid_exact_rate": 1.0,
+    "aligned_accuracy_mean": 0.5144
+  },
+  "contrast_saturation": {
+    "n": 8,
+    "grid_exact_rate": 1.0,
+    "aligned_accuracy_mean": 0.5291
+  },
+  "alpha_blend_checker": {
+    "n": 8,
+    "grid_exact_rate": 1.0,
+    "aligned_accuracy_mean": 0.5143
+  },
+  "alpha_blend_solid": {
+    "n": 8,
+    "grid_exact_rate": 1.0,
+    "aligned_accuracy_mean": 0.5144
+  },
+  "mixed_alpha_edge": {
+    "n": 8,
+    "grid_exact_rate": 1.0,
+    "aligned_accuracy_mean": 0.9999
+  },
+  "pixel_jitter": {
+    "n": 8,
+    "grid_exact_rate": 1.0,
+    "aligned_accuracy_mean": 0.9996
+  },
+  "_summary": {
+    "metric": "grid_exact (v0.8 §10.3); aligned_accuracy is secondary",
+    "n_categories": 16,
+    "grid_exact_mean": 0.8203,
+    "grid_exact_min": 0.125,
+    "aligned_accuracy_mean": 0.5525
+  },
+  "_note": "split=evaluation, logical_w<=32 originals (8), k=6, seed=7; grid_exact allows one extra row/col per §2 partial-cell rule; aligned allows ±1 align"
 }

@@ -97,26 +97,85 @@ def load_rgba(path: str | os.PathLike) -> np.ndarray:
 
 
 def _checker_detect(rgba: np.ndarray) -> tuple[bool, tuple[int, int, int] | None]:
-    """Detect a checkerboard background: corner block label alternation >= 0.75."""
+    """Detect a checkerboard background (§4.2).
+
+    A checkerboard is two alternating colours on a square cell grid. Corner blocks
+    alone miss it when the subject touches a corner (A-13), so the cell size is
+    taken from the run length of the two dominant colours along the image border,
+    then the alternation rate over the border band is required to be >= 0.75.
+    """
     h, w = rgba.shape[:2]
-    # take border pixels; quantise to see alternation
-    for block in (16, 32, 64):
-        if w < block * 2 or h < block * 2:
+    if w < 8 or h < 8:
+        return False, None
+    rgb = rgba[:, :, :3]
+
+    # dominant colours along the 1px border (the checker colours, even if the
+    # subject touches part of the border)
+    border = np.concatenate([rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]]).astype(np.int32)
+    keys = border[:, 0] * 65536 + border[:, 1] * 256 + border[:, 2]
+    vals, counts = np.unique(keys, return_counts=True)
+    top = np.argsort(-counts)[:8]
+    if len(top) < 2:
+        return False, None
+    c0k = int(vals[top[0]])
+    c0 = np.array([(c0k >> 16) & 255, (c0k >> 8) & 255, c0k & 255], dtype=np.int32)
+    c1 = None
+    for t in top[1:]:
+        vk = int(vals[t])
+        v = np.array([(vk >> 16) & 255, (vk >> 8) & 255, vk & 255], dtype=np.int32)
+        if np.abs(v - c0).max() >= 8:
+            c1 = v
+            break
+    if c1 is None:
+        return False, None
+
+    def classify_row(strip: np.ndarray) -> np.ndarray:
+        d0 = np.abs(strip.astype(np.int32) - c0).sum(axis=-1)
+        d1 = np.abs(strip.astype(np.int32) - c1).sum(axis=-1)
+        out = np.full(strip.shape[0], -1, dtype=np.int8)
+        near0 = d0 <= 24
+        near1 = (d1 <= 24) & ~near0
+        out[near0] = 0
+        out[near1] = 1
+        return out
+
+    # cell size from the run lengths of the top and left border
+    runs: list[int] = []
+    for strip in (rgb[0], rgb[:, 0]):
+        cls = classify_row(strip)
+        cur = 0
+        prev = cls[0]
+        for v in cls[1:]:
+            if v == prev and v >= 0:
+                cur += 1
+            else:
+                if prev >= 0 and cur >= 2:
+                    runs.append(cur + 1)
+                prev = v
+                cur = 0
+    if not runs:
+        return False, None
+    # most common run length is the checker cell
+    rv, rc = np.unique(runs, return_counts=True)
+    cell = int(rv[int(np.argmax(rc))])
+    if cell < 2 or cell * 2 > min(h, w):
+        return False, None
+
+    # alternation rate over the full border band (2 cells wide)
+    band = min(cell * 2, h, w)
+    rates = []
+    for region in (rgb[:band, :], rgb[-band:, :], rgb[:, :band], rgb[:, -band:]):
+        cls = classify_row(region.reshape(-1, 3)).reshape(region.shape[:2])
+        ys, xs = np.nonzero(cls >= 0)
+        if ys.size < 8:
             continue
-        corners = [
-            rgba[0:block, 0:block],
-            rgba[0:block, w - block : w],
-            rgba[h - block : h, 0:block],
-            rgba[h - block : h, w - block : w],
-        ]
-        labels = []
-        for c in corners:
-            m = c[:, :, :3].reshape(-1, 3).mean(axis=0)
-            labels.append(tuple(int(round(v)) for v in m))
-        # checker: corners alternate (TL==BR != TR==BL)
-        if labels[0] == labels[3] and labels[1] == labels[2] and labels[0] != labels[1]:
-            return True, labels[0]
-    return False, None
+        par = ((ys // cell + xs // cell) % 2).astype(np.int8)
+        pred = cls[ys, xs]
+        r = max(float((pred == par).mean()), float((pred == (1 - par)).mean()))
+        rates.append(r)
+    if not rates or max(rates) < 0.75:
+        return False, None
+    return True, tuple(int(v) for v in c0)
 
 
 def _flood_fill_bg(rgba: np.ndarray, seed: tuple[int, int], tau: float) -> np.ndarray:
@@ -140,6 +199,24 @@ def _flood_fill_bg(rgba: np.ndarray, seed: tuple[int, int], tau: float) -> np.nd
     return mask
 
 
+def _flood_fill_bool(passable: np.ndarray, seed: tuple[int, int]) -> np.ndarray:
+    """4-connected flood fill over a precomputed passable mask."""
+    h, w = passable.shape
+    sy, sx = seed
+    out = np.zeros((h, w), dtype=bool)
+    if not passable[sy, sx]:
+        return out
+    out[sy, sx] = True
+    stack = [(sy, sx)]
+    while stack:
+        y, x = stack.pop()
+        for ny, nx in ((y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)):
+            if 0 <= ny < h and 0 <= nx < w and passable[ny, nx] and not out[ny, nx]:
+                out[ny, nx] = True
+                stack.append((ny, nx))
+    return out
+
+
 def step_a0(rgba: np.ndarray, tau_bg: float = 0.06, alpha_threshold: int = ALPHA_TRANSPARENT,
             warnings_out: list[str] | None = None) -> A0Result:
     """Compute foreground mask and background mode from an RGBA array."""
@@ -158,10 +235,24 @@ def step_a0(rgba: np.ndarray, tau_bg: float = 0.06, alpha_threshold: int = ALPHA
     # opaque image -> look for a background colour
     is_checker, corner = _checker_detect(rgba)
     if is_checker:
-        # union of both checker colours found by flood fill from two corners
-        m1 = _flood_fill_bg(rgba, (0, 0), max(tau_bg, 0.02))
-        m2 = _flood_fill_bg(rgba, (0, w - 1), max(tau_bg, 0.02))
-        bg = m1 | m2
+        # Both checker colours are background: cells of the same colour touch only
+        # diagonally, so a single-colour 4-connected flood fill cannot cross them.
+        # Build a passable mask over both corner colours and flood from the corner.
+        from .color_space import srgb8_to_oklab, delta_e_ok
+
+        c0 = tuple(int(v) for v in rgba[0, 0, :3])
+        c1 = tuple(int(v) for v in rgba[0, w - 1, :3])
+        if c0 == c1:
+            c1 = corner or c1
+        l0 = srgb8_to_oklab(c0)
+        l1 = srgb8_to_oklab(c1)
+        pix = rgba[:, :, :3].reshape(-1, 3)
+        uniq, inv = np.unique(pix, axis=0, return_inverse=True)
+        uniq_lab = np.array([srgb8_to_oklab((int(r), int(g), int(b))) for r, g, b in uniq])
+        d0 = np.array([delta_e_ok(l, l0) for l in uniq_lab])
+        d1 = np.array([delta_e_ok(l, l1) for l in uniq_lab])
+        passable = (((d0 <= max(tau_bg, 0.02)) | (d1 <= max(tau_bg, 0.02)))[inv.reshape(-1)]).reshape(h, w)
+        bg = _flood_fill_bool(passable, (0, 0))
         fg = ~bg
         frac = fg.mean()
         if frac < 0.01 or frac > 0.99:

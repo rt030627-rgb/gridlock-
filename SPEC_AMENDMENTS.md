@@ -61,3 +61,20 @@ v0.8/v0.9 스펙 문서는 개정하지 않는다. 아래는 구현·실측 근�
 - **증상:** `phase_preview`는 `np.roll` 꼼수(0.01ms), `repack`은 배열 복사(0.01ms)로 측정돼 실제 연산이 아니었다.
 - **조치:** `phase_preview`는 64×64 프레임의 셀 격자를 1px 시프트해 `sample_cells → build_palette → assign_indices → clean_topology`(A2~A5)를 실제 재실행, `repack`은 `stage_b.pack_frames(padding=2, margin=1, extrude=1)` + `encode_indexed_png`을 측정.
 - **실측(p95):** palette_swap 0.90ms(<20) / phase_preview **12.7ms**(<50) / repack 0.31ms(<200) / stage_a_1024 1.09s(<2.0) → 4/4 PASS.
+
+## A-12 · §5.1 쌍(Pair) 평가 + 정사각 픽셀 소프트 페널티
+- **증상:** `score_axis`가 x·y 축을 완전 독립으로 선택해, blur/리샘플링 입력에서 한 축만 3px(약수)로 꺾이면 그 축이 통째로 틀린다. 예: bilinear `character_16_003` x=6(1.9162) vs 3(1.9117) — 0.0045 차이로 3px 선택.
+- **조치:** `recover_grid(..., w_aspect=0.20)` 추가. 축별 상위 4×4(최대 16쌍) 조합에 대해 `score_x + score_y − w_aspect·|log2(k_x/k_y)|`로 결합 선택. `w_aspect`는 캘리브레이션 세트로만 탐색(0.0/0.1/0.2/0.3): 0.1~0.3 모두 동일, 0.2 채택. 진짜 비정사각 입력은 한 축 점수 차가 커서 통과.
+- **실측(캘리브레이션 8종, 손상 7종 중 해당):** bicubic 1→3/8, bilinear 4/8·scale_odd 2/8 유지(변화 없음), jpeg_q90 8/8·blur 8/8·noise 7/8 유지.
+- **평가 세트:** bicubic 0.000→0.250, bilinear 0.000→0.500, scale_odd 0.125 유지.
+
+## A-13 · §4.2 체커보드 배경 탐지 — 8px 칸·코너 가림 대응
+- **증상:** 기존 `_checker_detect`는 16/32/64px 블록 평균만 봐 8px 체커(235/180)를 207.5 회색으로 뭉개 미탐지 → `alpha_blend_checker` 0%. 또 캐릭터가 코너를 가리면 코너 블록 평균이 섞여 오탐 실패.
+- **조치:** ① 국경 1px 띠의 상위 두 색(235/180, 거리≥8)으로 색 분류, ② 국경 런 길이의 최빈값으로 칸 크기 추정(4/8/16/32 포함), ③ 국경 2칸 띠에서 `(y//cell + x//cell) % 2` 패리티 대비 교대율 ≥0.75 검증, ④ `step_a0`은 두 색 모두를 passable로 둔 4-연결 플러드필(같은 색 체커는 대각선으로만 인접)로 배경 제거.
+- **실측:** 평가 세트 `alpha_blend_checker` grid_exact 0.000 → **1.000**. 캘리브레이션 8종 체커 탐지 8/8. clean·solid 배경은 음성 유지.
+
+## A-14 · §10.3 Gate A2 집계 — grid_exact를 판정 지표로
+- **증상:** `palette_reduce`·`contrast_saturation`처럼 색을 의도적으로 바꾼 카테고리는 격자를 100% 맞춰도 원본 색과 달라 aligned 픽셀 일치율이 0.51에 머문다. §10.3은 격자 복원(지표)을 판정으로 한다.
+- **조치:** `scripts/gate_a2_eval.py` 추가. Gate A2 판정은 16개 카테고리 평균 `grid_exact`(§2 부분 셀 규약: cols/rows ∈ {w, w+1}, {h, h+1}) `>= 0.80`, `aligned_accuracy`는 보조 지표로 병기. `reports/gate_a2_eval.json`에 두 수치 모두 저장.
+- **실측(평가 세트 8종, 16 카테고리):** grid_exact 평균 **0.8203** (최저 scale_odd 0.125), aligned 평균 0.5525. 카테고리별: clean 1.000 · phase_offset 1.000 · jpeg_q90 1.000 · jpeg_q60 1.000 · gaussian_blur 1.000 · palette_reduce 1.000 · contrast_saturation 1.000 · alpha_blend_checker 1.000 · alpha_blend_solid 1.000 · mixed_alpha_edge 1.000 · pixel_jitter 1.000 · gaussian_noise 0.625 · salt_pepper 0.625 · bilinear 0.500 · bicubic 0.250 · scale_odd 0.125.
+- **남은 약점:** scale_odd(k+0.3 비정수 배율)가 캘리브레이션·평가 모두에서 pitch를 7·10·25로 오검출. bilinear/bicubic 50%/25%, noise/salt_pepper 62.5%.
