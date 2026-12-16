@@ -59,7 +59,7 @@
 
 - 허용 목록 정적 셸(`index.html`, `styles.css`, `js/*.js`), `#token=` 1회용 교환(분당 10회 제한), `HttpOnly; SameSite=Strict` 쿠키, Host/Origin 검증(Bearer 면제), `If-Match`/`ETag \"<revision>\"`(상태 변경 6개 엔드포인트만; preview·GET 면제), 원자적 저장, 잡 영속화(`RUNNING → FAILED(interrupted_by_restart)`), `history/events.jsonl`, WS `/ws/jobs/{id}` Origin 검증.
 - 보안 회귀 테스트 **16개 전부 통과**.
-- 성능 예산(64×64 8프레임, p95, 실제 경로): 팔레트 스왑 0.90ms `<20`, 위상 프리뷰(A2~A5 재실행) 12.7ms `<50`, 재패킹(패커+PNG 인코딩) 0.31ms `<200`, Stage A 1024px **1.09s** `<2.0` → **4/4 PASS**.
+- 성능 예산(64×64 8프레임, p95, 실제 경로): 팔레트 스왑 1.07ms `<20`, 위상 프리뷰(A2~A5 재실행) 34.3ms `<50`, 재패킹(패커+PNG 인코딩) 0.26ms `<200`, Stage A 1024px 1.57s(직전 1.09s) `<2.0` → **4/4 PASS**.
 
 ## M3 — Mode A-Sheet + Stage B + 익스포터 (`0.5.0`)
 
