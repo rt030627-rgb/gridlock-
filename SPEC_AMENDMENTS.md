@@ -115,3 +115,8 @@ v0.8/v0.9 스펙 문서는 개정하지 않는다. 아래는 구현·실측 근�
   8. `.gitignore` 추가 및 git 추적 중이던 `*.pyc` 제거.
 - **실측(실전 이미지, 헤드리스 Chromium 스크린샷):** `21972.jpg` 업로드 → 37×25 · pitch 15.00 · 투명 59% · Ambiguous(후보 37×25 score 4.079 / 38×25 14.78 / 79×53); `21973.jpg` → 180×125 · pitch 3.00 · 투명 69%, 후보 2개 더. 업로드 처리 2.2s(고양이)·~3s(SD), 프리뷰 0.07s.
 - **회귀:** pytest **110 passed**(기존 98 + 신규 12: 업로드 multipart/raw·잘못된 입력 400·레거시 프리뷰·GET Origin·프리뷰 파라미터·Indexed PNG tRNS·export 4형식·팔레트 편집 반영·미업로드 400·app 폴백 3종·serve 토큰 프래그먼트·CLI 서브커맨드), Gate A2 grid_exact 평균 **0.8359** 유지, `check_licenses.py` 0 copyleft.
+
+## A-17b · 스튜디오 UI 핫픽스 2건
+- **증상 1:** `.dropzone`·`.workspace`의 `display: flex`가 HTML `hidden` 속성을 덮어써 빈 화면에서 드롭존·상단 viewbar가 가려졌다. → `styles.css`에 `[hidden] { display: none !important; }` 추가.
+- **증상 2:** `draw()`가 `before`를 전체 캔버스에 먼저 깔고 split의 오른쪽에 `after`만 덮어, After 영역의 투명 셀이 원본 배경색으로 보이고 체커보드가 안 보였다. → `before` 모드는 before만, `after`/`overlay`는 `chk + after`, `split`은 `[0, splitX]`에 before, `[splitX, W]`에 `chk + after` 클립 그리기로 변경.
+- **검증:** `test_m2_studio`+`test_m2_server` 28 passed, 헤드리스 Chromium 스크린샷(빈 화면 드롭존 노출, 고양이 37×25·SD 180×125 Split의 오른쪽 체커보드) 확인.

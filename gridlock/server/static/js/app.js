@@ -193,21 +193,15 @@
     ctx.imageSmoothingEnabled = false;
     ctx.clearRect(0, 0, W, H);
 
-    // checker base
+    const splitX = Math.round(W * state.splitRatio);
     const chk = checkerCanvas(W, H);
-    ctx.drawImage(chk, 0, 0);
-
-    // before image (drawn over the full canvas first; the split clip selects the left)
-    if (state.before) ctx.drawImage(state.before, 0, 0, W, H);
-
-    // after cells
+    // after cells (alpha only -> the checker base shows through transparent cells)
     const g = state.result.grid;
     const ex = edgesFromGrid(g, state.cols, W);
     const ey = edgesYFromGrid(g, state.rows, H);
     const after = document.createElement("canvas");
     after.width = W; after.height = H;
     const actx = after.getContext("2d");
-    // transparent base stays empty -> checker shows through
     for (let r = 0; r < state.rows; r++) {
       for (let c = 0; c < state.cols; c++) {
         const v = state.idx[r * state.cols + c];
@@ -233,17 +227,32 @@
       });
     }
 
-    const splitX = Math.round(W * state.splitRatio);
-    if (state.view === "split") {
-      // left: before (already drawn), right: after
+    // checker base is drawn only where the after/result is visible (never
+    // under the "before" half of split, and under the opaque original in after
+    // cells it is hidden by the cell fills)
+    function drawAfterClip(x0, x1) {
       ctx.save();
-      ctx.beginPath(); ctx.rect(splitX, 0, W - splitX, H); ctx.clip();
+      ctx.beginPath(); ctx.rect(x0, 0, x1 - x0, H); ctx.clip();
+      ctx.drawImage(chk, 0, 0);
       ctx.drawImage(after, 0, 0);
       ctx.restore();
-      // small divider line on canvas is handled by DOM handle
+    }
+    function drawBeforeClip(x0, x1) {
+      if (!state.before) return;
+      ctx.save();
+      ctx.beginPath(); ctx.rect(x0, 0, x1 - x0, H); ctx.clip();
+      ctx.drawImage(state.before, 0, 0, W, H);
+      ctx.restore();
+    }
+
+    if (state.view === "split") {
+      drawBeforeClip(0, splitX);
+      drawAfterClip(splitX, W);
     } else if (state.view === "after" || state.view === "overlay") {
-      ctx.drawImage(after, 0, 0);
-    } // "before" leaves the original image
+      drawAfterClip(0, W);
+    } else { // "before"
+      drawBeforeClip(0, W);
+    }
 
     // transform for zoom/pan
     applyTransform();
