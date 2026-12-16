@@ -12,6 +12,7 @@ dependencies = ["Pillow>=10", "numpy>=1.24"]
 
 [project.optional-dependencies]
 web = ["fastapi>=0.110", "uvicorn>=0.29"]
+app = ["pywebview>=5.0"]
 dev = ["pytest>=8"]
 
 [project.scripts]

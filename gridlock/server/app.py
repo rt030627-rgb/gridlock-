@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .security import Security
 from .store import ProjectStore
+from . import studio
 
 STATE_CHANGING = {
     ("PATCH", "/palette"),
@@ -54,8 +55,15 @@ def create_app(project_root: str | Path, security: Security | None = None,
             if not sec.host_ok(request.headers.get("host")):
                 return Response(status_code=403)
             bearer = request.headers.get("authorization", "").startswith("Bearer ")
-            if not sec.origin_ok(request.headers.get("origin"), bearer=bearer):
-                return Response(status_code=403)
+            # A-17: §9.1 limits the Origin check to state-changing requests and WS
+            # handshakes. Browsers do not send Origin on same-origin GET/HEAD, so
+            # the studio's GET /api/projects/{pid} would otherwise get 403.
+            if request.method not in ("GET", "HEAD"):
+                if not sec.origin_ok(request.headers.get("origin"), bearer=bearer):
+                    return Response(status_code=403)
+            elif request.headers.get("origin") is not None:
+                if not sec.origin_ok(request.headers.get("origin"), bearer=bearer):
+                    return Response(status_code=403)
             if path in ("/api/session/exchange",):
                 return await call_next(request)
             if path.startswith("/ws/"):
@@ -175,18 +183,84 @@ def create_app(project_root: str | Path, security: Security | None = None,
         store.write_meta(pid, meta)
         return JSONResponse({"revision": meta["revision"]}, headers={"ETag": sec.etag(meta["revision"])})
 
+    # --- A-17 studio: upload / preview / export / source ------------------------
+    @app.post("/api/projects/{pid}/image")
+    async def upload_image(pid: str, request: Request):
+        """Upload the source image (multipart 'file' or raw body) and run Stage A."""
+        from ..preprocess import InputError, MAX_FILE_BYTES
+
+        ctype = request.headers.get("content-type", "")
+        filename, mime = "upload.png", ctype.split(";")[0] or "application/octet-stream"
+        qs = request.query_params
+        try:
+            if ctype.startswith("multipart/form-data"):
+                form = await request.form()
+                up = form.get("file")
+                if up is None:
+                    return JSONResponse(status_code=400, content={"error_code": "E_BAD_REQUEST",
+                                                                  "message": "file field required"})
+                filename = getattr(up, "filename", None) or filename
+                mime = getattr(up, "content_type", None) or mime
+                data = await up.read()
+            else:
+                data = await request.body()
+        except Exception as e:  # malformed multipart
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_REQUEST",
+                                                          "message": str(e)[:200]})
+        if len(data) > MAX_FILE_BYTES:
+            return JSONResponse(status_code=413, content={"error_code": "E_INPUT_TOO_LARGE",
+                                                          "message": "file exceeds 32 MB"})
+        if not data:
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_REQUEST",
+                                                          "message": "empty body"})
+        try:
+            ps = int(qs["palette_size"]) if qs.get("palette_size") else None
+        except ValueError:
+            ps = None
+        try:
+            orph = float(qs.get("orphan_max_delta_e", 0.15))
+        except ValueError:
+            orph = 0.15
+        try:
+            result = studio.handle_upload(store, pid, data, filename, mime,
+                                          palette_size=ps, orphan_max_delta_e=orph)
+        except InputError as e:
+            code = getattr(e, "code", "E_INPUT_FORMAT")
+            return JSONResponse(status_code=400, content={"error_code": code,
+                                                          "message": str(e)[:200]})
+        except Exception as e:
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_REQUEST",
+                                                          "message": str(e)[:200]})
+        return JSONResponse(result)
+
+    @app.get("/api/projects/{pid}/stage-a")
+    async def stage_a_state(pid: str):
+        try:
+            state = store.load_stage_a(pid)
+        except Exception:
+            state = None
+        if state is None:
+            return JSONResponse(status_code=404, content={"error_code": "E_NOT_FOUND"})
+        return JSONResponse({"revision": int(store.read_meta(pid).get("revision", 1)),
+                             **studio.state_summary(state)})
+
+    @app.get("/api/projects/{pid}/source")
+    async def source_image(pid: str):
+        p = store.source_image_path(pid)
+        if p is None:
+            raise HTTPException(status_code=404)
+        mime = "image/png" if p.suffix.lower() == ".png" else "image/jpeg" if p.suffix.lower() in (".jpg", ".jpeg") else "image/webp"
+        return FileResponse(p, media_type=mime)
+
     @app.post("/api/projects/{pid}/stage-a/preview")
     async def stage_a_preview(pid: str, request: Request):
         """Compute-only: If-Match exempt; response carries the current revision."""
-        meta = store.read_meta(pid)
         body = await request.json()
-        n = int(body.get("size", 8))
-        idx = np.zeros((n, n), dtype=np.uint8)
-        return JSONResponse({
-            "revision": meta["revision"],
-            "preview": idx.tolist(),
-            "palette_hex": store.load_palette(pid),
-        })
+        try:
+            return JSONResponse(studio.handle_preview(store, pid, body or {}))
+        except Exception as e:
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_REQUEST",
+                                                          "message": str(e)[:200]})
 
     @app.post("/api/projects/{pid}/stage-b/generate")
     async def stage_b_generate(pid: str, request: Request):
@@ -202,6 +276,26 @@ def create_app(project_root: str | Path, security: Security | None = None,
         rev, err = _check_if_match(request, pid)
         if err:
             return err
+        fmt = request.query_params.get("format")
+        if not fmt:
+            try:
+                raw = await request.body()
+                body = json.loads(raw) if raw else {}
+                fmt = body.get("format") if isinstance(body, dict) else None
+            except Exception:
+                fmt = None
+        if fmt:
+            try:
+                data, fname, media = studio.export_bytes(store, pid, str(fmt))
+            except ValueError as e:
+                return JSONResponse(status_code=400, content={"error_code": "E_BAD_REQUEST",
+                                                              "message": str(e)[:200]})
+            store.save_exported(pid, fname, data)
+            store.append_event(pid, {"type": "export", "format": fmt, "at": time.time()})
+            return Response(content=data, media_type=media, headers={
+                "Content-Disposition": f'attachment; filename="{fname}"',
+                "ETag": sec.etag(rev)})
+        store.append_event(pid, {"type": "export", "format": "json", "at": time.time()})
         return JSONResponse({"exported": True, "revision": rev},
                             headers={"ETag": sec.etag(rev)})
 
@@ -249,7 +343,8 @@ def create_app(project_root: str | Path, security: Security | None = None,
 
 
 def serve(port: int = 0, no_browser: bool = True, project_dir: str | None = None,
-          static_dir: str | Path | None = None) -> int:
+          static_dir: str | Path | None = None, app_mode: bool = False) -> int:
+    import threading
     import uvicorn
     from pathlib import Path as P
 
@@ -276,9 +371,96 @@ def serve(port: int = 0, no_browser: bool = True, project_dir: str | None = None
     sec.port = port
     url = f"http://127.0.0.1:{port}/#token={sec.boot_token}"
     print(f"GridLock cockpit: {url}", flush=True)
+
+    if app_mode:
+        # A-17: run uvicorn in a daemon thread, open the native app window, then stop.
+        thread = threading.Thread(target=server.run, daemon=True)
+        thread.start()
+        import time as _time
+
+        for _ in range(100):
+            if server.started:
+                break
+            _time.sleep(0.05)
+        mode = deliver_app_window(url)
+        print(f"GridLock app window: {mode}", flush=True)
+        # wait for the window to close (pywebview blocks in deliver_app_window)
+        if mode == "pywebview":
+            server.should_exit = True
+            thread.join(timeout=2)
+            return 0
+        # chrome-app / browser: the server keeps serving until Ctrl+C
+        try:
+            thread.join()
+        except KeyboardInterrupt:
+            server.should_exit = True
+        return 0
+
     if not no_browser:
         import webbrowser
 
-        webbrowser.open(url.split("#")[0])
+        # A-17: the fragment token must reach app.js, which exchanges it and strips
+        # it with history.replaceState (previously the #token= was dropped here).
+        webbrowser.open(url)
     server.run()
     return 0
+
+
+def _find_app_browser() -> str | None:
+    """Return a Chrome/Edge/Chromium binary if present (for --app= windows)."""
+    import shutil
+
+    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser",
+                 "microsoft-edge", "msedge"):
+        p = shutil.which(name)
+        if p:
+            return p
+    return None
+
+
+def _run_pywebview(url: str, title: str = "GridLock", width: int = 1280, height: int = 800,
+                   shutdown=None) -> bool | None:
+    """Open a native OS window via pywebview (optional dependency).
+
+    Returns True if the window was shown, None if pywebview is missing.
+    """
+    try:
+        import webview  # type: ignore
+    except Exception:
+        return None
+    try:
+        window = webview.create_window(title, url, width=width, height=height,
+                                       min_size=(960, 600))
+        webview.start()
+        return True
+    finally:
+        if shutdown is not None:
+            shutdown()
+
+
+def deliver_app_window(url: str, *, no_window: bool = False) -> str:
+    """Open the studio as a desktop app window; returns the mode used.
+
+    Mode order: pywebview native window -> Chrome/Edge ``--app=`` -> default browser.
+    """
+    if no_window:
+        return "none"
+    import os
+    import subprocess
+    import webbrowser
+
+    if os.environ.get("GRIDLOCK_NO_PYWEBVIEW") != "1":
+        if _run_pywebview(url) is True:
+            return "pywebview"
+    if os.environ.get("GRIDLOCK_NO_APP_CHROME") != "1":
+        exe = _find_app_browser()
+        if exe:
+            try:
+                subprocess.Popen([exe, f"--app={url}", "--window-size=1280,800",
+                                  "--user-data-dir", str(Path.home() / ".gridlock" / "app-profile")],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return "chrome-app"
+            except Exception:
+                pass
+    webbrowser.open(url)
+    return "browser"

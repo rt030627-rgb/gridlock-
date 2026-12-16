@@ -140,7 +140,15 @@ def cmd_bench(args) -> int:
 def cmd_serve(args) -> int:  # M2
     from .server.app import serve
 
-    return serve(port=args.port, no_browser=args.no_browser, project_dir=args.project)
+    return serve(port=args.port, no_browser=args.no_browser, project_dir=args.project,
+                 app_mode=bool(getattr(args, "app", False)))
+
+
+def cmd_app(args) -> int:  # A-17
+    from .server.app import serve
+
+    return serve(port=getattr(args, "port", 0), no_browser=False,
+                 project_dir=getattr(args, "project", None), app_mode=True)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -184,7 +192,13 @@ def build_parser() -> argparse.ArgumentParser:
     sv.add_argument("--port", type=int, default=0)
     sv.add_argument("--no-browser", action="store_true")
     sv.add_argument("--project")
+    sv.add_argument("--app", action="store_true", help="open in a desktop app window (A-17)")
     sv.set_defaults(func=cmd_serve)
+
+    ap = sub.add_parser("app", help="GridLock Desktop Studio in a native app window (A-17)")
+    ap.add_argument("--port", type=int, default=0)
+    ap.add_argument("--project")
+    ap.set_defaults(func=cmd_app)
 
     return p
 

@@ -135,6 +135,47 @@ class ProjectStore:
             return None
         return p.read_bytes(), json.loads((d / f"{fid}.mask.json").read_text())
 
+    # --- uploaded source image (A-17 studio) ----------------------------------
+    def save_source_image(self, pid: str, data: bytes, filename: str, mime: str) -> Path:
+        d = self.project_dir(pid)
+        p = d / "source"
+        p.mkdir(parents=True, exist_ok=True)
+        ext = Path(filename or "").suffix.lower()
+        if ext not in (".png", ".jpg", ".jpeg", ".webp"):
+            ext = ".png" if "png" in (mime or "") else ".jpg" if "jp" in (mime or "") else ".webp"
+        target = p / f"source{ext}"
+        for old in p.glob("source.*"):
+            if old != target:
+                old.unlink(missing_ok=True)
+        _atomic_write(target, data)
+        _atomic_write(p / "source.json", json.dumps({"filename": filename, "mime": mime,
+                                                      "path": target.name}).encode())
+        return target
+
+    def source_image_path(self, pid: str) -> Path | None:
+        p = self.project_dir(pid) / "source" / "source.json"
+        if not p.exists():
+            return None
+        meta = json.loads(p.read_text())
+        f = self.project_dir(pid) / "source" / meta.get("path", "")
+        return f if f.exists() else None
+
+    def save_stage_a(self, pid: str, state: dict[str, Any]) -> None:
+        d = self.project_dir(pid)
+        (d / "stage_a").mkdir(parents=True, exist_ok=True)
+        _atomic_write(d / "stage_a" / "state.json", json.dumps(state, ensure_ascii=False).encode())
+
+    def load_stage_a(self, pid: str) -> dict[str, Any] | None:
+        p = self.project_dir(pid) / "stage_a" / "state.json"
+        if not p.exists():
+            return None
+        return json.loads(p.read_text())
+
+    def save_exported(self, pid: str, name: str, data: bytes) -> None:
+        d = self.project_dir(pid) / "export"
+        d.mkdir(parents=True, exist_ok=True)
+        _atomic_write(d / name, data)
+
     # --- jobs ----------------------------------------------------------------
     def _load_jobs(self) -> None:
         for jf in self.root.glob("*/jobs/*.json"):

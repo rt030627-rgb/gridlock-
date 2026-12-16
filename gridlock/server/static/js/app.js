@@ -1,28 +1,67 @@
-/* GridLock cockpit — vanilla JS, no framework. */
+/* GridLock Studio — vanilla JS, no framework, no external resources. */
 (function () {
   "use strict";
 
   const state = {
-    revision: null,
-    palette: [],
-    grid: null,
-    phase: 0,
-    overlay: false,
+    pid: null,
+    revision: 1,
+    mode: "snap",
+    view: "split",
+    splitRatio: 0.5,
+    zoom: 1,
+    panX: 0,
+    panY: 0,
+    checker: "light",
+    draggingPan: false,
+    draggingSplit: false,
+    result: null,        // last payload from server
+    idx: null,           // Uint8Array rows*cols
+    cols: 0, rows: 0,
+    palette: [],         // hex list (index 0 = transparent, palette[i] maps idx i+1)
+    paletteEdited: false,
+    before: null,        // HTMLImageElement of source
+    beforeURL: null,
+    imgW: 0, imgH: 0,
+    candidates: [],
+    selectedCandidate: 0,
+    ambiguous: false,
+    phaseDx: 0, phaseDy: 0,
+    orphanDe: 0.15,
+    targetSize: 64,
+    dither: false,
+    outline: "none",
+    paletteSize: "auto",
+    maskOn: false,
+    mask: new Set(),
     undo: [],
     redo: [],
-    mask: new Set(),
-    maskOn: false,
-    projectId: null,
+    busy: false,
+    previewTimer: null,
   };
 
-  function status(text) {
-    const el = document.getElementById("status");
-    if (el) el.textContent = text;
+  const $ = function (id) { return document.getElementById(id); };
+
+  let toastTimer = null;
+  function toast(msg, isErr) {
+    const el = $("toast");
+    if (!el) return;
+    el.textContent = msg;
+    el.className = "toast" + (isErr ? " err" : "");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.className = "toast hidden"; }, 2600);
   }
 
+  function setBadge(text, cls) {
+    const el = $("status-badge");
+    if (!el) return;
+    el.textContent = text;
+    el.className = "badge" + (cls ? " " + cls : "");
+  }
+
+  // ---- session ---------------------------------------------------------
   async function exchange() {
     const m = location.hash.match(/token=([^&]+)/);
-    if (!m) { status("토큰 없음"); return false; }
+    if (!m) return false;
     const token = decodeURIComponent(m[1]);
     history.replaceState(null, "", location.pathname);
     const r = await fetch("/api/session/exchange", {
@@ -30,110 +69,699 @@
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ token }),
     });
-    if (!r.ok) { status("세션 교환 실패"); return false; }
-    status("연결됨");
-    return true;
+    return r.ok;
   }
 
   async function api(path, opts) {
-    const r = await fetch(path, Object.assign({ credentials: "same-origin" }, opts || {}));
-    if (r.status === 409) {
-      const j = await r.json();
-      state.revision = j.revision;
-    }
+    const o = Object.assign({ credentials: "same-origin" }, opts || {});
+    const r = await fetch(path, o);
     return r;
   }
 
-  function draw(canvas, grid) {
-    const ctx = canvas.getContext("2d");
-    const h = grid.length, w = grid[0].length;
-    const cw = Math.floor(canvas.width / w), ch = Math.floor(canvas.height / h);
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const v = grid[y][x];
-        if (v === 0) continue;
-        ctx.fillStyle = state.palette[v - 1] || "#888";
-        ctx.fillRect(x * cw, y * ch, cw, ch);
-      }
+  function parseRevision(r) {
+    const et = r.headers.get("etag");
+    if (et) { const n = parseInt(et.replace(/"/g, ""), 10); if (!isNaN(n)) state.revision = n; }
+  }
+
+  async function ensureProject() {
+    let pid = sessionStorage.getItem("gl_pid");
+    if (!pid) {
+      pid = "s-" + Math.random().toString(36).slice(2, 10);
+      const r = await api("/api/projects", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id: pid }),
+      });
+      if (!r.ok) { pid = "s-" + Date.now().toString(36); return null; }
+      sessionStorage.setItem("gl_pid", pid);
+      parseRevision(r);
+    }
+    state.pid = pid;
+    const g = await api("/api/projects/" + pid);
+    if (g.ok) parseRevision(g);
+    return pid;
+  }
+
+  // ---- payload handling ------------------------------------------------
+  function b64ToBytes(b64) {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  function applyResult(payload) {
+    if (!payload || !payload.size) return;
+    state.result = payload;
+    state.revision = payload.revision || state.revision;
+    state.cols = payload.size[0];
+    state.rows = payload.size[1];
+    state.idx = b64ToBytes(payload.idx_b64);
+    state.palette = (payload.palette_hex || []).slice();
+    state.paletteEdited = false;
+    if (typeof payload.ambiguous === "boolean") state.ambiguous = payload.ambiguous;
+    if (payload.candidates) state.candidates = payload.candidates;
+    if (payload.params) {
+      state.selectedCandidate = payload.params.candidate_index || 0;
+      state.outline = payload.params.outline || "none";
+    }
+    renderPalette();
+    renderCandidates();
+    renderInfo();
+    updateStatusBadge();
+    enableExport(true);
+    draw();
+  }
+
+  function updateStatusBadge() {
+    if (!state.result) return;
+    const g = state.result.grid;
+    let txt = state.cols + "×" + state.rows +
+      " · pitch " + Number(g.pitch_x).toFixed(2) +
+      " · 투명 " + Math.round((state.result.idx0_ratio || 0) * 100) + "%";
+    if (state.ambiguous) {
+      txt += " · Ambiguous — 후보 선택 필요";
+      setBadge(txt, "warn");
+    } else {
+      setBadge(txt, "ok");
     }
   }
 
+  // ---- drawing ----------------------------------------------------------
+  function checkerCanvas(w, h) {
+    const c = document.createElement("canvas");
+    c.width = w; c.height = h;
+    const ctx = c.getContext("2d");
+    const sz = 8;
+    const c1 = state.checker === "dark" ? "#3a3f4a" : "#c8cdd4";
+    const c2 = state.checker === "dark" ? "#2a2e36" : "#eef1f5";
+    if (state.checker === "none") {
+      ctx.fillStyle = "#20242c";
+      ctx.fillRect(0, 0, w, h);
+      return c;
+    }
+    for (let y = 0; y < h; y += sz) {
+      for (let x = 0; x < w; x += sz) {
+        ctx.fillStyle = ((x / sz + y / sz) % 2 === 0) ? c1 : c2;
+        ctx.fillRect(x, y, sz, sz);
+      }
+    }
+    return c;
+  }
+
+  function edgesFromGrid(g, n, length) {
+    const e = [];
+    for (let i = 0; i <= n; i++) {
+      e.push(Math.max(0, Math.min(length, Math.round(g.phase_x + i * g.pitch_x))));
+    }
+    return e;
+  }
+  function edgesYFromGrid(g, n, length) {
+    const e = [];
+    for (let i = 0; i <= n; i++) {
+      e.push(Math.max(0, Math.min(length, Math.round(g.phase_y + i * g.pitch_y))));
+    }
+    return e;
+  }
+
+  function draw() {
+    const canvas = $("canvas");
+    if (!canvas || !state.result) return;
+    const W = state.imgW, H = state.imgH;
+    canvas.width = W; canvas.height = H;
+    const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, W, H);
+
+    // checker base
+    const chk = checkerCanvas(W, H);
+    ctx.drawImage(chk, 0, 0);
+
+    // before image (drawn over the full canvas first; the split clip selects the left)
+    if (state.before) ctx.drawImage(state.before, 0, 0, W, H);
+
+    // after cells
+    const g = state.result.grid;
+    const ex = edgesFromGrid(g, state.cols, W);
+    const ey = edgesYFromGrid(g, state.rows, H);
+    const after = document.createElement("canvas");
+    after.width = W; after.height = H;
+    const actx = after.getContext("2d");
+    // transparent base stays empty -> checker shows through
+    for (let r = 0; r < state.rows; r++) {
+      for (let c = 0; c < state.cols; c++) {
+        const v = state.idx[r * state.cols + c];
+        if (v === 0) continue;
+        const hex = state.palette[v - 1] || "#888";
+        actx.fillStyle = hex;
+        actx.fillRect(ex[c], ey[r], ex[c + 1] - ex[c], ey[r + 1] - ey[r]);
+      }
+    }
+    // grid overlay
+    if (state.view === "overlay") {
+      actx.strokeStyle = "rgba(91,157,217,0.55)";
+      actx.lineWidth = 1;
+      for (let c = 0; c <= state.cols; c++) { actx.beginPath(); actx.moveTo(ex[c] + .5, 0); actx.lineTo(ex[c] + .5, H); actx.stroke(); }
+      for (let r = 0; r <= state.rows; r++) { actx.beginPath(); actx.moveTo(0, ey[r] + .5); actx.lineTo(W, ey[r] + .5); actx.stroke(); }
+    }
+    // mask overlay markers
+    if (state.mask.size) {
+      actx.fillStyle = "rgba(217,99,91,0.45)";
+      state.mask.forEach(function (k) {
+        const p = k.split(":"); const r = +p[0], c = +p[1];
+        if (r < state.rows && c < state.cols) actx.fillRect(ex[c], ey[r], ex[c + 1] - ex[c], ey[r + 1] - ey[r]);
+      });
+    }
+
+    const splitX = Math.round(W * state.splitRatio);
+    if (state.view === "split") {
+      // left: before (already drawn), right: after
+      ctx.save();
+      ctx.beginPath(); ctx.rect(splitX, 0, W - splitX, H); ctx.clip();
+      ctx.drawImage(after, 0, 0);
+      ctx.restore();
+      // small divider line on canvas is handled by DOM handle
+    } else if (state.view === "after" || state.view === "overlay") {
+      ctx.drawImage(after, 0, 0);
+    } // "before" leaves the original image
+
+    // transform for zoom/pan
+    applyTransform();
+    updateSplitHandle();
+  }
+
+  function applyTransform() {
+    const canvas = $("canvas");
+    if (!canvas) return;
+    canvas.style.transform = "translate(" + state.panX + "px," + state.panY + "px) scale(" + state.zoom + ")";
+    const zl = $("zoom-label");
+    if (zl) zl.textContent = (state.zoom < 10 ? state.zoom.toFixed(1) : Math.round(state.zoom)) + "×";
+  }
+
+  function updateSplitHandle() {
+    const h = $("split-handle");
+    if (!h) return;
+    if (state.view !== "split" || !state.result) { h.classList.remove("show"); return; }
+    const vp = $("viewport").getBoundingClientRect();
+    const x = state.panX + state.imgW * state.zoom * state.splitRatio;
+    const y0 = Math.max(0, state.panY);
+    const y1 = Math.max(0, vp.height - Math.max(0, state.panY));
+    h.style.left = x + "px";
+    h.style.top = y0 + "px";
+    h.style.height = Math.max(0, Math.min(vp.height, state.imgH * state.zoom + state.panY) - y0) + "px";
+    h.classList.add("show");
+  }
+
+  function fitZoom() {
+    const vp = $("viewport").getBoundingClientRect();
+    if (!vp.width || !state.imgW) return;
+    const pad = 24;
+    const z = Math.min((vp.width - pad) / state.imgW, (vp.height - pad) / state.imgH);
+    state.zoom = Math.max(0.05, z);
+    state.panX = Math.round((vp.width - state.imgW * state.zoom) / 2);
+    state.panY = Math.round((vp.height - state.imgH * state.zoom) / 2);
+    applyTransform();
+    updateSplitHandle();
+  }
+
+  // ---- palette ----------------------------------------------------------
   function renderPalette() {
-    const el = document.getElementById("palette");
+    const el = $("palette");
     if (!el) return;
     el.innerHTML = "";
-    state.palette.forEach(function (hex) {
+    const total = state.palette.length + 1;
+    const pc = $("pal-count");
+    if (pc) pc.textContent = total + "색";
+    // index 0 = transparent
+    const t = document.createElement("div");
+    t.className = "swatch transparent";
+    t.title = "0 · 투명";
+    el.appendChild(t);
+    state.palette.forEach(function (hex, i) {
       const d = document.createElement("div");
       d.className = "swatch";
       d.style.background = hex;
-      d.title = hex;
+      d.title = (i + 1) + " · " + hex + " (클릭해 변경)";
+      d.addEventListener("click", function () { pickColour(i, hex); });
       el.appendChild(d);
     });
   }
 
-  function pushUndo() {
-    state.undo.push(JSON.parse(JSON.stringify(state.grid)));
+  function pickColour(index, cur) {
+    const inp = $("color-input");
+    inp.value = cur.toLowerCase().slice(0, 7);
+    inp.onchange = async function () {
+      const hex = inp.value.toUpperCase();
+      await setPaletteHex(index, hex);
+    };
+    inp.click();
+  }
+
+  async function setPaletteHex(index, hex) {
+    const before = state.palette.slice();
+    state.palette[index] = hex;
+    state.undo.push(before);
     if (state.undo.length > 50) state.undo.shift();
     state.redo = [];
+    renderPalette();
+    draw();
+    await pushPalette();
   }
 
-  function edit(x, y, v) {
-    if (!state.grid) return;
-    if (state.maskOn && state.mask.has(y + ":" + x)) return;
-    pushUndo();
-    state.grid[y][x] = v;
-    draw(document.getElementById("canvas"), state.grid);
-  }
-
-  function bind() {
-    const canvas = document.getElementById("canvas");
-    if (canvas) {
-      canvas.addEventListener("click", function (ev) {
-        if (!state.grid) return;
-        const rect = canvas.getBoundingClientRect();
-        const h = state.grid.length, w = state.grid[0].length;
-        const x = Math.floor((ev.clientX - rect.left) / rect.width * w);
-        const y = Math.floor((ev.clientY - rect.top) / rect.height * h);
-        edit(x, y, state.palette.length ? 1 : 0);
+  async function pushPalette() {
+    if (!state.pid) return;
+    try {
+      const r = await api("/api/projects/" + state.pid + "/palette", {
+        method: "PATCH",
+        headers: { "content-type": "application/json", "if-match": '"' + state.revision + '"' },
+        body: JSON.stringify({ palette_hex: state.palette }),
       });
-    }
-    const phase = document.getElementById("phase");
-    if (phase) phase.addEventListener("input", function () { state.phase = parseFloat(phase.value); });
-    const overlay = document.getElementById("overlay");
-    if (overlay) overlay.addEventListener("change", function () { state.overlay = overlay.checked; });
-    const undo = document.getElementById("undo");
-    if (undo) undo.addEventListener("click", function () {
-      if (!state.undo.length) return;
-      state.redo.push(JSON.parse(JSON.stringify(state.grid)));
-      state.grid = state.undo.pop();
-      draw(document.getElementById("canvas"), state.grid);
-    });
-    const redo = document.getElementById("redo");
-    if (redo) redo.addEventListener("click", function () {
-      if (!state.redo.length) return;
-      state.undo.push(JSON.parse(JSON.stringify(state.grid)));
-      state.grid = state.redo.pop();
-      draw(document.getElementById("canvas"), state.grid);
-    });
-    const mask = document.getElementById("mask-toggle");
-    if (mask) mask.addEventListener("click", function () { state.maskOn = !state.maskOn; });
+      if (r.ok) { parseRevision(r); state.paletteEdited = true; }
+      else if (r.status === 409) { const j = await r.json(); state.revision = j.revision; toast("리비전이 바뀌었어요 — 다시 시도해주세요", true); }
+    } catch (e) { /* offline is fine for local edits */ }
   }
 
+  // ---- candidates -------------------------------------------------------
+  function renderCandidates() {
+    const el = $("candidates");
+    if (!el) return;
+    el.innerHTML = "";
+    if (!state.candidates.length) {
+      el.innerHTML = '<p class="hint">이미지를 업로드하면 상위 후보 3개가 보입니다.</p>';
+      return;
+    }
+    state.candidates.forEach(function (c, i) {
+      const d = document.createElement("div");
+      d.className = "cand" + (i === state.selectedCandidate ? " active" : "");
+      const img = document.createElement("img");
+      img.width = 54; img.height = 54;
+      img.alt = "후보 " + (i + 1);
+      img.src = "data:image/png;base64," + c.thumb_b64;
+      img.style.imageRendering = "pixelated";
+      img.style.background = "#0d0f12";
+      d.appendChild(img);
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      const rec = (i === 0 || (state.ambiguous && i === 0)) ? '<span class="rec">추천</span>' : "";
+      meta.innerHTML = "<b>" + c.cols + "×" + c.rows + "</b> · " + Number(c.pitch_x).toFixed(2) + rec +
+        "<br>score " + Number(c.score || 0).toFixed(3);
+      d.appendChild(meta);
+      d.addEventListener("click", function () { selectCandidate(i); });
+      el.appendChild(d);
+    });
+  }
+
+  async function selectCandidate(i) {
+    state.selectedCandidate = i;
+    state.phaseDx = 0; state.phaseDy = 0;
+    syncPhaseSliders();
+    renderCandidates();
+    await requestPreview();
+  }
+
+  // ---- preview ----------------------------------------------------------
+  function previewPayload() {
+    return {
+      candidate_index: state.selectedCandidate,
+      palette_size: state.paletteSize === "auto" ? null : parseInt(state.paletteSize, 10),
+      outline: state.outline,
+      dither: state.dither,
+      phase_dx: state.phaseDx,
+      phase_dy: state.phaseDy,
+      orphan_max_delta_e: state.orphanDe,
+      mode: state.mode,
+      target_size: state.targetSize,
+      palette_lock: state.paletteEdited,
+    };
+  }
+
+  async function requestPreview() {
+    if (!state.pid || !state.result) return;
+    if (state.busy) { schedulePreview(); return; }
+    state.busy = true;
+    try {
+      const r = await api("/api/projects/" + state.pid + "/stage-a/preview", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(previewPayload()),
+      });
+      if (r.ok) {
+        const j = await r.json();
+        if (j.size) applyResult(j);
+      } else {
+        const j = await r.json().catch(function () { return {}; });
+        toast("프리뷰 실패: " + (j.message || r.status), true);
+      }
+    } catch (e) {
+      toast("프리뷰 오류", true);
+    } finally {
+      state.busy = false;
+    }
+  }
+
+  function schedulePreview() {
+    clearTimeout(state.previewTimer);
+    state.previewTimer = setTimeout(requestPreview, 250);
+  }
+
+  // ---- upload -----------------------------------------------------------
+  async function uploadBlob(blob, filename) {
+    if (!state.pid) await ensureProject();
+    if (!state.pid) { toast("프로젝트를 만들지 못했어요", true); return; }
+    const fd = new FormData();
+    fd.append("file", blob, filename || "upload.png");
+    setBadge("분석 중…", "");
+    let q = "";
+    if (state.paletteSize !== "auto") q += "&palette_size=" + state.paletteSize;
+    q += "&orphan_max_delta_e=" + state.orphanDe;
+    try {
+      const r = await api("/api/projects/" + state.pid + "/image?x=1" + q, { method: "POST", body: fd });
+      if (!r.ok) {
+        const j = await r.json().catch(function () { return {}; });
+        toast("업로드 실패: " + (j.message || j.error_code || r.status), true);
+        setBadge("업로드 실패", "warn");
+        return;
+      }
+      const payload = await r.json();
+      await loadBeforeImage(payload.image);
+      state.candidates = payload.candidates || [];
+      state.selectedCandidate = 0;
+      state.ambiguous = !!payload.ambiguous;
+      state.phaseDx = 0; state.phaseDy = 0; state.paletteEdited = false;
+      syncPhaseSliders();
+      $("dropzone").hidden = true;
+      $("workspace").hidden = false;
+      applyResult(payload);
+      fitZoom();
+      if (state.mode !== "snap") requestPreview();
+    } catch (e) {
+      toast("업로드 오류: " + e.message, true);
+      setBadge("업로드 오류", "warn");
+    }
+  }
+
+  function loadBeforeImage(imageMeta) {
+    return new Promise(function (resolve) {
+      if (state.beforeURL) URL.revokeObjectURL(state.beforeURL);
+      const url = "/api/projects/" + state.pid + "/source?t=" + Date.now();
+      state.beforeURL = url;
+      const img = new Image();
+      img.onload = function () {
+        state.before = img;
+        state.imgW = img.naturalWidth;
+        state.imgH = img.naturalHeight;
+        resolve();
+      };
+      img.onerror = function () { resolve(); };
+      img.src = url;
+    });
+  }
+
+  // ---- export -----------------------------------------------------------
+  function enableExport(on) {
+    ["btn-export-png", "btn-export-gpl", "btn-export-zip"].forEach(function (id) {
+      const b = $(id); if (b) b.disabled = !on;
+    });
+  }
+
+  async function doExport(fmt) {
+    if (!state.pid || !state.result) return;
+    try {
+      const r = await api("/api/projects/" + state.pid + "/export?format=" + fmt, {
+        method: "POST",
+        headers: { "if-match": '"' + state.revision + '"' },
+      });
+      if (!r.ok) {
+        const j = await r.json().catch(function () { return {}; });
+        toast("내보내기 실패: " + (j.message || r.status), true);
+        return;
+      }
+      const blob = await r.blob();
+      const cd = r.headers.get("content-disposition") || "";
+      const m = cd.match(/filename="([^"]+)"/);
+      const name = m ? m[1] : ("gridlock." + fmt);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      toast("내보냄: " + name);
+    } catch (e) {
+      toast("내보내기 오류", true);
+    }
+  }
+
+  // ---- info -------------------------------------------------------------
+  function renderInfo() {
+    const el = $("info");
+    if (!el || !state.result) return;
+    const g = state.result.grid;
+    const rows = [
+      ["해상도", state.cols + " × " + state.rows],
+      ["pitch", Number(g.pitch_x).toFixed(3) + " / " + Number(g.pitch_y).toFixed(3)],
+      ["phase", Number(g.phase_x).toFixed(2) + " / " + Number(g.phase_y).toFixed(2)],
+      ["bg", state.result.bg_mode || "—"],
+      ["팔레트", (state.result.palette_size || state.palette.length) + "색"],
+      ["투명(idx0)", Math.round((state.result.idx0_ratio || 0) * 100) + "%"],
+      ["topology", (state.result.topology_fixes || 0) + "건"],
+    ];
+    const t = state.result.timings_ms || {};
+    const total = Object.keys(t).reduce(function (a, k) { return a + (t[k] || 0); }, 0);
+    rows.push(["시간", Math.round(total) + " ms"]);
+    el.innerHTML = "";
+    rows.forEach(function (r) {
+      const dt = document.createElement("dt"); dt.textContent = r[0];
+      const dd = document.createElement("dd"); dd.textContent = r[1];
+      el.appendChild(dt); el.appendChild(dd);
+    });
+  }
+
+  function syncPhaseSliders() {
+    $("phase-x").value = state.phaseDx; $("phase-x-val").textContent = state.phaseDx.toFixed(2);
+    $("phase-y").value = state.phaseDy; $("phase-y-val").textContent = state.phaseDy.toFixed(2);
+  }
+
+  // ---- events -----------------------------------------------------------
+  function bind() {
+    // open file
+    $("btn-open").addEventListener("click", function () { $("file-input").click(); });
+    $("file-input").addEventListener("change", function (e) {
+      const f = e.target.files && e.target.files[0];
+      if (f) uploadBlob(f, f.name);
+      e.target.value = "";
+    });
+
+    // drag & drop on the whole stage
+    const dz = $("dropzone");
+    const stage = $("stage");
+    ["dragenter", "dragover"].forEach(function (ev) {
+      stage.addEventListener(ev, function (e) { e.preventDefault(); dz.classList.add("drag"); });
+    });
+    ["dragleave", "drop"].forEach(function (ev) {
+      stage.addEventListener(ev, function (e) { e.preventDefault(); dz.classList.remove("drag"); });
+    });
+    stage.addEventListener("drop", function (e) {
+      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) uploadBlob(f, f.name);
+    });
+
+    // paste (Ctrl+V)
+    window.addEventListener("paste", function (e) {
+      const items = e.clipboardData && e.clipboardData.items;
+      if (!items) return;
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].type.indexOf("image") === 0) {
+          const f = items[i].getAsFile();
+          if (f) uploadBlob(f, "clipboard.png");
+          break;
+        }
+      }
+    });
+
+    // mode seg
+    $("mode-group").addEventListener("click", function (e) {
+      const b = e.target.closest("button[data-mode]");
+      if (!b) return;
+      document.querySelectorAll("#mode-group .seg").forEach(function (x) { x.classList.remove("active"); });
+      b.classList.add("active");
+      state.mode = b.dataset.mode;
+      $("pixelize-opts").hidden = state.mode !== "pixelize";
+      if (state.result) requestPreview();
+    });
+
+    $("palette-size").addEventListener("change", function (e) {
+      state.paletteSize = e.target.value;
+      if (state.result) requestPreview();
+    });
+    $("outline").addEventListener("change", function (e) {
+      state.outline = e.target.value;
+      if (state.result) requestPreview();
+    });
+
+    // view seg
+    $("view-modes").addEventListener("click", function (e) {
+      const b = e.target.closest("button[data-view]");
+      if (!b) return;
+      document.querySelectorAll("#view-modes .seg").forEach(function (x) { x.classList.remove("active"); });
+      b.classList.add("active");
+      state.view = b.dataset.view;
+      draw();
+    });
+    $("checker-style").addEventListener("change", function (e) { state.checker = e.target.value; draw(); });
+
+    // zoom / pan
+    $("btn-zoom-in").addEventListener("click", function () { zoomAt(1.25); });
+    $("btn-zoom-out").addEventListener("click", function () { zoomAt(0.8); });
+    $("btn-fit").addEventListener("click", fitZoom);
+    $("btn-1to1").addEventListener("click", function () { state.zoom = 1; applyTransform(); });
+
+    const vp = $("viewport");
+    vp.addEventListener("wheel", function (e) {
+      e.preventDefault();
+      zoomAt(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX, e.clientY);
+    }, { passive: false });
+
+    vp.addEventListener("pointerdown", function (e) {
+      if (e.target.closest("#split-handle")) { state.draggingSplit = true; return; }
+      if (state.maskOn && state.result) { maskClick(e); return; }
+      state.draggingPan = true;
+      vp.classList.add("panning");
+      vp.setPointerCapture(e.pointerId);
+      state._px = e.clientX; state._py = e.clientY;
+    });
+    vp.addEventListener("pointermove", function (e) {
+      if (state.draggingSplit) {
+        const r = vp.getBoundingClientRect();
+        const x = (e.clientX - r.left - state.panX) / (state.imgW * state.zoom);
+        state.splitRatio = Math.max(0.02, Math.min(0.98, x));
+        draw();
+        return;
+      }
+      if (state.draggingPan) {
+        state.panX += e.clientX - state._px; state.panY += e.clientY - state._py;
+        state._px = e.clientX; state._py = e.clientY;
+        applyTransform(); updateSplitHandle();
+      }
+    });
+    ["pointerup", "pointercancel"].forEach(function (ev) {
+      vp.addEventListener(ev, function () {
+        state.draggingPan = false; state.draggingSplit = false;
+        vp.classList.remove("panning");
+      });
+    });
+
+    const handle = $("split-handle");
+    handle.addEventListener("pointerdown", function (e) { e.stopPropagation(); state.draggingSplit = true; });
+
+    // sliders
+    $("phase-x").addEventListener("input", function (e) {
+      state.phaseDx = parseFloat(e.target.value);
+      $("phase-x-val").textContent = state.phaseDx.toFixed(2);
+      schedulePreview();
+    });
+    $("phase-y").addEventListener("input", function (e) {
+      state.phaseDy = parseFloat(e.target.value);
+      $("phase-y-val").textContent = state.phaseDy.toFixed(2);
+      schedulePreview();
+    });
+    $("phase-reset").addEventListener("click", function () {
+      state.phaseDx = 0; state.phaseDy = 0; syncPhaseSliders(); schedulePreview();
+    });
+    $("orphan-de").addEventListener("input", function (e) {
+      state.orphanDe = parseFloat(e.target.value);
+      $("orphan-de-val").textContent = state.orphanDe.toFixed(2);
+      schedulePreview();
+    });
+    $("target-size").addEventListener("input", function (e) {
+      state.targetSize = parseInt(e.target.value, 10);
+      $("target-size-val").textContent = state.targetSize;
+      schedulePreview();
+    });
+
+    // exports
+    $("btn-export-png").addEventListener("click", function () { doExport("png"); });
+    $("btn-export-gpl").addEventListener("click", function () { doExport("gpl"); });
+    $("btn-export-zip").addEventListener("click", function () { doExport("zip"); });
+
+    // mask + undo/redo
+    $("mask-toggle").addEventListener("click", function () {
+      state.maskOn = !state.maskOn;
+      $("mask-toggle").classList.toggle("primary", state.maskOn);
+      toast(state.maskOn ? "보호 마스크 브러시 ON — 셀을 클릭하세요" : "보호 마스크 브러시 OFF");
+    });
+    $("undo-btn").addEventListener("click", undoPalette);
+    $("redo-btn").addEventListener("click", redoPalette);
+
+    window.addEventListener("keydown", function (e) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); undoPalette(); }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); redoPalette(); }
+      if (e.key === "1") fitZoom();
+      if (e.key === "0") { state.zoom = 1; applyTransform(); }
+    });
+  }
+
+  function zoomAt(factor, cx, cy) {
+    const vp = $("viewport").getBoundingClientRect();
+    const px = cx != null ? cx - vp.left : vp.width / 2;
+    const py = cy != null ? cy - vp.top : vp.height / 2;
+    const old = state.zoom;
+    const nz = Math.max(0.05, Math.min(64, old * factor));
+    state.panX = px - (px - state.panX) * (nz / old);
+    state.panY = py - (py - state.panY) * (nz / old);
+    state.zoom = nz;
+    applyTransform(); updateSplitHandle();
+  }
+
+  function maskClick(e) {
+    const vp = $("viewport").getBoundingClientRect();
+    const x = (e.clientX - vp.left - state.panX) / state.zoom;
+    const y = (e.clientY - vp.top - state.panY) / state.zoom;
+    const g = state.result.grid;
+    // find cell from edges
+    const c = Math.floor((x - g.phase_x) / g.pitch_x);
+    const r = Math.floor((y - g.phase_y) / g.pitch_y);
+    if (r < 0 || c < 0 || r >= state.rows || c >= state.cols) return;
+    const key = r + ":" + c;
+    if (state.mask.has(key)) state.mask.delete(key); else state.mask.add(key);
+    draw();
+  }
+
+  function undoPalette() {
+    if (!state.undo.length) return;
+    state.redo.push(state.palette.slice());
+    state.palette = state.undo.pop();
+    renderPalette(); draw(); pushPalette();
+  }
+  function redoPalette() {
+    if (!state.redo.length) return;
+    state.undo.push(state.palette.slice());
+    state.palette = state.redo.pop();
+    renderPalette(); draw(); pushPalette();
+  }
+
+  // ---- boot -------------------------------------------------------------
   async function main() {
     bind();
-    if (!(await exchange())) return;
-    // Load a demo 16x16 grid until a project is opened.
-    const n = 16;
-    state.palette = ["#e23b3b", "#3be25b", "#3b7fe2", "#e2c23b"];
-    state.grid = [];
-    for (let y = 0; y < n; y++) {
-      const row = [];
-      for (let x = 0; x < n; x++) row.push((x + y) % 5 === 0 ? 0 : 1 + ((x * 3 + y) % 4));
-      state.grid.push(row);
-    }
-    renderPalette();
-    draw(document.getElementById("canvas"), state.grid);
+    const ok = await exchange();
+    if (!ok) { toast("세션이 없어요 — 다시 열어주세요", true); return; }
+    await ensureProject();
+    // restore a previous upload in this project (if any)
+    try {
+      const r = await api("/api/projects/" + state.pid + "/stage-a");
+      if (r.ok) {
+        const j = await r.json();
+        if (j && j.size) {
+          await loadBeforeImage({});
+          $("dropzone").hidden = true;
+          $("workspace").hidden = false;
+          state.candidates = j.candidates || [];
+          applyResult(j);
+          fitZoom();
+        }
+      }
+    } catch (e) { /* fresh project */ }
+    setBadge("이미지를 열어주세요", "");
   }
 
   if (document.readyState === "loading") {

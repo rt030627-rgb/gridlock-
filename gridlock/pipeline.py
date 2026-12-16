@@ -46,7 +46,18 @@ def run_stage_a(
     dither: bool = False,
     palette_size: int | None = None,
     palette_lock: list[tuple[int, int, int]] | None = None,
+    orphan_max_delta_e: float = 0.15,
+    grid_override: dict[str, Any] | None = None,
+    a0_result: A0Result | None = None,
 ) -> StageAResult:
+    """Run Stage A.
+
+    A-17 studio hooks (all optional, defaults keep the CLI path byte-identical):
+    * ``orphan_max_delta_e`` — A4 orphan-contrast threshold (studio slider).
+    * ``grid_override`` — {"pitch_x","pitch_y","phase_x","phase_y","cols","rows"} to
+      skip A1's chosen grid and render another candidate.
+    * ``a0_result`` — a cached A0Result (A0 is skipped).
+    """
     p = dict(DEFAULT_PARAMS)
     if params:
         p.update(params)
@@ -57,7 +68,11 @@ def run_stage_a(
     t0 = time.perf_counter()
 
     # A0
-    a0 = step_a0(rgba, tau_bg=p["tau_bg"], alpha_threshold=p["alpha_threshold"], warnings_out=warnings)
+    if a0_result is not None:
+        a0 = a0_result
+        warnings.extend(getattr(a0, "warnings", []) or [])
+    else:
+        a0 = step_a0(rgba, tau_bg=p["tau_bg"], alpha_threshold=p["alpha_threshold"], warnings_out=warnings)
     timings["a0_ms"] = (time.perf_counter() - t0) * 1000
 
     if a0.bg_mode == "needs_hitl" and mode == "snap":
@@ -67,10 +82,26 @@ def run_stage_a(
 
     # A1
     t1 = time.perf_counter()
-    grid = recover_grid(
-        rgba, a0.fg, w_alpha=p["w_alpha"], w_e=p["w_e"], w_w=p["w_w"],
-        lambda_cell=p["lambda_cell"],
-    )
+    if grid_override:
+        # A-17 studio: render an explicit candidate grid (A1 skipped)
+        from .grid_recover import GridResult
+
+        px_ = float(grid_override["pitch_x"])
+        py_ = float(grid_override["pitch_y"])
+        grid = GridResult(
+            pitch_x=px_, pitch_y=py_,
+            phase_x=float(grid_override.get("phase_x", 0.0)),
+            phase_y=float(grid_override.get("phase_y", 0.0)),
+            cols=int(grid_override.get("cols", max(1, int(round(rgba.shape[1] / px_))))),
+            rows=int(grid_override.get("rows", max(1, int(round(rgba.shape[0] / py_))))),
+            score_dp=float(grid_override.get("score", 0.0)),
+            score_uniform=0.0,
+        )
+    else:
+        grid = recover_grid(
+            rgba, a0.fg, w_alpha=p["w_alpha"], w_e=p["w_e"], w_w=p["w_w"],
+            lambda_cell=p["lambda_cell"],
+        )
     timings["a1_ms"] = (time.perf_counter() - t1) * 1000
 
     if mode == "pixelize" and target_size:
@@ -119,7 +150,8 @@ def run_stage_a(
     # A4
     t4 = time.perf_counter()
     fixes: list = []
-    idx = clean_topology(idx, pal.oklab, max_rounds=3, fixes_log=fixes)
+    idx = clean_topology(idx, pal.oklab, max_rounds=3, fixes_log=fixes,
+                         orphan_max_delta_e=orphan_max_delta_e)
     timings["a4_ms"] = (time.perf_counter() - t4) * 1000
 
     # A5

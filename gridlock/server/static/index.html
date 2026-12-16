@@ -3,38 +3,127 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GridLock Cockpit</title>
+<title>GridLock Studio</title>
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-<header>
-  <h1>GridLock</h1>
-  <span id="status" class="muted">세션 교환 중…</span>
-</header>
-<main>
-  <section id="candidates" class="panel">
-    <h2>후보 3종</h2>
-    <div class="row" id="candidate-grid"></div>
-  </section>
-  <section class="panel">
-    <h2>캔버스</h2>
-    <canvas id="canvas" width="512" height="512"></canvas>
-    <div class="row">
-      <label>위상 보정 <input id="phase" type="range" min="-6" max="6" step="0.25" value="0"></label>
-      <label><input id="overlay" type="checkbox"> 진단 오버레이</label>
+<div class="app">
+  <header class="toolbar">
+    <div class="brand"><span class="logo">◧</span><h1>GridLock</h1><span class="tag">Studio</span></div>
+    <div class="tb-group">
+      <button id="btn-open" class="primary">파일 열기</button>
+      <input id="file-input" type="file" accept="image/png,image/jpeg,image/webp" hidden>
     </div>
-  </section>
-  <section class="panel">
-    <h2>팔레트</h2>
-    <div id="palette" class="palette"></div>
-    <div class="row">
-      <button id="swap">팔레트 스왑</button>
-      <button id="mask-toggle">보호 마스크</button>
-      <button id="undo">Undo</button>
-      <button id="redo">Redo</button>
+    <div class="tb-group seg-group" id="mode-group">
+      <button class="seg active" data-mode="snap">Snap</button>
+      <button class="seg" data-mode="pixelize">Pixelize</button>
     </div>
-  </section>
-</main>
+    <label class="tb-field">팔레트
+      <select id="palette-size">
+        <option value="auto" selected>Auto</option>
+        <option value="8">8</option>
+        <option value="16">16</option>
+        <option value="32">32</option>
+      </select>
+    </label>
+    <label class="tb-field">아웃라인
+      <select id="outline">
+        <option value="none" selected>None</option>
+        <option value="auto">Auto</option>
+      </select>
+    </label>
+    <div id="status-badge" class="badge muted">이미지를 열어주세요</div>
+    <div class="tb-spacer"></div>
+    <div class="tb-group">
+      <button id="btn-export-png" class="export" disabled>PNG</button>
+      <button id="btn-export-gpl" class="export" disabled>.gpl</button>
+      <button id="btn-export-zip" class="export" disabled>ZIP</button>
+    </div>
+  </header>
+
+  <aside class="panel left" id="left-panel">
+    <section>
+      <h2>격자 후보</h2>
+      <div id="candidates" class="candidates">
+        <p class="hint">이미지를 업로드하면 상위 후보 3개가 보입니다.</p>
+      </div>
+    </section>
+    <section>
+      <h2>위상 미세 조정 <button id="phase-reset" class="mini">리셋</button></h2>
+      <label class="slider-row">X <input id="phase-x" type="range" min="-0.5" max="0.5" step="0.01" value="0"><span id="phase-x-val">0.00</span></label>
+      <label class="slider-row">Y <input id="phase-y" type="range" min="-0.5" max="0.5" step="0.01" value="0"><span id="phase-y-val">0.00</span></label>
+    </section>
+    <section>
+      <h2>Orphan 보호 <span class="muted">ΔE</span></h2>
+      <label class="slider-row"><input id="orphan-de" type="range" min="0" max="0.4" step="0.01" value="0.15"><span id="orphan-de-val">0.15</span></label>
+    </section>
+    <section id="pixelize-opts" hidden>
+      <h2>Pixelize 크기</h2>
+      <label class="slider-row"><input id="target-size" type="range" min="8" max="256" step="1" value="64"><span id="target-size-val">64</span></label>
+    </section>
+  </aside>
+
+  <main class="stage" id="stage">
+    <div id="dropzone" class="dropzone">
+      <div class="dz-inner">
+        <div class="dz-icon">⤓</div>
+        <p><strong>이미지를 여기로 끌어다 놓으세요</strong></p>
+        <p class="hint">또는 <b>파일 열기</b> · <kbd>Ctrl</kbd>+<kbd>V</kbd> 로 붙여넣기</p>
+        <p class="hint">PNG · JPEG · WebP</p>
+      </div>
+    </div>
+    <div id="workspace" class="workspace" hidden>
+      <div id="viewbar" class="viewbar">
+        <div class="seg-group" id="view-modes">
+          <button class="seg active" data-view="split">Split</button>
+          <button class="seg" data-view="after">After</button>
+          <button class="seg" data-view="before">Before</button>
+          <button class="seg" data-view="overlay">Grid</button>
+        </div>
+        <label class="tb-field">체커
+          <select id="checker-style">
+            <option value="light" selected>밝은</option>
+            <option value="dark">어두운</option>
+            <option value="none">단색</option>
+          </select>
+        </label>
+        <button id="btn-zoom-out" class="mini">−</button>
+        <span id="zoom-label">1×</span>
+        <button id="btn-zoom-in" class="mini">+</button>
+        <button id="btn-fit" class="mini">Fit</button>
+        <button id="btn-1to1" class="mini">1:1</button>
+      </div>
+      <div id="viewport" class="viewport">
+        <canvas id="canvas"></canvas>
+        <div id="split-handle" class="split-handle" title="드래그하여 비교"></div>
+      </div>
+    </div>
+  </main>
+
+  <aside class="panel right" id="right-panel">
+    <section>
+      <h2>팔레트 <span id="pal-count" class="muted"></span></h2>
+      <div id="palette" class="palette"></div>
+      <p class="hint">스와치를 클릭하면 색을 바꿀 수 있어요 (0번은 투명)</p>
+    </section>
+    <section>
+      <h2>도구</h2>
+      <div class="row">
+        <button id="mask-toggle" class="mini">보호 마스크</button>
+        <button id="undo-btn" class="mini">Undo</button>
+        <button id="redo-btn" class="mini">Redo</button>
+      </div>
+    </section>
+    <section>
+      <h2>정보</h2>
+      <dl id="info" class="info">
+        <dt>상태</dt><dd>—</dd>
+      </dl>
+    </section>
+  </aside>
+</div>
+<div id="toast" class="toast hidden"></div>
+<input id="color-input" type="color" hidden>
 <script src="/js/app.js"></script>
 </body>
 </html>

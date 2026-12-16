@@ -98,3 +98,20 @@ v0.8/v0.9 스펙 문서는 개정하지 않는다. 아래는 구현·실측 근�
   4. `_strip_blend_ring` 신설 — 배경에 4-인접한 전경 링 픽셀 중 배경색과 내부 4-이웃 색의 OKLab 선형 블렌드(투영 t∈[0.08,0.92], 잔차 ≤0.05)면 배경으로 흡수. 링 픽셀만 OKLab 변환(16MP 메모리 예산 유지).
 - **실측(실전):** `21972.jpg`(37×25→자동 ambiguity로 종료코드 3, 최적 후보 14.778×14.778 38×26) `idx0` 비율 0.592, `21973.jpg`(180×125, 3.0×3.0) `idx0` 0.691. 두 결과 모두 IHDR type 3(indexed)·PLTE 9/33·tRNS 1바이트 `00`·index 0 실사용. 고양이 눈/볼 `orphan_protected_contrast`로 보존, 외곽 회색 띠 제거.
 - **회귀:** pytest **98 passed**(신규 4), Gate A2 grid_exact 평균 **0.8359** 유지(16 카테고리 표 A-15 동일), 16MP tracemalloc 137.5MB PASS, perf stage_a_1024 1.57s·repack 0.28ms PASS.
+
+## A-17 · 스튜디오 UI (업로드·프리뷰·내보내기) + 데스크톱 앱 창 + Origin 검증 범위 정정
+
+- **증상 1 (Origin GET 403):** §9.1은 Origin 동일 출처 검증을 "HTTP 상태 변경 요청과 WS 핸드셰이크"에 한정하는데, `guard` 미들웨어가 모든 `/api/*` 요청에 Origin을 요구해 브라우저의 같은 출처 GET(예: `GET /api/projects/{pid}`)이 Origin 헤더를 안 실어 403이 났다. → GET/HEAD는 Origin 헤더가 *있을 때만* 검증하고, 상태 변경(POST/PATCH/PUT/DELETE)과 WS는 기존대로 무조건 검증. (v0.9 정정 5의 If-Match 범위와 같은 취지)
+- **증상 2 (브라우저 자동 오픈 토큰 유실):** `serve()`의 `webbrowser.open(url.split("#")[0])`가 프래그먼트 토큰을 떼어 내 `app.js`의 세션 교환이 영원히 실패했다. → `webbrowser.open(url)`로 전체 URL 전달(프런트가 교환 직후 `history.replaceState`로 토큰 제거).
+- **증상 3 (스텁 엔드포인트):** `/stage-a/preview`는 `np.zeros` 고정, `/export`는 `{"exported": true}` 고정이라 실사용 불가.
+- **조치(구현):**
+  1. `gridlock/server/studio.py` 신설 — 업로드 이미지 저장(`store.save_source_image`), A0 캐시(`stage_a/a0.json`+`fg.bin`), Stage A 재실행(`run_stage_a(..., grid_override=..., a0_result=..., orphan_max_delta_e=...)`), 상위 3쌍 후보(`recover_grid`가 `GridResult.top_pairs`로 (pitch_x,pitch_y) 쌍 점수·위상·크기를 싣는다), exporter(png/gpl/aseprite_json/zip; `PATCH /palette`로 바꾼 팔레트는 OKLab 최근접으로 idx 재매핑 후 PLTE에 반영).
+  2. `POST /api/projects/{pid}/image` (multipart `file` 또는 raw body, MAX_FILE_BYTES=32MB, `InputError`는 400) → 결과 payload(size/grid/ambiguous/warnings/palette_hex/idx0_ratio/topology_fixes/timings/png_b64/idx_b64/candidates[3]).
+  3. `POST /api/projects/{pid}/stage-a/preview` — 이미지가 없으면 기존 `np.zeros(size)` 동작 유지(기존 테스트 호환). 이미지가 있으면 `candidate_index, pitch_x/y, phase_dx/dy(셀 단위), palette_size(8/16/32/auto), outline, dither, orphan_max_delta_e, mode(snap/pixelize), target_size, palette_lock` 반영. If-Match 면제 유지.
+  4. `GET /api/projects/{pid}/stage-a`, `GET /api/projects/{pid}/source` 추가.
+  5. `POST /api/projects/{pid}/export?format=png|gpl|aseprite_json|zip` — Content-Disposition attachment, `format` 없으면 기존 JSON 응답 그대로(하위 호환). If-Match 필요.
+  6. `gridlock app` 서브커맨드 + `serve --app`: uvicorn을 데몬 스레드로 띄우고 `deliver_app_window`(pywebview → Chrome/Edge `--app=` → 기본 브라우저 순 폴백, `GRIDLOCK_NO_PYWEBVIEW`/`GRIDLOCK_NO_APP_CHROME` 환경변수로 각 단계 건너뜀). `pyproject.toml`에 optional extra `app = ["pywebview>=5.0"]` (코어 의존성 불변, 라이선스 감사 0 copyleft 유지).
+  7. 프론트(`index.html`, `styles.css`, `js/app.js`)를 3단 고정 스튜디오로 재작성: 툴바(파일 열기·Snap/Pixelize·팔레트 크기·아웃라인·상태 배지·PNG/.gpl/ZIP), 좌 패널(후보 3종 썸네일 카드 + 위상 ±0.5셀 슬라이더 + Orphan ΔE), 중앙(드래그&드롭·Ctrl+V 업로드존, Split/After/Before/Grid 보기, 체커 light/dark/none, 휠 줌 1×~64×·팬·Fit·1:1, 원본↔결과 분할 핸들), 우 패널(팔레트 스와치 편집→PATCH, 보호 마스크 브러시, Undo/Redo, 정보 표). 외부 CDN·프레임워크 0.
+  8. `.gitignore` 추가 및 git 추적 중이던 `*.pyc` 제거.
+- **실측(실전 이미지, 헤드리스 Chromium 스크린샷):** `21972.jpg` 업로드 → 37×25 · pitch 15.00 · 투명 59% · Ambiguous(후보 37×25 score 4.079 / 38×25 14.78 / 79×53); `21973.jpg` → 180×125 · pitch 3.00 · 투명 69%, 후보 2개 더. 업로드 처리 2.2s(고양이)·~3s(SD), 프리뷰 0.07s.
+- **회귀:** pytest **110 passed**(기존 98 + 신규 12: 업로드 multipart/raw·잘못된 입력 400·레거시 프리뷰·GET Origin·프리뷰 파라미터·Indexed PNG tRNS·export 4형식·팔레트 편집 반영·미업로드 400·app 폴백 3종·serve 토큰 프래그먼트·CLI 서브커맨드), Gate A2 grid_exact 평균 **0.8359** 유지, `check_licenses.py` 0 copyleft.

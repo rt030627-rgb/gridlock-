@@ -28,6 +28,7 @@ class GridResult:
     candidates: list[dict] = field(default_factory=list)
     ambiguous: bool = False
     warnings: list[str] = field(default_factory=list)
+    top_pairs: list[dict] = field(default_factory=list)   # A-17: studio candidates (x,y pair)
 
 
 def _profiles(
@@ -562,6 +563,16 @@ def recover_grid(
     ambiguous = bool(len(scored_x) > 1 and (bx[0] - scored_x[1][0]) < 0.03) or \
         bool(len(scored_y) > 1 and (by[0] - scored_y[1][0]) < 0.03)
 
+    # A-17: expose the top (pitch_x, pitch_y) pairs for the studio candidate panel.
+    top_pairs = []
+    for ps, sx, sy in pairs[:3]:
+        top_pairs.append({
+            "score": round(float(ps), 5),
+            "pitch_x": float(sx[1]), "pitch_y": float(sy[1]),
+            "phase_x": float(sx[2]), "phase_y": float(sy[2]),
+            "cols": int(sx[3]), "rows": int(sy[3]),
+        })
+
     return GridResult(
         pitch_x=pitch_x,
         pitch_y=pitch_y,
@@ -573,6 +584,7 @@ def recover_grid(
         score_uniform=uniform_score(Pn_x, pitch_x, w),
         candidates=cands_report,
         ambiguous=ambiguous,
+        top_pairs=top_pairs,
     )
 
 

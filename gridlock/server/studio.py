@@ -1,0 +1,384 @@
+"""A-17 studio service: upload -> Stage A -> candidate previews -> export.
+
+The studio endpoints in ``app.py`` are thin wrappers around these functions.
+Everything here is deterministic and reuses the Stage A pipeline; the studio
+only adds: cached A0, candidate grid override, and export encoders.
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import math
+import time
+import zipfile
+from typing import Any
+
+import numpy as np
+
+from ..color_arr import oklab_to_rgb8_arr, rgb8_to_oklab_arr
+from ..grid_recover import recover_grid
+from ..pipeline import StageAResult, run_stage_a
+from ..png_io import encode_indexed_png
+from ..preprocess import A0Result, InputError, load_rgba, step_a0
+from ..schemas import DEFAULT_PARAMS
+from ..stage_b import aseprite_json
+
+
+# --- palette helpers ---------------------------------------------------------
+
+def hex_to_rgb(h: str) -> tuple[int, int, int]:
+    h = h.strip().lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    if len(h) != 6:
+        raise ValueError(f"bad hex colour: {h!r}")
+    return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+
+
+def rgb_to_hex(rgb) -> str:
+    r, g, b = (int(v) for v in rgb)
+    return "#%02X%02X%02X" % (r & 255, g & 255, b & 255)
+
+
+def _b64(data: bytes) -> str:
+    return base64.b64encode(data).decode("ascii")
+
+
+# --- A0 cache (A0 is the slowest step: flood fill + ring strip) ---------------
+
+def _a0_paths(store, pid: str):
+    d = store.project_dir(pid) / "stage_a"
+    return d / "a0.json", d / "fg.bin"
+
+
+def invalidate_a0(store, pid: str) -> None:
+    j, b = _a0_paths(store, pid)
+    j.unlink(missing_ok=True)
+    b.unlink(missing_ok=True)
+
+
+def get_a0(store, pid: str, rgba: np.ndarray) -> A0Result:
+    jp, bp = _a0_paths(store, pid)
+    h, w = rgba.shape[:2]
+    if jp.exists() and bp.exists():
+        meta = json.loads(jp.read_text())
+        if meta.get("w") == w and meta.get("h") == h:
+            bits = np.unpackbits(np.frombuffer(bp.read_bytes(), dtype=np.uint8))[: w * h]
+            fg = bits.reshape(h, w).astype(bool)
+            return A0Result(rgba, fg, meta.get("bg_mode", "unknown"),
+                            float(meta.get("bg_confidence", 0.0)), None,
+                            list(meta.get("warnings", [])))
+    warns: list[str] = []
+    a0 = step_a0(rgba, tau_bg=DEFAULT_PARAMS["tau_bg"],
+                 alpha_threshold=DEFAULT_PARAMS["alpha_threshold"], warnings_out=warns)
+    jp.parent.mkdir(parents=True, exist_ok=True)
+    bp.write_bytes(np.packbits(a0.fg.reshape(-1)).tobytes())
+    jp.write_text(json.dumps({"w": w, "h": h, "bg_mode": a0.bg_mode,
+                              "bg_confidence": a0.bg_confidence,
+                              "warnings": warns}, ensure_ascii=False))
+    return A0Result(rgba, a0.fg, a0.bg_mode, a0.bg_confidence, None, warns)
+
+
+# --- result payload ----------------------------------------------------------
+
+def _grid_dict(res: StageAResult) -> dict[str, Any]:
+    g = res.grid
+    return {
+        "pitch_x": float(g.pitch_x), "pitch_y": float(g.pitch_y),
+        "phase_x": float(g.phase_x), "phase_y": float(g.phase_y),
+        "cols": int(res.idx.shape[1]), "rows": int(res.idx.shape[0]),
+    }
+
+
+def result_payload(res: StageAResult, *, revision: int, image: dict[str, Any] | None,
+                   candidates: list[dict[str, Any]] | None, ambiguous: bool,
+                   params: dict[str, Any]) -> dict[str, Any]:
+    idx = res.idx
+    rows, cols = int(idx.shape[0]), int(idx.shape[1])
+    pal_rgb = [(int(r), int(g), int(b)) for r, g, b in res.palette.rgb]
+    png = encode_indexed_png(cols, rows, pal_rgb, idx.tobytes(), deterministic=True)
+    idx0 = float((idx == 0).mean()) if idx.size else 0.0
+    rep = res.report
+    out = {
+        "revision": revision,
+        "image": image or {},
+        "size": [cols, rows],
+        "grid": _grid_dict(res),
+        "ambiguous": bool(ambiguous),
+        "bg_mode": rep.bg_mode,
+        "bg_confidence": float(rep.bg_confidence),
+        "warnings": list(rep.warnings),
+        "palette_hex": list(rep.palette_hex),
+        "palette_size": len(rep.palette_hex),
+        "idx0_ratio": round(idx0, 4),
+        "topology_fixes": len(rep.topology_fixes or []),
+        "timings_ms": dict(rep.timings_ms),
+        "png_b64": _b64(png),
+        "idx_b64": _b64(idx.tobytes()),
+        "params": params,
+    }
+    if candidates is not None:
+        out["candidates"] = candidates
+    return out
+
+
+def _thumb_b64(res: StageAResult) -> str:
+    rows, cols = int(res.idx.shape[0]), int(res.idx.shape[1])
+    pal_rgb = [(int(r), int(g), int(b)) for r, g, b in res.palette.rgb]
+    png = encode_indexed_png(cols, rows, pal_rgb, res.idx.tobytes(), deterministic=True)
+    return _b64(png)
+
+
+def _grid_override(pair: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "pitch_x": pair["pitch_x"], "pitch_y": pair["pitch_y"],
+        "phase_x": pair["phase_x"], "phase_y": pair["phase_y"],
+        "cols": pair["cols"], "rows": pair["rows"],
+        "score": pair.get("score", 0.0),
+    }
+
+
+# --- upload ------------------------------------------------------------------
+
+def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
+                  palette_size: int | None = None, orphan_max_delta_e: float = 0.15) -> dict[str, Any]:
+    """Save the source image, run A0+A1 once and render the top-3 candidates."""
+    path = store.save_source_image(pid, data, filename, mime)
+    try:
+        rgba = load_rgba(path)
+    except InputError as e:
+        # remove the bad upload so the project stays empty
+        for f in (path, path.parent / "source.json"):
+            f.unlink(missing_ok=True)
+        raise
+    invalidate_a0(store, pid)
+    a0 = get_a0(store, pid, rgba)
+    t1 = time.perf_counter()
+    grid = recover_grid(rgba, a0.fg, w_alpha=DEFAULT_PARAMS["w_alpha"],
+                        w_e=DEFAULT_PARAMS["w_e"], w_w=DEFAULT_PARAMS["w_w"],
+                        lambda_cell=DEFAULT_PARAMS["lambda_cell"])
+    a1_ms = (time.perf_counter() - t1) * 1000
+    pairs = list(grid.top_pairs) or [{
+        "score": float(grid.score_dp), "pitch_x": float(grid.pitch_x),
+        "pitch_y": float(grid.pitch_y), "phase_x": float(grid.phase_x),
+        "phase_y": float(grid.phase_y), "cols": int(grid.cols), "rows": int(grid.rows),
+    }]
+
+    ps = palette_size if palette_size in (8, 16, 32) else None
+    candidates: list[dict[str, Any]] = []
+    chosen_res: StageAResult | None = None
+    for i, pair in enumerate(pairs[:3]):
+        res = run_stage_a(rgba, palette_size=ps, a0_result=a0,
+                          grid_override=_grid_override(pair),
+                          orphan_max_delta_e=orphan_max_delta_e)
+        candidates.append({
+            "index": i,
+            "pitch_x": float(pair["pitch_x"]), "pitch_y": float(pair["pitch_y"]),
+            "phase_x": float(pair["phase_x"]), "phase_y": float(pair["phase_y"]),
+            "cols": int(res.idx.shape[1]), "rows": int(res.idx.shape[0]),
+            "score": float(pair.get("score", 0.0)),
+            "thumb_b64": _thumb_b64(res),
+        })
+        if i == 0:
+            chosen_res = res
+
+    assert chosen_res is not None
+    chosen_res.report.timings_ms["a1_ms"] = round(a1_ms, 2)
+    image = {"w": int(rgba.shape[1]), "h": int(rgba.shape[0]),
+             "filename": filename, "url": f"/api/projects/{pid}/source"}
+    params = {"candidate_index": 0, "palette_size": ps, "outline": "none",
+              "dither": False, "phase_dx": 0.0, "phase_dy": 0.0,
+              "orphan_max_delta_e": float(orphan_max_delta_e)}
+    state = {
+        "image": image,
+        "ambiguous": bool(grid.ambiguous),
+        "candidates": candidates,
+        "selected": {"index": 0, "grid": _grid_override(pairs[0])},
+        "params": params,
+    }
+    rev = int(store.read_meta(pid).get("revision", 1))
+    state["result"] = result_payload(chosen_res, revision=rev, image=image,
+                                     candidates=candidates, ambiguous=bool(grid.ambiguous),
+                                     params=params)
+    store.save_stage_a(pid, state)
+    return state["result"]
+
+
+# --- preview -----------------------------------------------------------------
+
+def handle_preview(store, pid: str, body: dict[str, Any]) -> dict[str, Any]:
+    state = store.load_stage_a(pid)
+    src = store.source_image_path(pid)
+    if state is None or src is None:
+        # legacy behaviour: no image uploaded yet -> zero grid (kept for old tests)
+        n = int(body.get("size", 8))
+        idx = np.zeros((n, n), dtype=np.uint8)
+        return {"revision": int(store.read_meta(pid).get("revision", 1)),
+                "preview": idx.tolist(), "palette_hex": store.load_palette(pid)}
+
+    rgba = load_rgba(src)
+    a0 = get_a0(store, pid, rgba)
+
+    cand = state.get("candidates") or []
+    ci = int(body.get("candidate_index", state.get("selected", {}).get("index", 0)))
+    ci = max(0, min(ci, len(cand) - 1)) if cand else 0
+    pair = cand[ci] if cand else state["result"]["grid"]
+    pitch_x = float(body.get("pitch_x", pair["pitch_x"]))
+    pitch_y = float(body.get("pitch_y", pair["pitch_y"]))
+    phase_x = float(pair.get("phase_x", state["result"]["grid"]["phase_x"]))
+    phase_y = float(pair.get("phase_y", state["result"]["grid"]["phase_y"]))
+    # phase nudges are given in cells (slider -0.5..0.5)
+    phase_x += float(body.get("phase_dx", 0.0)) * pitch_x
+    phase_y += float(body.get("phase_dy", 0.0)) * pitch_y
+
+    cols = int(body.get("cols", 0)) or int(math.ceil((rgba.shape[1] - phase_x) / pitch_x))
+    rows = int(body.get("rows", 0)) or int(math.ceil((rgba.shape[0] - phase_y) / pitch_y))
+    cols = max(1, min(cols, 4096))
+    rows = max(1, min(rows, 4096))
+
+    ps_raw = body.get("palette_size", state.get("params", {}).get("palette_size"))
+    if isinstance(ps_raw, str) and ps_raw.lower() == "auto":
+        ps = None
+    elif ps_raw in (8, 16, 32, "8", "16", "32"):
+        ps = int(ps_raw)
+    else:
+        ps = None
+
+    outline = str(body.get("outline", "none") or "none")
+    if outline not in ("none", "auto"):
+        outline = "none"
+    dither = bool(body.get("dither", False))
+    orph = float(body.get("orphan_max_delta_e",
+                           state.get("params", {}).get("orphan_max_delta_e", 0.15)))
+
+    mode = str(body.get("mode", "snap") or "snap")
+    if mode not in ("snap", "pixelize"):
+        mode = "snap"
+    palette_lock = None
+    if body.get("palette_lock"):
+        edited = store.load_palette(pid)
+        if edited:
+            palette_lock = [hex_to_rgb(h) for h in edited]
+
+    if mode == "pixelize":
+        target = int(body.get("target_size", 32) or 32)
+        target = max(2, min(target, 1024))
+        res = run_stage_a(
+            rgba, mode="pixelize", target_size=target, palette_size=ps,
+            a0_result=a0, outline_mode=outline, dither=dither,
+            orphan_max_delta_e=orph, palette_lock=palette_lock,
+        )
+    else:
+        res = run_stage_a(
+            rgba, palette_size=ps, a0_result=a0,
+            grid_override={"pitch_x": pitch_x, "pitch_y": pitch_y, "phase_x": phase_x,
+                           "phase_y": phase_y, "cols": cols, "rows": rows},
+            outline_mode=outline, dither=dither, orphan_max_delta_e=orph,
+            palette_lock=palette_lock,
+        )
+
+    params = {"candidate_index": ci, "palette_size": ps, "outline": outline,
+              "dither": dither, "phase_dx": float(body.get("phase_dx", 0.0)),
+              "phase_dy": float(body.get("phase_dy", 0.0)),
+              "orphan_max_delta_e": orph, "mode": mode,
+              "target_size": int(body.get("target_size", 32) or 32)}
+    rev = int(store.read_meta(pid).get("revision", 1))
+    payload = result_payload(res, revision=rev, image=state.get("image"),
+                             candidates=cand, ambiguous=bool(state.get("ambiguous")),
+                             params=params)
+    state["result"] = payload
+    state["selected"] = {"index": ci, "grid": {
+        "pitch_x": pitch_x, "pitch_y": pitch_y, "phase_x": phase_x, "phase_y": phase_y,
+        "cols": cols, "rows": rows, "score": pair.get("score", 0.0)}}
+    state["params"] = params
+    store.save_stage_a(pid, state)
+    return payload
+
+
+# --- export ------------------------------------------------------------------
+
+def _gpl_text(pid: str, pal_hex: list[str]) -> str:
+    lines = ["GIMP Palette", f"Name: GridLock {pid}", f"Columns: {min(8, max(1, len(pal_hex)))}",
+             "# index 0 is transparent"]
+    for i, h in enumerate(pal_hex):
+        r, g, b = hex_to_rgb(h)
+        lines.append(f"{r:3d} {g:3d} {b:3d}\t{'transparent' if i == 0 else h}")
+    return "\n".join(lines) + "\n"
+
+
+def _remap_indices(idx: np.ndarray, old_hex: list[str], new_hex: list[str]) -> np.ndarray:
+    """Map non-zero indices from the old palette to the nearest OKLab colour."""
+    old_rgb = np.array([hex_to_rgb(h) for h in old_hex], dtype=np.uint8)
+    new_rgb = np.array([hex_to_rgb(h) for h in new_hex], dtype=np.uint8)
+    old_lab = rgb8_to_oklab_arr(old_rgb)
+    new_lab = rgb8_to_oklab_arr(new_rgb)
+    lut = np.zeros(len(old_hex) + 1, dtype=np.uint8)
+    for i in range(len(old_hex)):
+        d = ((new_lab - old_lab[i]) ** 2).sum(axis=1)
+        lut[i + 1] = int(np.argmin(d)) + 1
+    return np.where(idx == 0, 0, lut[np.clip(idx, 0, len(old_hex))]).astype(np.uint8)
+
+
+def effective_palette(store, pid: str, state: dict[str, Any]) -> list[str]:
+    """The palette to export: user-edited PATCH palette wins over the result palette."""
+    base = list(state["result"]["palette_hex"])
+    edited = store.load_palette(pid)
+    if edited and list(edited) != base:
+        return list(edited)
+    return base
+
+
+def export_bytes(store, pid: str, fmt: str) -> tuple[bytes, str, str]:
+    state = store.load_stage_a(pid)
+    if state is None or "result" not in state:
+        raise ValueError("no_stage_a_result")
+    res = state["result"]
+    cols, rows = int(res["size"][0]), int(res["size"][1])
+    idx = np.frombuffer(base64.b64decode(res["idx_b64"]), dtype=np.uint8).reshape(rows, cols).copy()
+    base_hex = list(res["palette_hex"])
+    pal_hex = effective_palette(store, pid, state)
+    if len(pal_hex) != len(base_hex):
+        idx = _remap_indices(idx, base_hex, pal_hex)
+    pal_rgb = [hex_to_rgb(h) for h in pal_hex]
+
+    if fmt == "png":
+        data = encode_indexed_png(cols, rows, pal_rgb, idx.tobytes(), deterministic=True)
+        return data, f"{pid}.png", "image/png"
+    if fmt == "gpl":
+        # index 0 (transparent) is prepended so indices line up with the PNG
+        gpl_hex = ["#000000"] + pal_hex
+        return _gpl_text(pid, gpl_hex).encode("utf-8"), f"{pid}.gpl", "text/plain; charset=utf-8"
+    if fmt == "aseprite_json":
+        frames = [idx]
+        placements = [{"x": 0, "y": 0, "w": cols, "h": rows}]
+        js = aseprite_json(frames, placements, [h for h in pal_hex], tag="snap")
+        return (json.dumps(js, ensure_ascii=False, indent=1) + "\n").encode("utf-8"), \
+            f"{pid}.json", "application/json"
+    if fmt == "zip":
+        png = encode_indexed_png(cols, rows, pal_rgb, idx.tobytes(), deterministic=True)
+        gpl_hex = ["#000000"] + pal_hex
+        gpl = _gpl_text(pid, gpl_hex).encode("utf-8")
+        js = json.dumps(aseprite_json([idx], [{"x": 0, "y": 0, "w": cols, "h": rows}],
+                                      pal_hex, tag="snap"), ensure_ascii=False, indent=1) + "\n"
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            for name, content in ((f"{pid}.png", png), (f"{pid}.gpl", gpl),
+                                  (f"{pid}.json", js.encode("utf-8"))):
+                zi = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+                zi.compress_type = zipfile.ZIP_DEFLATED
+                zi.external_attr = 0o644 << 16
+                zf.writestr(zi, content)
+        return buf.getvalue(), f"{pid}.zip", "application/zip"
+    raise ValueError("bad_format")
+
+
+def state_summary(state: dict[str, Any]) -> dict[str, Any]:
+    """Compact state for GET /stage-a (no idx_b64)."""
+    out = dict(state.get("result", {}))
+    out.pop("idx_b64", None)
+    out["candidates"] = state.get("candidates", [])
+    out["image"] = state.get("image", {})
+    out["ambiguous"] = state.get("ambiguous", False)
+    return out
