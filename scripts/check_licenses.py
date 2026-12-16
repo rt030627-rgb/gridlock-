@@ -58,7 +58,16 @@ def main() -> int:
     for n, d in sorted(seen.items()):
         lic = (d.metadata.get("License") or "").strip()
         cls = " | ".join(d.metadata.get_all("Classifier") or [])
-        blob = (lic + " " + cls).upper()
+        lic_cls = [c for c in (d.metadata.get_all("Classifier") or [])
+                   if c.startswith("License ::")]
+        # When the package declares an OSI licence classifier, that is its own
+        # licence. (scipy embeds the full bundled-notice text in the License
+        # field, which mentions the GCC runtime exception's GPL/LGPL text
+        # while the package itself is BSD-3-Clause.)
+        if lic_cls:
+            blob = " | ".join(lic_cls).upper()
+        else:
+            blob = (lic + " " + cls).upper()
         if any(m in blob for m in COPYLEFT_MARKERS):
             bad.append((n, lic[:120]))
     print(f"closure packages audited: {len(seen)}")
