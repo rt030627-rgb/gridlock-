@@ -1,0 +1,47 @@
+name: Bug report
+description: Report a problem with grid recovery, background keying, export or the studio
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. The more we know about the input image, the faster we can reproduce it.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you expect, and what did you get instead?
+      placeholder: "Expected 38×26 grid, got 37×25 with ambiguous=true..."
+    validations:
+      required: true
+  - type: textarea
+    id: input-image
+    attributes:
+      label: Input image characteristics
+      description: Size, format (PNG/JPEG/WebP), background (solid/checker/alpha), upscale factor, corruption (blur, JPEG, noise…). Attach a sample if you can share it.
+      placeholder: "547×365 JPEG, white solid background, ~15× nearest upscale, q90"
+  - type: textarea
+    id: command
+    attributes:
+      label: Command / mode
+      description: The exact CLI command or studio setting used.
+      placeholder: "gridlock snap input.jpg -o out.png --palette-size 8 --outline none"
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: exit-code
+    attributes:
+      label: Exit code
+      placeholder: "0 / 2 / 3 / 4 / 5"
+  - type: textarea
+    id: report-json
+    attributes:
+      label: Diagnostic report JSON
+      description: Paste the `--report` JSON output (or the studio info panel values).
+      render: json
+  - type: input
+    id: version
+    attributes:
+      label: GridLock version / commit
+      placeholder: "v0.1.0 (commit ...)"
