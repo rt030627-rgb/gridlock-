@@ -18,7 +18,7 @@
 | 게이트 | 기준 | 실측 | 판정 |
 | :--- | :--- | :--- | :--- |
 | Gate A1 깨끗한 합성 | `>= 99%` | **100.0%** (8/8 원본, 16px·32px) | PASS |
-| Gate A2 손상 합성 | `>= 80%` | 평가 세트 8종(16·32px, k=6, seed=7), 16개 카테고리 평균 `grid_exact` **82.03%** (§10.3, §2 부분 셀 허용). aligned 평균 55.25%는 보조 지표 | **PASS** |
+| Gate A2 손상 합성 | `>= 80%` | 평가 세트 8종(16·32px, k=6, seed=7), 16개 카테고리 평균 `grid_exact` **83.59%** (§10.3, §2 부분 셀 허용). aligned 평균 56.7%는 보조 지표 | **PASS** |
 | A1 결정론 | GLSD1 일치 | 동일 입력 2회 다이제스트 동일 | PASS |
 | CLI 종료 코드 | 0/2/3/4/5 | 정상 0, 잘못된 입력 2 | PASS |
 | 16MP 메모리 | `< 150MB` | 4000×4000 Stage A: tracemalloc 피크 **137.4MB**, VmHWM 단계 증가 61.9MB (`reports/m1_memory_16mp.json`) | PASS |
@@ -34,12 +34,12 @@
 | jpeg_q90 | 1.000 | 0.229 | alpha_blend_checker | 1.000 | 0.514 |
 | jpeg_q60 | 1.000 | 0.299 | alpha_blend_solid | 1.000 | 0.514 |
 | gaussian_blur | 1.000 | 0.685 | mixed_alpha_edge | 1.000 | 1.000 |
-| scale_odd | 0.125 | 0.079 | pixel_jitter | 1.000 | 1.000 |
+| scale_odd | 0.375 | 0.312 | pixel_jitter | 1.000 | 1.000 |
 
-**16개 평균: grid_exact 0.8203 (>=0.80 PASS) · aligned 0.5525 (보조).** 최저 카테고리 scale_odd 0.125.
+**16개 평균: grid_exact 0.8359 (>=0.80 PASS) · aligned 0.5670 (보조).** 최저 카테고리 bicubic 0.250, scale_odd 0.375.
 
 **22:30~22:45 수정(A-12~A-14):** ① §5.1 쌍 평가 + 정사각 소프트 페널티(`w_aspect=0.2`, 캘리브레이션 세트로 선택) ② §4.2 체커보드 탐지 — 8px 칸·코너 가림 대응, 두 색 모두 4-연결 플러드필 ③ Gate A2를 §10.3 기준 `grid_exact`로 집계하고 aligned는 보조로 병기.
-- **남은 약점:** scale_odd(비정수 배율 k+0.3)는 pitch를 7·10·25로 오검출해 12.5%, bilinear 50%, bicubic 25%, noise·salt_pepper 62.5%.
+- **A-15 반영(23:19):** FFT 서브빈 포물선 보간으로 분수 피치 후보 추가 → scale_odd 12.5→**37.5%**, 평균 82.03→**83.59%**, 나머지 카테고리 유지. 남은 약점: bicubic 25%, scale_odd 37.5%, bilinear 50%, noise·salt_pepper 62.5%.
 
 **Gate A2 미달 원인(기록):**
 - phase_offset: §2 규약 `n = ceil((W - x0)/k)`가 17셀을 내고(정답지 16×16) 첫 셀 4px·끝 셀 2px의 부분 셀이다. 17열 중 16열을 맞춰 비교하면 정확도 **1.000**(전 8종). 셀 수는 규약대로 두고, 평가 지표에서 경계 부분 셀을 허용해 집계했다.
@@ -59,7 +59,7 @@
 
 - 허용 목록 정적 셸(`index.html`, `styles.css`, `js/*.js`), `#token=` 1회용 교환(분당 10회 제한), `HttpOnly; SameSite=Strict` 쿠키, Host/Origin 검증(Bearer 면제), `If-Match`/`ETag \"<revision>\"`(상태 변경 6개 엔드포인트만; preview·GET 면제), 원자적 저장, 잡 영속화(`RUNNING → FAILED(interrupted_by_restart)`), `history/events.jsonl`, WS `/ws/jobs/{id}` Origin 검증.
 - 보안 회귀 테스트 **16개 전부 통과**.
-- 성능 예산(64×64 8프레임, p95, 실제 경로): 팔레트 스왑 1.07ms `<20`, 위상 프리뷰(A2~A5 재실행) 34.3ms `<50`, 재패킹(패커+PNG 인코딩) 0.26ms `<200`, Stage A 1024px 1.57s(직전 1.09s) `<2.0` → **4/4 PASS**.
+- 성능 예산(64×64 8프레임, p95, 실제 경로): 팔레트 스왑 1.47ms `<20`, 위상 프리뷰(A2~A5 재실행) 30.4ms `<50`, 재패킹(패커+PNG 인코딩) 0.26ms `<200`, Stage A 1024px 1.51s `<2.0` → **4/4 PASS**.
 
 ## M3 — Mode A-Sheet + Stage B + 익스포터 (`0.5.0`)
 
@@ -68,11 +68,11 @@
 
 ## 테스트 총계
 
-**91 passed** (0 failed) — `python3 -m pytest tests/ -q`
+**94 passed** (0 failed) — `python3 -m pytest tests/ -q`
 
 ## 남은 일
 
-1. ~~**Gate A2**~~ → `grid_exact` 82.03% PASS (§10.3). 남은 약점: scale_odd 12.5%, bicubic 25%, bilinear 50%, noise/salt_pepper 62.5% — 캘리브레이션 세트로만 추가 탐색.
+1. ~~**Gate A2**~~ → `grid_exact` 83.59% PASS (§10.3, A-15 분수 피치 후). 남은 약점: bicubic 25%, scale_odd 37.5%, bilinear 50%, noise/salt_pepper 62.5% — 캘리브레이션 세트로만 추가 탐색.
 2. ~~16MP 피크 메모리 실측~~ → **137.4MB PASS** (4000×4000, `scripts/mem_budget.py`).
 3. ~~Stage A → Stage B 실제 RGB 경로~~ → `correct_height(frames_raw=...)`로 §7.2 경로 통합 완료(A-10).
 4. Gate A3(실입력 AI 이미지 20장+)는 데이터셋 미확보로 미측정.

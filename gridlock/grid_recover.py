@@ -120,36 +120,70 @@ def _autocorr_candidates(profile: np.ndarray, max_lag: int, top: int = 12) -> li
     return sorted(out)
 
 
-def _fft_candidates(profile: np.ndarray, length: int, top: int = 4) -> list[int]:
-    """1D FFT power-spectrum peaks on the mean-removed profile (A-08).
+def _fft_peaks(profile: np.ndarray, length: int):
+    """Return (k_int_list, k_float_list) from the 1D FFT power spectrum (A-08 + A-15).
 
-    Blur, JPEG and Gaussian noise lower the edge peak but keep the fundamental
-    period visible in the spectrum, so this detector finds the base pitch where
-    autocorrelation ranks its multiples higher.
+    k_int_list is exactly the A-08 procedure (integer bins, no interpolation).
+    k_float_list adds sub-bin parabolic interpolation
+    `delta = 0.5*(m[f-1]-m[f+1])/(m[f-1]-2m[f]+m[f+1])`, `k = (length-1)/(f+delta)`
+    for genuine local magnitude maxima whose k differs from an integer by >= 0.08 —
+    this is how non-integer scales (scale_odd k+0.3, 1024/48 = 21.333) enter the
+    candidate set. Kept separate so the integer candidate order is unchanged.
     """
     p = profile[1:length].astype(np.float64)
     n = p.size
     if n < 8:
-        return []
+        return [], []
     q = (p - p.mean()) * np.hanning(n)
-    spec = np.abs(np.fft.rfft(q)) ** 2
+    mag = np.abs(np.fft.rfft(q))
+    spec = mag ** 2
     spec[0] = 0.0
     order = np.argsort(spec)[::-1]
-    out: list[int] = []
+    ints: list[float] = []
     for f in order:
         if f <= 0:
             continue
-        k = int(round(n / float(f)))
+        k = float(int(round(n / float(f))))
         if k < 2 or k > n // 2:
             continue
-        if k > 12 and any(abs(k - m) <= 1 for m in out):
+        if k > 12 and any(abs(k - m) <= 1 for m in ints):
             continue
-        if k <= 12 and k in out:
+        if k <= 12 and k in ints:
             continue
-        out.append(k)
-        if len(out) >= top:
-            break
-    return out
+        ints.append(k)
+
+    floats: list[float] = []
+    peak_max = float(mag[1:].max()) if mag.size > 1 else 0.0
+    for f in order:
+        fk = int(f)
+        if fk < 1 or fk >= mag.size - 1:
+            continue
+        m0, m1, m2 = float(mag[fk - 1]), float(mag[fk]), float(mag[fk + 1])
+        if not (m1 >= m0 and m1 >= m2):  # genuine local maximum only
+            continue
+        if m1 < 0.15 * peak_max:
+            continue
+        den = m0 - 2.0 * m1 + m2
+        if abs(den) <= 1e-12:
+            continue
+        delta = float(max(-0.5, min(0.5, 0.5 * (m0 - m2) / den)))
+        ff = fk + delta
+        if ff <= 0:
+            continue
+        kf = (length - 1) / ff
+        if kf < 2 or kf > n // 2:
+            continue
+        if abs(kf - round(kf)) < 0.08:
+            continue
+        if all(abs(kf - m) >= 0.15 for m in floats):
+            floats.append(float(kf))
+    return ints, floats
+
+
+def _fft_candidates(profile: np.ndarray, length: int, top: int = 4) -> list[float]:
+    """Integer FFT pitch candidates (A-08 behaviour kept for callers/tests)."""
+    ints, _floats = _fft_peaks(profile, length)
+    return ints[:top]
 
 
 def _run_length_candidates(rgba: np.ndarray, axis: int, top: int = 12) -> list[int]:
@@ -323,17 +357,24 @@ def recover_grid(
         # A-08: per-detector quota (FFT 4 / autocorrelation 4 / run-length 4) so no
         # single detector fills the budget with multiples of the base pitch.
         quota = max(1, top_candidates // 3)
-        ff = _fft_candidates(profile, length, top=quota)
+        ff_int, ff_flt = _fft_peaks(profile, length)
+        ff = ff_int[:quota]
         ac = _autocorr_candidates(profile, max_lag=max(2, min(length // 2, 512)), top=quota)
         rl = _run_length_candidates(rgba, axis=rgba_axis, top=quota)
 
-        def _push(dst: list[int], kk: int) -> bool:
+        def _push(dst: list[float], kk: float) -> bool:
             if 2 <= kk < length and all(abs(kk - m) > 1 for m in dst):
-                dst.append(int(kk))
+                dst.append(float(kk))
                 return True
             return False
 
-        merged: list[int] = []
+        def _push_float(dst: list[float], kk: float) -> bool:
+            if 2 <= kk < length and all(abs(kk - m) >= 0.15 for m in dst):
+                dst.append(float(kk))
+                return True
+            return False
+
+        merged: list[float] = []
         for group in (ff, ac, rl):
             for kk in group:
                 _push(merged, kk)
@@ -344,7 +385,17 @@ def recover_grid(
             for div in (2, 3, 4):
                 if p % div == 0:
                     _push(merged, p // div)
-        return merged[: top_candidates + 4]
+        # A-15: fractional FFT pitches (sub-bin parabolic interpolation) are added
+        # after the integer set, so they can never displace an integer candidate.
+        # Their divisors too (24.68/4 = 6.17 covers scale_odd's 6.31 pitch, which
+        # the integer-only divisor injection cannot reach).
+        for kk in ff_flt[:1]:
+            # only accept a fractional pitch as a refinement of a nearby integer
+            # candidate (scale_odd 6.31 next to 6); a lone fractional peak far from
+            # any integer (bilinear 23.26 vs 24) is often a spectral side lobe
+            if any(abs(kk - m) <= 0.35 for m in merged):
+                _push_float(merged, kk)
+        return merged[: top_candidates + 6]
 
     cand_x = candidates_for(Pn_x, 1, w)
     cand_y = candidates_for(Pn_y, 0, h)

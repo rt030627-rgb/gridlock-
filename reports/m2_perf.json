@@ -1,24 +1,24 @@
 {
   "palette_swap": {
-    "mean_ms": 1.66,
-    "p95_ms": 1.07,
+    "mean_ms": 0.95,
+    "p95_ms": 1.47,
     "budget_ms": 20,
     "status": "PASS"
   },
   "phase_preview": {
-    "mean_ms": 13.97,
-    "p95_ms": 34.28,
+    "mean_ms": 13.99,
+    "p95_ms": 30.39,
     "budget_ms": 50,
     "status": "PASS"
   },
   "repack": {
-    "mean_ms": 0.2,
+    "mean_ms": 0.24,
     "p95_ms": 0.26,
     "budget_ms": 200,
     "status": "PASS"
   },
   "stage_a_1024": {
-    "once_ms": 1566.1,
+    "once_ms": 1506.4,
     "budget_ms": 2000,
     "status": "PASS"
   }

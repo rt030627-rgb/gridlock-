@@ -78,3 +78,11 @@ v0.8/v0.9 스펙 문서는 개정하지 않는다. 아래는 구현·실측 근�
 - **조치:** `scripts/gate_a2_eval.py` 추가. Gate A2 판정은 16개 카테고리 평균 `grid_exact`(§2 부분 셀 규약: cols/rows ∈ {w, w+1}, {h, h+1}) `>= 0.80`, `aligned_accuracy`는 보조 지표로 병기. `reports/gate_a2_eval.json`에 두 수치 모두 저장.
 - **실측(평가 세트 8종, 16 카테고리):** grid_exact 평균 **0.8203** (최저 scale_odd 0.125), aligned 평균 0.5525. 카테고리별: clean 1.000 · phase_offset 1.000 · jpeg_q90 1.000 · jpeg_q60 1.000 · gaussian_blur 1.000 · palette_reduce 1.000 · contrast_saturation 1.000 · alpha_blend_checker 1.000 · alpha_blend_solid 1.000 · mixed_alpha_edge 1.000 · pixel_jitter 1.000 · gaussian_noise 0.625 · salt_pepper 0.625 · bilinear 0.500 · bicubic 0.250 · scale_odd 0.125.
 - **남은 약점:** scale_odd(k+0.3 비정수 배율)가 캘리브레이션·평가 모두에서 pitch를 7·10·25로 오검출. bilinear/bicubic 50%/25%, noise/salt_pepper 62.5%.
+
+## A-15 · §5.1 분수 피치 후보 — FFT 서브빈 포물선 보간
+- **증상:** `candidates_for`가 정수 피치만 반환해 `scale_odd`(k=6.3, 이미지 101px/16칸 = 6.31)나 실무 비정수 배율(1024/48 = 21.333)이 후보에 아예 들어가지 못했다. `_phase_scan`·`_dp_phase`는 이미 float k를 지원.
+- **조치:** `_fft_peaks(profile, length)` 신설 — 정수 목록은 A-08 그대로(정수 빈, 보간 없음) 두고, 별도로 진짜 국소 최대(전역 피크의 15% 이상)에만 `delta = 0.5·(m[f-1]−m[f+1])/(m[f-1]−2m[f]+m[f+1])`, `k = (length−1)/(f+delta)`로 서브빈 피치를 뽑는다. 정수와 0.08 이상 다를 때만 채택, `abs(k1−k2) < 0.15` 중복 통합.
+- **중요 규칙(캘리브레이션으로 확인):** 분수 후보는 ① 정수 후보 뒤에 추가(정수 목록·순서 불변) ② `0.35` 이내 정수 후보가 있을 때만 채택(scale_odd 6.31↔6). 멀리 떨어진 단독 분수 피크(예: bilinear 23.26)는 스펙트럼 사이드로브라 bilinear를 50→37.5%로 떨어뜨렸다(되돌림).
+- **실측(캘리브레이션 8종):** scale_odd 2/8→4/8. bilinear 4/8·bicubic 3/8·gaussian_noise 7/8·salt_pepper 6/8·clean 8/8 유지.
+- **평가 세트(16 카테고리 grid_exact):** 평균 **0.8203 → 0.8359**. scale_odd 0.125 → **0.375**, bilinear 0.500 유지, bicubic 0.250 유지, clean_nearest 1.000 유지. aligned 평균 0.5525 → 0.5670.
+- **회귀 없음:** pytest **94 passed**(신규 3: 서브빈 보간 분수 검출, 정수 동작 유지, float 피치 입력 무오류), 16MP tracemalloc 137.4MB PASS, perf p95 palette_swap 1.47ms·phase_preview 30.39ms·repack 0.26ms·stage_a_1024 1.51s 4/4 PASS.

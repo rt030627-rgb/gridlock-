@@ -373,3 +373,52 @@ def test_checker_detect_rejects_flat_and_solid_backgrounds():
         rgba, _ = _img(o, cat, k=6, seed=7)
         ok, _ = _checker_detect(rgba)
         assert ok is False
+
+
+# --- A-15: float (fractional) FFT pitch candidates --------------------------
+
+def test_fft_peaks_fractional_pitch_from_sub_bin_interpolation():
+    """A synthetic profile with period 6.3 yields a float candidate near 6.3."""
+    from gridlock import grid_recover as gr
+
+    n = 160
+    x = np.arange(n)
+    prof = np.zeros(n)
+    # periodic comb at period 6.3 (non-integer), with mild blur
+    for c in range(1, int(n / 6.3)):
+        prof[int(round(c * 6.3))] = 1.0
+    prof += 0.05
+    ints, flts = gr._fft_peaks(prof, n)
+    assert ints, "integer candidates must still be produced"
+    assert any(abs(k - 6.3) < 0.35 for k in flts), flts
+
+
+def test_fft_candidates_keeps_integer_behaviour():
+    from gridlock import grid_recover as gr
+
+    n = 120
+    prof = np.zeros(n)
+    for c in range(1, n // 6):
+        prof[c * 6] = 1.0
+    prof += 0.05
+    ints, _ = gr._fft_peaks(prof, n)
+    assert all(float(k).is_integer() for k in ints)
+    assert 6.0 in ints
+
+
+def test_recover_grid_float_pitch_accepted_no_crash():
+    """recover_grid handles non-integer pitch candidates (1024/48 = 21.333) without error."""
+    from gridlock import grid_recover as gr
+
+    # build a synthetic 96x96 image whose cell pitch is 21.3 (logical 4.5 cells)
+    h = w = 96
+    rgba = np.zeros((h, w, 4), dtype=np.uint8)
+    rgba[:, :, :3] = 20
+    rgba[:, :, 3] = 255
+    for i, c in enumerate([(200, 40, 40), (40, 200, 40), (40, 40, 200), (200, 200, 40)]):
+        x0 = int(round(i * 21.333))
+        x1 = int(round((i + 1) * 21.333))
+        rgba[:, x0:x1, :3] = c
+    fg = np.ones((h, w), dtype=bool)
+    g = gr.recover_grid(rgba, fg)
+    assert g.pitch_x >= 2 and g.cols >= 1
