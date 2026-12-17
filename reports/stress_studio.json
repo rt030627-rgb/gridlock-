@@ -1,0 +1,32 @@
+{
+  "ok": true,
+  "steps": {
+    "uploads": {
+      "count": 50,
+      "total_s": 44.6,
+      "max_s": 10.2,
+      "min_s": 0.02
+    },
+    "previews": {
+      "count": 100,
+      "total_s": 3.4,
+      "max_s": 0.202
+    },
+    "exports": {
+      "count": 20,
+      "bytes": 24280
+    }
+  },
+  "checks": {
+    "rss_base_mb": 67.5,
+    "rss_after_mb": 86.4,
+    "rss_growth_mb": 18.8,
+    "rss_budget_mb": 20.0,
+    "rss_ok": true,
+    "fd_base": 8,
+    "fd_after": 8,
+    "fd_leak": 0,
+    "fd_ok": true
+  },
+  "errors": []
+}

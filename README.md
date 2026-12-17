@@ -65,7 +65,7 @@ with the release notes.
 - **Fractional pitch recovery** — FFT sub-bin parabolic interpolation finds non-integer upscale factors (e.g. 1024/48 = 21.333).
 - **High-contrast orphan protection** — 1×1 eyes, cheek blushes and highlights survive `clean_topology` (OKLab ΔE ≥ 0.15 guard) instead of being deleted as noise.
 - **Background removal** — solid-colour and checkerboard keys, plus a 1px JPEG ringing ring stripper, produce a transparent index 0.
-- **Game-ready exports** — Indexed PNG (`IHDR` colour type 3 + `tRNS`), GIMP/Aseprite `.gpl`, Aseprite JSON, or a `.zip` bundle of all three.
+- **Game-ready exports** — Indexed PNG (`IHDR` colour type 3 + `tRNS`), GIMP/Aseprite `.gpl`, Aseprite JSON, or a `.zip` bundle of all three. Studio export offers 1× / 4× / 8× nearest upscaling (the default 1× is unchanged).
 - **Stage B consistency gates** — 8 sprite-sheet gates (palette, alpha, height drift, ground align, centre drift, width drift, outline, flicker/loop seam), height correction, packer, multi-sheet split.
 - **Local-only desktop studio** — a 3-pane vanilla-JS studio (candidates, split compare, palette editing, mask brush, undo/redo, zoom/pan) served on `127.0.0.1` with a one-time `#token=` session exchange.
 - **No copyleft dependencies** — only Pillow and numpy in the core closure (MIT/BSD/Apache only); `check_licenses.py` audits the full closure.
@@ -75,13 +75,16 @@ with the release notes.
 | Metric | Result |
 | :--- | :--- |
 | Gate A1 (clean nearest) | **100%** |
-| Gate A2 (`grid_exact`, 16 corruption categories mean) | **83.59%** (≥ 80% pass) |
-| 16 MP peak memory | **137.5 MB** (< 150 MB) |
-| Tests | **130 passed** |
+| Gate A2 (`grid_exact`, 16 corruption categories mean) | **87.5%** (≥ 80% pass) |
+| 16 MP peak memory | **137.5 MB** (< 150 MB; VmHWM delta 78 MB) |
+| 16 MP elapsed | **12.9 s** |
+| phase_preview p95 | **29.43 ms** (budget 50 ms) |
+| Stage A 1024 px | **942.2 ms** (budget 2000 ms) |
+| Tests | **149 passed** |
 | Dependency licence audit | **0 copyleft** |
 | Packaged app smoke test | `--smoke-test` (static → exchange → Stage A → PNG export) |
 
-Remaining weak spots (documented, not tuned on the evaluation set): bicubic 25%, scale_odd 37.5%, bilinear 50%, gaussian_noise / salt_pepper 62.5%.
+Remaining weak spots (documented, not tuned on the evaluation set): bicubic 37.5%, scale_odd 50%, bilinear 50%. The two noise categories (gaussian_noise 87.5%, salt_pepper 100%) improved with v0.2.5's conditional A0 3×3 median.
 
 ## How It Works
 
@@ -125,7 +128,7 @@ GitHub's `macos-15` (Apple Silicon) runner as a best-effort job.
 
 ## Roadmap & Support
 
-- **Done:** M0 baseline · M1 Stage A (Gate A1 100%, Gate A2 83.59%) · M2 local server security + perf budget · M3 Stage B + exporter · Desktop Studio (A-17) · v0.1.5 studio stabilization · v0.2.0 standalone `.exe` / `.app` packaging + automated release pipeline (A-19).
+- **Done:** M0 baseline · M1 Stage A (Gate A1 100%, Gate A2 87.5%) · M2 local server security + perf budget · M3 Stage B + exporter · Desktop Studio (A-17) · v0.1.5 studio stabilization · v0.2.0 standalone `.exe` / `.app` packaging + automated release pipeline (A-19) · v0.2.5 A1/A0 vectorization, conditional noise denoise, studio stress test.
 - **Planned:** ComfyUI custom node · batch sprite-sheet UI.
 
 *Want updates? Star or sponsor the project.*

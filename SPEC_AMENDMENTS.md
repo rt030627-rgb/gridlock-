@@ -158,3 +158,11 @@ v0.8/v0.9 스펙 문서는 개정하지 않는다. 아래는 구현·실측 근�
 - **기각한 실험(같은 캘리브레이션):** ① float 피크 약수 보강(bicubic 0.375→0.125, salt_pepper 0.750→0.625) ② k/2·k·2k 분산 비율 재판정(k/2로 수렴 — clean_nearest 1.000→0.125) ③ A-15 서브빈 포물선 보간 Hann 스무딩(scale_odd 0.5→0.25) ④ 무조건 메디안(bilinear 4/8→2/8).
 - **골든 영향:** `reports/golden_digests.json` 168케이스 중 16케이스 변경 — `corrupt/gaussian_noise/*` 8건, `corrupt/salt_pepper/*` 8건뿐(나머지 152건 동일). `reports/golden_digests_v020.json` 8케이스 중 `gaussian_noise_k8` 1건(digest·palette_hex) 변경. 두 스냅샷 모두 갱신.
 - **검증:** `pytest -q` 141 passed, `check_golden.py --check` 0 diff, `golden_digests.py --check` 8 cases OK, `check_licenses.py` 0 copyleft, `calib_eval` → `reports/calib_eval_step3.json`.
+
+## v0.2.5 Step 4 · 안정화 & 릴리스 (동작 변경 없음)
+
+- **`studio.trim_heap()`**: 업로드·프리뷰 응답 직전에 glibc `malloc_trim(0)`을 부릅니다(없는 플랫폼은 no-op). numpy/PIL이 쓴 큰 버퍼를 해제해도 glibc가 프로세스에 쥐고 있어 장시간 켜 둔 서버의 RSS가 요청마다 올라가던 문제(스트레스 50업로드에서 +100.4 MB)를 +18.8 MB로 줄였습니다. 반환값·저장 파일·알고리즘 변화는 없습니다.
+- **스트레스 테스트 `scripts/stress_studio.py`**: 실제 uvicorn 소켓으로 50업로드(32px~4K 혼합)·100프리뷰·20익스포트(1×/4×/8× · png/gpl/aseprite_json/zip) 후 RSS 증가 < 20 MB, fd 누수 0건을 검사합니다. 결과 `reports/stress_studio.json` — rss_base 67.5 → 86.4 MB(+18.8), fd 8 → 8(0).
+- **엣지 케이스 테스트 `tests/test_v025_step4.py`** (8건): 2048×32 · 16×16, 완전 단색 · 완전 투명, EXIF 회전(orientation 6) JPEG, 한글·공백·이모지 파일명.
+- **번들 다이어트**: `packaging/gridlock.spec`에서 수집 데이터·바이너리의 `tests/test/__pycache__/locale(s)` 제거, excludes에 `pip/setuptools/wheel` 추가. 버전 0.2.5 통일(pyproject·`__init__`·spec CFBundle·release.yml 기본값).
+- **검증**: `pytest -q` **149 passed**, `check_golden.py --check` 168 0 diff, `check_licenses.py` 0 copyleft, `check_version.py` OK.

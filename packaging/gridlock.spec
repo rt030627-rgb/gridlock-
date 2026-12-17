@@ -66,8 +66,17 @@ for mod in ("webview", "webview.platforms", "webview.platforms.winforms",
     except Exception:
         pass
 
+# v0.2.5 Step 4: bundle diet — drop test suites / caches / locale trees that
+# creep in through collect_data_files (webview ships its own tests).
+datas = [d for d in datas
+         if not any(part in ("tests", "test", "testsuite", "__pycache__", "locale", "locales")
+                    for part in str(d[0]).replace("\\", "/").split("/"))]
+
 excludes = [
     "pytest",
+    "pip",
+    "setuptools",
+    "wheel",
     "tkinter",
     "matplotlib",
     "websockets",   # A-19: the studio UI does not use WebSockets
@@ -89,6 +98,15 @@ a = Analysis(
     excludes=excludes,
     noarchive=False,
 )
+
+# v0.2.5 Step 4: bundle diet — strip test packages / locale trees that pull
+# into a.datas through package data collection.
+_DROP = ("tests", "test", "testsuite", "__pycache__", "locale", "locales")
+a.datas = [d for d in a.datas
+           if not any(part in _DROP for part in str(d[0]).replace("\\", "/").split("/"))]
+a.binaries = [b for b in a.binaries
+              if not any(part in ("locale", "locales", "__pycache__")
+                         for part in str(b[0]).replace("\\", "/").split("/"))]
 
 pyz = PYZ(a.pure)
 
@@ -126,8 +144,8 @@ if os.sys.platform == "darwin":
         info_plist={
             "CFBundleName": "GridLock",
             "CFBundleDisplayName": "GridLock",
-            "CFBundleShortVersionString": "0.2.0",
-            "CFBundleVersion": "0.2.0",
+            "CFBundleShortVersionString": "0.2.5",
+            "CFBundleVersion": "0.2.5",
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "12.0",
         },

@@ -54,7 +54,7 @@ gridlock snap input.jpg -o output.png   # 0토큰 CLI
 - **분수 피치 복원** — FFT 서브빈 포물선 보간으로 비정수 확대 배율(예: 1024/48 = 21.333)까지 찾습니다.
 - **고대비 Orphan 보호** — 1×1 눈동자·볼터치·하이라이트가 노이즈로 삭제되지 않도록 OKLab ΔE ≥ 0.15 가드로 보존합니다.
 - **배경 제거** — 단색·체커보드 배경 키와 1px JPEG 링잉 띠 제거로 index 0을 투명으로 만듭니다.
-- **게임용 내보내기** — Indexed PNG(`IHDR` 컬러 타입 3 + `tRNS`), GIMP/Aseprite `.gpl`, Aseprite JSON, 또는 셋을 묶은 `.zip`.
+- **게임용 내보내기** — Indexed PNG(`IHDR` 컬러 타입 3 + `tRNS`), GIMP/Aseprite `.gpl`, Aseprite JSON, 또는 셋을 묶은 `.zip`. 스튜디오 내보내기는 1× / 4× / 8× 확대(NEAREST)를 지원합니다(기본 1× 그대로).
 - **Stage B 일관성 게이트** — 스프라이트 시트 게이트 8종(팔레트·알파·높이 드리프트·지면 정렬·중심 드리프트·폭 드리프트·아웃라인·플리커/루프 이음), 신장 보정, 패커, 멀티 시트 분할.
 - **로컬 전용 데스크톱 스튜디오** — 3단 바닐라 JS 스튜디오(후보·분할 비교·팔레트 편집·마스크 브러시·Undo/Redo·줌/팬). `127.0.0.1`에만 열리고 일회용 `#token=` 세션 교환을 씁니다.
 - **카피레프트 의존성 0개** — 코어 의존성은 Pillow·numpy뿐(MIT/BSD/Apache만), `check_licenses.py`가 전체 의존성 클로저를 감사합니다.
@@ -64,13 +64,16 @@ gridlock snap input.jpg -o output.png   # 0토큰 CLI
 | 지표 | 결과 |
 | :--- | :--- |
 | Gate A1 (clean nearest) | **100%** |
-| Gate A2 (`grid_exact`, 손상 16개 카테고리 평균) | **83.59%** (≥ 80% 통과) |
-| 16MP 피크 메모리 | **137.5 MB** (< 150 MB) |
-| 테스트 | **130 passed** |
+| Gate A2 (`grid_exact`, 손상 16개 카테고리 평균) | **87.5%** (≥ 80% 통과) |
+| 16MP 피크 메모리 | **137.5 MB** (< 150 MB, VmHWM 증분 78 MB) |
+| 16MP 처리 시간 | **12.9 s** |
+| phase_preview p95 | **29.43 ms** (예산 50 ms) |
+| Stage A 1024px | **942.2 ms** (예산 2000 ms) |
+| 테스트 | **149 passed** |
 | 의존성 라이선스 감사 | **0 copyleft** |
 | 패키지 앱 스모크 테스트 | `--smoke-test` (정적 → 세션 교환 → Stage A → PNG 내보내기) |
 
-남은 약점(평가 세트 튜닝 없이 기록): bicubic 25%, scale_odd 37.5%, bilinear 50%, gaussian_noise / salt_pepper 62.5%.
+남은 약점(평가 세트 튜닝 없이 기록): bicubic 37.5%, scale_odd 50%, bilinear 50%. 노이즈 2종(gaussian_noise 87.5%, salt_pepper 100%)은 v0.2.5의 A0 조건부 3×3 메디안으로 개선됐습니다.
 
 ## 구조
 
@@ -111,7 +114,7 @@ dist/GridLock/GridLock --smoke-test smoke.json    # 헤드리스 확인
 
 ## 로드맵 및 지원
 
-- **완료:** M0 베이스라인 · M1 Stage A (Gate A1 100%, Gate A2 83.59%) · M2 로컬 서버 보안 + 성능 예산 · M3 Stage B + 익스포터 · Desktop Studio (A-17) · v0.1.5 스튜디오 안정화 · v0.2.0 단독 `.exe` / `.app` 패키징 + 자동 릴리즈 파이프라인 (A-19).
+- **완료:** M0 베이스라인 · M1 Stage A (Gate A1 100%, Gate A2 87.5%) · M2 로컬 서버 보안 + 성능 예산 · M3 Stage B + 익스포터 · Desktop Studio (A-17) · v0.1.5 스튜디오 안정화 · v0.2.0 단독 `.exe` / `.app` 패키징 + 자동 릴리즈 파이프라인 (A-19) · v0.2.5 A1/A0 벡터화·조건부 노이즈 디노이즈·스튜디오 스트레스 테스트.
 - **계획:** ComfyUI 커스텀 노드 · 배치 스프라이트시트 UI.
 
 *소식이 궁금하면 Star 또는 sponsor를 눌러 주세요.*
