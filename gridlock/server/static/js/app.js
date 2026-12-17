@@ -585,6 +585,20 @@
       const cd = r.headers.get("content-disposition") || "";
       const m = cd.match(/filename="([^"]+)"/);
       const name = m ? m[1] : ("gridlock." + fmt);
+      // A-19: inside the packaged desktop app use the native SAVE_DIALOG bridge
+      const bridge = window.pywebview && window.pywebview.api && window.pywebview.api.save_file;
+      if (typeof bridge === "function") {
+        const b64 = await blobToB64(blob);
+        const res = await bridge(name, b64);
+        if (res && res.status === "saved") {
+          toast("저장됨: " + (res.path || name));
+        } else if (res && res.status === "cancelled") {
+          /* user cancelled: stay quiet */
+        } else {
+          toast("내보내기 실패: " + ((res && (res.message || res.code)) || "unknown"), true);
+        }
+        return;
+      }
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
       a.download = name;
@@ -595,6 +609,19 @@
     } catch (e) {
       toast("내보내기 오류", true);
     }
+  }
+
+  function blobToB64(blob) {
+    return new Promise(function (resolve, reject) {
+      const fr = new FileReader();
+      fr.onload = function () {
+        const s = String(fr.result || "");
+        const i = s.indexOf(",");
+        resolve(i >= 0 ? s.slice(i + 1) : s);
+      };
+      fr.onerror = function () { reject(fr.error || new Error("read failed")); };
+      fr.readAsDataURL(blob);
+    });
   }
 
   // ---- info -------------------------------------------------------------

@@ -15,10 +15,38 @@
 ## 빠른 시작
 
 ```bash
-pip install -e .            # 네이티브 창 모드: pip install -e ".[app]"
-gridlock app                # 로컬 데스크톱 스튜디오 실행
+pip install -e ".[web,app]"   # 스튜디오 + 네이티브 창
+gridlock app                  # 로컬 데스크톱 스튜디오 실행
 gridlock snap input.jpg -o output.png   # 0토큰 CLI
 ```
+
+### 단독 데스크톱 앱 (Python 불필요)
+
+빌드된 번들은 각 [GitHub Release](https://github.com/rt030627-rgb/gridlock-/releases)에 첨부됩니다.
+
+| 플랫폼 | 번들 | 요구 사항 |
+| :--- | :--- | :--- |
+| Windows 10 / 11 x64 | `GridLock-v*-windows-x64.zip` | WebView2 런타임 (Windows 11 기본 포함, Windows 10은 Microsoft에서 설치) |
+| macOS Apple Silicon | `GridLock-v*-macos-arm64.zip` | macOS 12+ |
+
+압축을 풀고 `GridLock.exe`(Windows) 또는 `GridLock.app`(macOS)을 실행하세요.
+
+**Windows — SmartScreen.** 다운로드한 zip에는 Mark-of-the-Web이 붙어 첫 실행 때 "Windows에서 PC를 보호했습니다"가 뜰 수 있습니다 → **추가 정보** → **실행**.
+(서명되지 않은 빌드입니다.)
+
+**macOS — 첫 실행.** ad-hoc 서명만 되어 있어 공증(notarization)은 없습니다.
+- **macOS 15(Sequoia) 이상:** 한 번 실행을 시도하면 차단됨 → *시스템 설정 › 개인정보 보호 및 보안* → **그래도 열기** → 암호 확인.
+- **macOS 14 이하:** 앱 우클릭 → **열기** → **열기**.
+- 고급 사용자용: `xattr -dr com.apple.quarantine /Applications/GridLock.app`.
+
+**업데이트.** GridLock을 종료하고 앱 폴더를 새 번들로 교체하세요(프로젝트는 `~/.gridlock`에 남습니다).
+**삭제.** 앱 폴더와 `~/.gridlock`(프로젝트·설정·로그)을 지우세요.
+
+**그 밖의 플랫폼.** Intel Mac·Linux: 소스에서 `pip install -e ".[web,app]"` 후 `gridlock app`.
+
+### 다운로드 검증
+
+각 릴리스에 `SHA256SUMS.txt`가 첨부됩니다. `sha256sum -c SHA256SUMS.txt`(Linux/macOS) 또는 PowerShell에서 `Get-FileHash .\GridLock-*.zip -Algorithm SHA256`으로 확인하세요.
 
 ## 주요 기능
 
@@ -29,7 +57,7 @@ gridlock snap input.jpg -o output.png   # 0토큰 CLI
 - **게임용 내보내기** — Indexed PNG(`IHDR` 컬러 타입 3 + `tRNS`), GIMP/Aseprite `.gpl`, Aseprite JSON, 또는 셋을 묶은 `.zip`.
 - **Stage B 일관성 게이트** — 스프라이트 시트 게이트 8종(팔레트·알파·높이 드리프트·지면 정렬·중심 드리프트·폭 드리프트·아웃라인·플리커/루프 이음), 신장 보정, 패커, 멀티 시트 분할.
 - **로컬 전용 데스크톱 스튜디오** — 3단 바닐라 JS 스튜디오(후보·분할 비교·팔레트 편집·마스크 브러시·Undo/Redo·줌/팬). `127.0.0.1`에만 열리고 일회용 `#token=` 세션 교환을 씁니다.
-- **카피레프트 의존성 0개** — 코어 의존성은 Pillow·numpy·scipy뿐(MIT/BSD/Apache만).
+- **카피레프트 의존성 0개** — 코어 의존성은 Pillow·numpy뿐(MIT/BSD/Apache만), `check_licenses.py`가 전체 의존성 클로저를 감사합니다.
 
 ## 벤치마크
 
@@ -38,8 +66,9 @@ gridlock snap input.jpg -o output.png   # 0토큰 CLI
 | Gate A1 (clean nearest) | **100%** |
 | Gate A2 (`grid_exact`, 손상 16개 카테고리 평균) | **83.59%** (≥ 80% 통과) |
 | 16MP 피크 메모리 | **137.5 MB** (< 150 MB) |
-| 테스트 | **110 passed** |
+| 테스트 | **130 passed** |
 | 의존성 라이선스 감사 | **0 copyleft** |
+| 패키지 앱 스모크 테스트 | `--smoke-test` (정적 → 세션 교환 → Stage A → PNG 내보내기) |
 
 남은 약점(평가 세트 튜닝 없이 기록): bicubic 25%, scale_odd 37.5%, bilinear 50%, gaussian_noise / salt_pepper 62.5%.
 
@@ -54,7 +83,8 @@ gridlock snap input.jpg -o output.png   # 0토큰 CLI
 | `gridlock/topology.py` | A4 정리(orphan·double-pixel·stray), A5 셀아웃 |
 | `gridlock/pipeline.py` | Stage A 오케스트레이션 + 진단 리포트(`GLSD1` 시맨틱 다이제스트) |
 | `gridlock/stage_b.py` | Mode A-Sheet, 게이트 8종, 신장 보정, 패커, Aseprite JSON |
-| `gridlock/server/` | FastAPI 로컬 스튜디오: 업로드, 라이브 프리뷰, 내보내기, 보안(허용목록·`#token` 교환·If-Match·Origin) |
+| `gridlock/server/` | FastAPI 로컬 스튜디오: 업로드, 라이브 프리뷰, 내보내기, 보안(허용목록·`#token` 교환·If-Match·Origin), 네이티브 저장 브리지(`bridge.py`), 패키지 스모크 테스트(`smoke.py`) |
+| `packaging/` | 데스크톱 앱 진입점, PyInstaller 스펙, 아이콘 생성기, 릴리스 제약 파일 |
 | `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `serve` / `app`, 종료 코드 0/2/3/4/5 |
 
 ## 개발
@@ -66,11 +96,22 @@ python3 scripts/gate_a2_eval.py
 python3 scripts/perf_budget.py
 ```
 
-구현 중 발견한 스펙 보정은 [`SPEC_AMENDMENTS.md`](SPEC_AMENDMENTS.md)에 기록합니다(A-01 … A-17b).
+구현 중 발견한 스펙 보정은 [`SPEC_AMENDMENTS.md`](SPEC_AMENDMENTS.md)에 기록합니다(A-01 … A-19).
+
+### 데스크톱 앱 빌드
+
+```bash
+pip install -e ".[web,app]" pyinstaller
+python packaging/make_icons.py
+pyinstaller packaging/gridlock.spec --noconfirm
+dist/GridLock/GridLock --smoke-test smoke.json    # 헤드리스 확인
+```
+
+`v*` 태그를 푸시하면 `.github/workflows/release.yml`이 버전 단일출처 검사 → 테스트 → 라이선스 감사 → Windows/macOS 빌드 → 빌드된 앱 스모크 테스트 → zip과 `SHA256SUMS.txt`를 붙인 GitHub Release를 실행합니다. macOS 빌드는 이 계정에서 GitHub 호스팅 macOS 러너가 제공되지 않아 현재는 수동 실행(`workflow_dispatch`) 전용입니다. Windows 빌드와 Release는 영향받지 않습니다.
 
 ## 로드맵 및 지원
 
-- **완료:** M0 베이스라인 · M1 Stage A (Gate A1 100%, Gate A2 83.59%) · M2 로컬 서버 보안 + 성능 예산 · M3 Stage B + 익스포터 · Desktop Studio (A-17).
-- **계획:** 독립 실행 `.exe` / `.app` 바이너리 · ComfyUI 커스텀 노드 · 배치 스프라이트시트 UI.
+- **완료:** M0 베이스라인 · M1 Stage A (Gate A1 100%, Gate A2 83.59%) · M2 로컬 서버 보안 + 성능 예산 · M3 Stage B + 익스포터 · Desktop Studio (A-17) · v0.1.5 스튜디오 안정화 · v0.2.0 단독 `.exe` / `.app` 패키징 + 자동 릴리즈 파이프라인 (A-19).
+- **계획:** ComfyUI 커스텀 노드 · 배치 스프라이트시트 UI.
 
 *소식이 궁금하면 Star 또는 sponsor를 눌러 주세요.*

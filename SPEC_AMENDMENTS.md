@@ -132,3 +132,18 @@ v0.8/v0.9 스펙 문서는 개정하지 않는다. 아래는 구현·실측 근�
 - **증상 6 (에러 안내):** 업로드 오류가 영문 `str(e)`만 반환. → `app.UPLOAD_ERRORS` 한글 `message` + `error_code`(413/400 구분), `E_BAD_REQUEST`로 깨진 파일·빈 본문 안내. 스튜디오 토스트는 `j.message` 우선 표시.
 - **정리:** 미사용 `CORSMiddleware` import·`STATE_CHANGING` 상수·`/api/session/bootstrap` 404 스텁 제거, `styles.css`의 `.swatch.dead`·`.viewport.checker-none` 제거, `stage_b.py` 미사용 `color_space` import·`pipeline.py` `field/asdict`·`studio.py` `oklab_to_rgb8_arr` 제거. `pyproject.toml`/`__init__.py` 0.1.5.
 - **신규 테스트 (`tests/test_v015_studio.py`, 6):** 마스크 저장→프리뷰 반영·되돌리기, 새 업로드가 마스크를 비움, Pixelize 프리뷰+PNG/.gpl/ZIP export, `_MEIPASS` 정적 경로 해석·서빙, 깨진/미지원/빈/과대(413) 업로드 에러.
+
+## A-19 · v0.2.0 단독 데스크톱 앱 패키징 + 자동 릴리즈 파이프라인
+
+- **P0-1 (의존성 정리):** `pyproject.toml` `web` extra에 `python-multipart>=0.0.9` 추가, CI에서 별도 설치 제거. 스튜디오 UI는 WebSocket을 쓰지 않으므로(`/ws/jobs`는 API 호환용) PyInstaller `excludes`에 `websockets` 명시. README 실행 안내를 `pip install -e ".[web,app]"`로 정정.
+- **P0-2 (`serve(port=0)` 포트 불일치):** 기존 `bind → close → 재바인딩` 경합을 없애기 위해 `_bind_socket()`이 소켓을 먼저 bind+listen하고 `real_port`를 `sec.port`와 URL에 함께 쓰며 `server.run(sockets=[sock])`로 넘긴다. 서버 스레드 5초 대기 후에도 `started`가 아니면 창을 열지 않고 로그 후 종료(rc 1). `uvicorn.Config(log_config=None)`.
+- **P0-3 (`scipy` 제거):** `topology.label_components(mask, conn8)` — 순수 NumPy/Python 래스터 스캔 flood fill(4/8-연결, 결정론). `connected_components`·`count_holes`가 이를 사용. `scipy.ndimage.label`과 무작위 200개 마스크에서 동일 분할 검증, `pyproject.toml`/`check_licenses.py`에서 scipy 제거. 16MP 메모리 예산 영향 없음(라벨은 소형 격자).
+- **P0-4 (macOS 안내):** README(영/한)에 macOS 15+(Sequoia) "그래도 열기" 경로와 14 이하 우클릭→열기, `xattr`는 고급 보조로 분리. Windows SmartScreen(MOTW) 및 지원 범위(Windows 10/11 x64, macOS Apple Silicon) 안내 추가.
+- **패키징:** `packaging/entrypoint.py`(freeze_support, 창모드 stdout/err → `~/.gridlock/logs/app.log` 2MB×3 로테이션, `~/.gridlock/app.lock` 단일 인스턴스(stale 회수), frozen에서 pywebview 실패 시 네이티브 메시지박스+로그 경로 후 종료 — 브라우저 폴백 금지, `--smoke-test <result.json>`), `packaging/gridlock.spec`(onedir, upx=False, macOS strip=False, SPECPATH 절대경로 static, webview 데이터·hiddenimports, `websockets`/`scipy`/`pytest`/`tkinter`/`matplotlib` 제외), `packaging/make_icons.py`(◧ 픽셀 로고 → `icon.ico` 16~256, `icon.icns` 16~1024), `packaging/constraints-release.txt`(버전 핀).
+- **종료 안정화:** `_run_pywebview(shutdown=...)`가 실제 `server.should_exit=True` 콜백을 받고, `thread.join(3.0)` 후 살아 있으면 `force_exit=True` + `os._exit(0)` 폴백. `deliver_app_window(..., allow_fallback=False)`은 패키지 모드에서 `"error"` 반환.
+- **SAVE_DIALOG 브리지:** `gridlock/server/bridge.py` `StudioBridge.save_file` — 파일명 정제(경로 구분자·`..` 제거), 확장자 화이트리스트(.png/.gpl/.json/.zip), 64MB 상한(base64 포함), 네이티브 SAVE_DIALOG가 돌려준 경로에만 기록. `_run_pywebview`가 `js_api`로 등록. 프런트 `doExport`는 `window.pywebview.api.save_file`가 있으면 호출하고 `{status: saved|cancelled|error}`를 확인(취소는 조용히, 실패는 토스트).
+- **스모크 테스트:** `gridlock/server/smoke.py` `run_smoke_test(path)` — 실제 소켓 서버를 띄워 `/` 200 → 세션 교환 → 샘플 PNG multipart 업로드·Stage A → PNG export 검증, 결과 JSON 기록, exit 0/1. `httpx.Client(trust_env=False)`로 로컬 직결(환경 프록시 무시).
+- **파이프라인:** `.github/workflows/release.yml` — `permissions: contents: write`, `verify`(버전 단일출처 `scripts/check_version.py` + pytest + check_licenses) → `build`(windows-2022·macos-14, constraints 핀, 아이콘, PyInstaller, `--smoke-test` 실행·검증, macOS `codesign --verify --deep --strict` → `ditto -c -k --keepParent`, Windows zip) → `release`(v* 태그: `SHA256SUMS.txt` + 두 zip 첨부, 본문에 CI 스모크 통과/실기 미검증 분리 표기).
+- **라이선스 감사 강화:** `check_licenses.py` `ROOT_DEPS`에 pywebview·python-multipart 추가, 루트 의존성이 하나라도 미설치면 즉시 실패.
+- **버전:** `pyproject.toml`·`gridlock/__init__.py` 0.2.0.
+- **검증:** 로컬 `pytest -q` 및 `check_licenses.py`, `check_version.py`, `entrypoint --smoke-test` 로컬 통과. 실제 Windows/macOS 빌드는 태그 푸시 후 CI에서 수행(실기 검증은 사용자 몫).

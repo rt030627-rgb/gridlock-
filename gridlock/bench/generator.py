@@ -7,6 +7,8 @@ by index — never mixed (spec §10).
 
 from __future__ import annotations
 
+from functools import lru_cache
+
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -178,8 +180,8 @@ def _canonical(o: Original) -> Original:
     return Original(o.name, o.kind, o.logical_w, o.logical_h, o.palette, out.tobytes(), o.split)
 
 
-def build_originals() -> list[Original]:
-    """40 originals: 8 per size (2 kinds each), 4 calibration / 4 eval per size."""
+@lru_cache(maxsize=1)
+def _build_originals_cached() -> tuple[Original, ...]:
     out: list[Original] = []
     for si, size in enumerate(SIZES):
         for ti, kind in enumerate(TYPES):
@@ -188,7 +190,16 @@ def build_originals() -> list[Original]:
                 split = "calibration" if (rep == 0) else "evaluation"
                 seed = 1000 + idx * 17 + 3
                 out.append(_canonical(make_original(kind, size, seed, split)))
-    return out
+    return tuple(out)
+
+
+def build_originals() -> list[Original]:
+    """40 originals: 8 per size (2 kinds each), 4 calibration / 4 eval per size.
+
+    Cached (A-19): the canonicalisation pass is deterministic and pure, and the
+    test suite calls this dozens of times. A fresh list is returned each call.
+    """
+    return list(_build_originals_cached())
 
 
 def original_to_array(o: Original) -> np.ndarray:

@@ -15,10 +15,46 @@
 ## Quick Start
 
 ```bash
-pip install -e .            # native window mode: pip install -e ".[app]"
-gridlock app                # launch the local desktop studio
+pip install -e ".[web,app]"   # studio + native window
+gridlock app                  # launch the local desktop studio
 gridlock snap input.jpg -o output.png   # zero-token CLI
 ```
+
+### Standalone desktop app (no Python)
+
+Prebuilt desktop app bundles are attached to each
+[GitHub Release](https://github.com/rt030627-rgb/gridlock-/releases):
+
+| Platform | Bundle | Requirements |
+| :--- | :--- | :--- |
+| Windows 10 / 11 x64 | `GridLock-v*-windows-x64.zip` | WebView2 runtime (preinstalled on Windows 11; install from Microsoft on Windows 10) |
+| macOS Apple Silicon | `GridLock-v*-macos-arm64.zip` | macOS 12+ |
+
+Unzip, then run `GridLock.exe` (Windows) or `GridLock.app` (macOS).
+
+**Windows — SmartScreen.** A downloaded zip inherits the Mark-of-the-Web, so the
+first run may show "Windows protected your PC" → *More info* → *Run anyway*.
+(Unofficial upstream builds are unsigned.)
+
+**macOS — first launch.** The app is ad-hoc signed, not notarized.
+- **macOS 15 (Sequoia) and later:** double-click once; macOS blocks it → *System Settings › Privacy & Security* → **Open Anyway** → confirm with your password.
+- **macOS 14 and earlier:** right-click the app → **Open** → **Open**.
+- Advanced: `xattr -dr com.apple.quarantine /Applications/GridLock.app`.
+
+**Updating.** Quit GridLock, replace the app folder with the new unzipped
+bundle (your projects stay in `~/.gridlock`).
+**Uninstalling.** Delete the app folder and `~/.gridlock` (projects, settings,
+logs).
+
+**Other platforms.** Intel Macs and Linux: run from source with
+`pip install -e ".[web,app]"` and `gridlock app`.
+
+### Verifying downloads
+
+Each release attaches `SHA256SUMS.txt`. Check the archive with
+`sha256sum -c SHA256SUMS.txt` (Linux/macOS) or
+`Get-FileHash .\GridLock-*.zip -Algorithm SHA256` (PowerShell), and compare
+with the release notes.
 
 ## Key Features
 
@@ -29,7 +65,7 @@ gridlock snap input.jpg -o output.png   # zero-token CLI
 - **Game-ready exports** — Indexed PNG (`IHDR` colour type 3 + `tRNS`), GIMP/Aseprite `.gpl`, Aseprite JSON, or a `.zip` bundle of all three.
 - **Stage B consistency gates** — 8 sprite-sheet gates (palette, alpha, height drift, ground align, centre drift, width drift, outline, flicker/loop seam), height correction, packer, multi-sheet split.
 - **Local-only desktop studio** — a 3-pane vanilla-JS studio (candidates, split compare, palette editing, mask brush, undo/redo, zoom/pan) served on `127.0.0.1` with a one-time `#token=` session exchange.
-- **No copyleft dependencies** — only Pillow, numpy and scipy in the core closure (MIT/BSD/Apache only).
+- **No copyleft dependencies** — only Pillow and numpy in the core closure (MIT/BSD/Apache only); `check_licenses.py` audits the full closure.
 
 ## Benchmarks
 
@@ -38,8 +74,9 @@ gridlock snap input.jpg -o output.png   # zero-token CLI
 | Gate A1 (clean nearest) | **100%** |
 | Gate A2 (`grid_exact`, 16 corruption categories mean) | **83.59%** (≥ 80% pass) |
 | 16 MP peak memory | **137.5 MB** (< 150 MB) |
-| Tests | **110 passed** |
+| Tests | **130 passed** |
 | Dependency licence audit | **0 copyleft** |
+| Packaged app smoke test | `--smoke-test` (static → exchange → Stage A → PNG export) |
 
 Remaining weak spots (documented, not tuned on the evaluation set): bicubic 25%, scale_odd 37.5%, bilinear 50%, gaussian_noise / salt_pepper 62.5%.
 
@@ -54,7 +91,8 @@ Remaining weak spots (documented, not tuned on the evaluation set): bicubic 25%,
 | `gridlock/topology.py` | A4 clean (orphan / double-pixel / stray), A5 sel-out |
 | `gridlock/pipeline.py` | Stage A orchestration + diagnostic report (`GLSD1` semantic digest) |
 | `gridlock/stage_b.py` | Mode A-Sheet, 8 gates, height correction, packer, Aseprite JSON |
-| `gridlock/server/` | FastAPI local studio: upload, live preview, exports, security (allow-list · `#token` exchange · If-Match · Origin) |
+| `gridlock/server/` | FastAPI local studio: upload, live preview, exports, security (allow-list · `#token` exchange · If-Match · Origin), native save bridge (`bridge.py`), packaged smoke test (`smoke.py`) |
+| `packaging/` | Desktop app entry point, PyInstaller spec, icon generator, release constraints |
 | `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `serve` / `app`, exit codes 0/2/3/4/5 |
 
 ## Development
@@ -66,11 +104,26 @@ python3 scripts/gate_a2_eval.py
 python3 scripts/perf_budget.py
 ```
 
-Spec amendments discovered during implementation are recorded in [`SPEC_AMENDMENTS.md`](SPEC_AMENDMENTS.md) (A-01 … A-17b).
+Spec amendments discovered during implementation are recorded in [`SPEC_AMENDMENTS.md`](SPEC_AMENDMENTS.md) (A-01 … A-19).
+
+### Building the desktop app
+
+```bash
+pip install -e ".[web,app]" pyinstaller
+python packaging/make_icons.py
+pyinstaller packaging/gridlock.spec --noconfirm
+dist/GridLock/GridLock --smoke-test smoke.json    # headless check
+```
+
+Tagging `v*` runs `.github/workflows/release.yml`: version single-source check →
+tests → licence audit → Windows/macOS builds → built-app smoke test → GitHub
+Release with zips and `SHA256SUMS.txt`. The macOS build is manual-only (`workflow_dispatch`)
+for now because no GitHub-hosted macOS runner is available on this account;
+the Windows build and the release are unaffected.
 
 ## Roadmap & Support
 
-- **Done:** M0 baseline · M1 Stage A (Gate A1 100%, Gate A2 83.59%) · M2 local server security + perf budget · M3 Stage B + exporter · Desktop Studio (A-17).
-- **Planned:** standalone `.exe` / `.app` binaries · ComfyUI custom node · batch sprite-sheet UI.
+- **Done:** M0 baseline · M1 Stage A (Gate A1 100%, Gate A2 83.59%) · M2 local server security + perf budget · M3 Stage B + exporter · Desktop Studio (A-17) · v0.1.5 studio stabilization · v0.2.0 standalone `.exe` / `.app` packaging + automated release pipeline (A-19).
+- **Planned:** ComfyUI custom node · batch sprite-sheet UI.
 
 *Want updates? Star or sponsor the project.*

@@ -363,8 +363,33 @@ def create_app(project_root: str | Path, security: Security | None = None,
     return app
 
 
+def _bind_socket(host: str, port: int):
+    """Bind the listening socket first so the real port is known before the URL is built.
+
+    A-19 (P0-2): previously ``port=0`` did bind -> close -> rebind, which raced with
+    other processes and could hand uvicorn a different port than ``sec.port``/the URL.
+    """
+    import socket
+
+    if port == 0:
+        for p in range(45100, 45200):
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            try:
+                sock.bind((host, p))
+                sock.listen(128)
+                return sock, p
+            except OSError:
+                sock.close()
+        raise OSError("no free port in 45100-45200")
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind((host, port))
+    sock.listen(128)
+    return sock, sock.getsockname()[1]
+
+
 def serve(port: int = 0, no_browser: bool = True, project_dir: str | None = None,
-          static_dir: str | Path | None = None, app_mode: bool = False) -> int:
+          static_dir: str | Path | None = None, app_mode: bool = False,
+          allow_browser_fallback: bool = True) -> int:
     import threading
     import uvicorn
     from pathlib import Path as P
@@ -374,42 +399,57 @@ def serve(port: int = 0, no_browser: bool = True, project_dir: str | None = None
     sec = Security(port=0)
     app = create_app(root, sec, static)
     host = "127.0.0.1"
-    config = uvicorn.Config(app, host=host, port=port, log_level="warning")
+    sock, real_port = _bind_socket(host, port)
+    sec.port = real_port
+    config = uvicorn.Config(app, host=host, port=real_port, log_level="warning",
+                            log_config=None)
     server = uvicorn.Server(config)
-    # bind to learn the real port, then patch the security state
-    import socket
-
-    sock = socket.socket()
-    if port == 0:
-        for p in range(45100, 45200):
-            try:
-                sock.bind((host, p))
-                sock.close()
-                port = p
-                break
-            except OSError:
-                sock = socket.socket()
-    sec.port = port
-    url = f"http://127.0.0.1:{port}/#token={sec.boot_token}"
+    url = f"http://127.0.0.1:{real_port}/#token={sec.boot_token}"
     print(f"GridLock cockpit: {url}", flush=True)
 
     if app_mode:
-        # A-17: run uvicorn in a daemon thread, open the native app window, then stop.
-        thread = threading.Thread(target=server.run, daemon=True)
+        # A-19: run uvicorn in a daemon thread on the already-bound socket, open
+        # the native app window, then stop the server.
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
         thread.start()
         import time as _time
 
-        for _ in range(100):
+        for _ in range(100):  # up to 5 s
             if server.started:
                 break
             _time.sleep(0.05)
-        mode = deliver_app_window(url)
-        print(f"GridLock app window: {mode}", flush=True)
-        # wait for the window to close (pywebview blocks in deliver_app_window)
-        if mode == "pywebview":
+        if not server.started:
+            print("GridLock: server did not start; not opening a window", flush=True)
             server.should_exit = True
-            thread.join(timeout=2)
-            return 0
+            try:
+                sock.close()
+            except OSError:
+                pass
+            return 1
+
+        def _shutdown() -> None:
+            server.should_exit = True
+
+        mode = deliver_app_window(url, shutdown=_shutdown,
+                                  allow_fallback=allow_browser_fallback)
+        print(f"GridLock app window: {mode}", flush=True)
+        if mode in ("pywebview", "none", "error"):
+            server.should_exit = True
+            try:
+                thread.join(timeout=3.0)
+            except Exception:
+                pass
+            if thread.is_alive():
+                # A-19: never leave a zombie server behind
+                server.force_exit = True
+                _time.sleep(0.2)
+                import os
+                os._exit(0)
+            try:
+                sock.close()
+            except OSError:
+                pass
+            return 0 if mode != "error" else 1
         # chrome-app / browser: the server keeps serving until Ctrl+C
         try:
             thread.join()
@@ -423,7 +463,7 @@ def serve(port: int = 0, no_browser: bool = True, project_dir: str | None = None
         # A-17: the fragment token must reach app.js, which exchanges it and strips
         # it with history.replaceState (previously the #token= was dropped here).
         webbrowser.open(url)
-    server.run()
+    server.run(sockets=[sock])
     return 0
 
 
@@ -440,18 +480,29 @@ def _find_app_browser() -> str | None:
 
 
 def _run_pywebview(url: str, title: str = "GridLock", width: int = 1280, height: int = 800,
-                   shutdown=None) -> bool | None:
+                   shutdown=None, js_api=None) -> bool | None:
     """Open a native OS window via pywebview (optional dependency).
 
     Returns True if the window was shown, None if pywebview is missing.
+    ``shutdown`` is called after the window closes (A-19: real server shutdown).
     """
     try:
         import webview  # type: ignore
     except Exception:
         return None
+    bridge = js_api
+    if bridge is None:
+        try:
+            from .bridge import StudioBridge
+
+            bridge = StudioBridge()
+        except Exception:
+            bridge = None
     try:
         window = webview.create_window(title, url, width=width, height=height,
-                                       min_size=(960, 600))
+                                       min_size=(960, 600), js_api=bridge)
+        if bridge is not None and hasattr(bridge, "set_window"):
+            bridge.set_window(window)
         webview.start()
         return True
     finally:
@@ -459,10 +510,13 @@ def _run_pywebview(url: str, title: str = "GridLock", width: int = 1280, height:
             shutdown()
 
 
-def deliver_app_window(url: str, *, no_window: bool = False) -> str:
+def deliver_app_window(url: str, *, no_window: bool = False, shutdown=None,
+                       allow_fallback: bool = True, js_api=None) -> str:
     """Open the studio as a desktop app window; returns the mode used.
 
     Mode order: pywebview native window -> Chrome/Edge ``--app=`` -> default browser.
+    With ``allow_fallback=False`` (packaged app, A-19) a failed pywebview returns
+    ``"error"`` instead of silently opening a browser with a hidden server.
     """
     if no_window:
         return "none"
@@ -471,8 +525,10 @@ def deliver_app_window(url: str, *, no_window: bool = False) -> str:
     import webbrowser
 
     if os.environ.get("GRIDLOCK_NO_PYWEBVIEW") != "1":
-        if _run_pywebview(url) is True:
+        if _run_pywebview(url, shutdown=shutdown, js_api=js_api) is True:
             return "pywebview"
+    if not allow_fallback:
+        return "error"
     if os.environ.get("GRIDLOCK_NO_APP_CHROME") != "1":
         exe = _find_app_browser()
         if exe:

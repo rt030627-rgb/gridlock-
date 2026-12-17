@@ -10,7 +10,7 @@ import re
 import sys
 
 COPYLEFT_MARKERS = ("GPL", "AGPL", "LGPL", "GNU General Public", "GNU Lesser", "GNU Affero")
-ROOT_DEPS = ("Pillow", "numpy", "scipy", "fastapi", "uvicorn", "httpx", "python-multipart")
+ROOT_DEPS = ("Pillow", "numpy", "fastapi", "uvicorn", "httpx", "python-multipart", "pywebview")
 
 NORM = re.compile(r"[-_.]+")
 
@@ -35,7 +35,12 @@ def closure() -> dict:
         dists[_norm(name)] = dist
 
     seen: dict[str, object] = {}
-    stack = [_norm(r) for r in ROOT_DEPS if _norm(r) in dists]
+    # A-19: a declared root dependency that is not installed must fail the audit
+    # (previously an uninstalled root silently dropped out of the closure).
+    missing = [_norm(r) for r in ROOT_DEPS if _norm(r) not in dists]
+    if missing:
+        raise SystemExit("FAIL: declared root dependencies not installed: " + ", ".join(missing))
+    stack = [_norm(r) for r in ROOT_DEPS]
     while stack:
         n = stack.pop()
         if n in seen:
@@ -61,9 +66,9 @@ def main() -> int:
         lic_cls = [c for c in (d.metadata.get_all("Classifier") or [])
                    if c.startswith("License ::")]
         # When the package declares an OSI licence classifier, that is its own
-        # licence. (scipy embeds the full bundled-notice text in the License
-        # field, which mentions the GCC runtime exception's GPL/LGPL text
-        # while the package itself is BSD-3-Clause.)
+        # licence. (Some packages embed bundled third-party notice text in the
+        # License field which mentions GPL/LGPL while the package itself is
+        # BSD/MIT.)
         if lic_cls:
             blob = " | ".join(lic_cls).upper()
         else:

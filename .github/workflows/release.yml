@@ -1,0 +1,227 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[web,app]" pytest httpx
+      - name: Version single source (pyproject == __init__ == tag)
+        run: python scripts/check_version.py --require-tag
+      - name: Run tests
+        run: python -m pytest -q
+      - name: Licence audit (0 copyleft)
+        run: python scripts/check_licenses.py
+
+  build-windows:
+    needs: verify
+    runs-on: windows-2022
+    env:
+      ARTIFACT: GridLock-windows-x64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build deps (pinned)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -c packaging/constraints-release.txt -e ".[web,app]" pyinstaller
+      - name: Generate icons
+        run: python packaging/make_icons.py
+      - name: Build with PyInstaller (onedir)
+        run: pyinstaller packaging/gridlock.spec --noconfirm
+      - name: Smoke test the built app
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            EXE="dist/GridLock/GridLock.exe"
+          else
+            EXE="dist/GridLock.app/Contents/MacOS/GridLock"
+          fi
+          echo "smoke exe: $EXE"
+          python - "$EXE" <<'PY'
+          import json, subprocess, sys
+          exe = sys.argv[1]
+          try:
+              p = subprocess.run([exe, "--smoke-test", "smoke.json"], timeout=300,
+                                 capture_output=True, text=True)
+              rc = p.returncode
+              print("smoke exit=", rc)
+              if p.stdout: print(p.stdout[-4000:])
+              if p.stderr: print(p.stderr[-4000:])
+          except subprocess.TimeoutExpired as e:
+              print("smoke test TIMED OUT after 300s")
+              rc = 124
+          try:
+              import pathlib
+              lp = pathlib.Path.home() / ".gridlock" / "logs" / "app.log"
+              if lp.exists():
+                  print("---- app.log tail ----")
+                  print(lp.read_text(encoding="utf-8", errors="replace")[-4000:])
+          except Exception as e:
+              print("no app.log:", e)
+          if rc != 0:
+              sys.exit(1)
+          j = json.load(open("smoke.json", encoding="utf-8"))
+          print(json.dumps(j, indent=2))
+          assert j.get("ok") is True, j
+          assert j["steps"]["static"]["status"] == 200
+          assert j["steps"]["upload"]["status"] == 200
+          assert j["steps"]["export"]["status"] == 200
+          print("smoke OK")
+          PY
+      - name: Verify codesign (macOS)
+        if: runner.os == 'macOS'
+        run: codesign --verify --deep --strict dist/GridLock.app
+      - name: Package (macOS, ditto keeps signature + exec bits)
+        if: runner.os == 'macOS'
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          [ -z "$VER" ] && VER="0.2.0"
+          ditto -c -k --keepParent dist/GridLock.app "GridLock-v${VER}-macos-x64.zip"
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ver = $env:GITHUB_REF_NAME -replace '^v',''
+          if (-not $ver) { $ver = '0.2.0' }
+          Compress-Archive -Path dist/GridLock -DestinationPath "GridLock-v$ver-windows-x64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT }}
+          path: GridLock-v*-*.zip
+
+  build-macos:
+    needs: verify
+    # Manual only: on this account no GitHub-hosted macOS runner is offered
+    # (macos-14: "configuration ... is not supported"; macos-13 stays queued).
+    # Kept for when a runner becomes available; never blocks a tag release.
+    if: github.event_name == 'workflow_dispatch'
+    continue-on-error: true
+    runs-on: macos-13
+    env:
+      ARTIFACT: GridLock-macos-x64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build deps (pinned)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -c packaging/constraints-release.txt -e ".[web,app]" pyinstaller
+      - name: Generate icons
+        run: python packaging/make_icons.py
+      - name: Build with PyInstaller (onedir)
+        run: pyinstaller packaging/gridlock.spec --noconfirm
+      - name: Smoke test the built app
+        shell: bash
+        run: |
+          EXE="dist/GridLock.app/Contents/MacOS/GridLock"
+          echo "smoke exe: $EXE"
+          python - "$EXE" <<'PY'
+          import json, subprocess, sys
+          exe = sys.argv[1]
+          try:
+              p = subprocess.run([exe, "--smoke-test", "smoke.json"], timeout=300,
+                                 capture_output=True, text=True)
+              rc = p.returncode
+              print("smoke exit=", rc)
+              if p.stdout: print(p.stdout[-4000:])
+              if p.stderr: print(p.stderr[-4000:])
+          except subprocess.TimeoutExpired:
+              print("smoke test TIMED OUT after 300s")
+              rc = 124
+          try:
+              import pathlib
+              lp = pathlib.Path.home() / ".gridlock" / "logs" / "app.log"
+              if lp.exists():
+                  print("---- app.log tail ----")
+                  print(lp.read_text(encoding="utf-8", errors="replace")[-4000:])
+          except Exception as e:
+              print("no app.log:", e)
+          if rc != 0:
+              sys.exit(1)
+          j = json.load(open("smoke.json", encoding="utf-8"))
+          assert j.get("ok") is True, j
+          assert j["steps"]["static"]["status"] == 200
+          assert j["steps"]["upload"]["status"] == 200
+          assert j["steps"]["export"]["status"] == 200
+          print("smoke OK")
+          PY
+      - name: Verify codesign (macOS)
+        run: codesign --verify --deep --strict dist/GridLock.app
+      - name: Package (macOS, ditto keeps signature + exec bits)
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          [ -z "$VER" ] && VER="0.2.0"
+          ditto -c -k --keepParent dist/GridLock.app "GridLock-v${VER}-macos-x64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT }}
+          path: GridLock-v*-*.zip
+
+  release:
+    needs: [build-windows]
+    if: success() && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Windows build result
+        if: needs.build-windows.result != 'success'
+        run: |
+          echo "Windows build did not succeed (${{ needs.build-windows.result }})"
+          exit 1
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: dist-zips
+      - name: SHA256SUMS
+        run: |
+          cd dist-zips
+          sha256sum *.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist-zips/*.zip
+            dist-zips/SHA256SUMS.txt
+          generate_release_notes: false
+          body: |
+            ## GridLock ${{ github.ref_name }}
+
+            Build artifacts are produced by GitHub Actions and verified by the
+            built-app smoke test (`--smoke-test`: static shell 200 → session
+            exchange → sample upload / Stage A → PNG export).
+
+            - **CI smoke test:** passed
+            - **Manual real-machine verification (Windows / macOS):** not yet
+              performed — please report issues at
+              https://github.com/rt030627-rgb/gridlock-/issues
+            - **Verification:** `pytest -q` · `check_licenses.py` (0 copyleft) ·
+              `check_version.py`
+            - **Checksums:** see `SHA256SUMS.txt`
+            - **Platforms:** Windows x64 zip is attached. The macOS build is
+              workflow_dispatch-only for now: no GitHub-hosted macOS runner is
+              available on this account (the runner stays queued).

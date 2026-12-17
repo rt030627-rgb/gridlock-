@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gridlock"
-version = "0.1.5"
+version = "0.2.0"
 description = "Zero-token deterministic pixel-art normalizer & local studio — recover pixel grids, clean topology, remove backgrounds, and export game-ready Indexed PNGs, .gpl palettes, and Aseprite JSON."
 requires-python = ">=3.11"
 license = { text = "MIT" }
 keywords = ["pixel-art", "sprite", "aseprite", "gamedev", "grid-recovery", "deterministic"]
-dependencies = ["Pillow>=10", "numpy>=1.24", "scipy>=1.11"]
+dependencies = ["Pillow>=10", "numpy>=1.24"]
 
 [project.urls]
 Homepage = "https://github.com/rt030627-rgb/gridlock-"
@@ -17,7 +17,7 @@ Repository = "https://github.com/rt030627-rgb/gridlock-"
 Issues = "https://github.com/rt030627-rgb/gridlock-/issues"
 
 [project.optional-dependencies]
-web = ["fastapi>=0.110", "uvicorn>=0.29"]
+web = ["fastapi>=0.110", "uvicorn>=0.29", "python-multipart>=0.0.9"]
 app = ["pywebview>=5.0"]
 dev = ["pytest>=8"]
 

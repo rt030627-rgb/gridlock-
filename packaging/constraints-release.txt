@@ -1,0 +1,38 @@
+# Release build dependency pins (A-19).
+# PyInstaller and its runtime deps are pinned so a tag always builds the same way.
+pyinstaller==6.11.1
+pyinstaller-hooks-contrib==2024.11
+altgraph==0.17.4
+pefile==2023.2.7
+pywin32-ctypes==0.2.3
+macholib==1.16.3
+pywebview==5.4
+python-multipart==0.0.20
+Pillow==11.0.0
+numpy==2.1.3
+fastapi==0.115.6
+uvicorn==0.34.0
+httpx==0.28.1
+bottle==0.13.2
+proxy-tools==0.1.0
+pythonnet==3.0.5
+clr-loader==0.2.10
+
+# Transitive pins (A-19 hotfix): without these the Windows runner hit
+# pip "resolution-too-deep" (anyio/annotated-types backtracking) because the
+# root pins left starlette/pydantic/anyio unbounded.
+starlette==0.41.3
+pydantic==2.14.4
+pydantic-core==2.50.5
+typing-inspection==0.4.5
+typing-extensions==4.16.0
+annotated-types==0.8.0
+anyio==4.16.0
+sniffio==1.3.1
+idna==3.22
+h11==0.16.0
+click==8.5.1
+httpcore==1.0.9
+certifi==2026.11.20
+packaging==26.4
+setuptools==80.9.0  # 80.x still ships pkg_resources (altgraph imports it; removed in >=82)

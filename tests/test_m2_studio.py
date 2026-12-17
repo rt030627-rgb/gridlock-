@@ -272,8 +272,9 @@ def test_serve_opens_url_with_token_fragment(monkeypatch):
             self.started = True
             self.should_exit = False
 
-        def run(self):
+        def run(self, **kwargs):
             calls["ran"] = True
+            calls["sockets"] = kwargs.get("sockets")
 
     class FakeConfig:
         def __init__(self, *a, **kw):

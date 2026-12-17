@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import numpy as np
-from scipy import ndimage as ndi
 
 
 def _n4(y, x, h, w):
@@ -31,14 +30,141 @@ def _luma(idx: np.ndarray, palette_lab: np.ndarray) -> np.ndarray:
     return out
 
 
+def _row_runs(mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Return (starts, ends) of True runs per row (python lists of lists)."""
+    h, w = mask.shape
+    rows = mask.tolist()
+    runs: list[list[tuple[int, int]]] = []
+    for y in range(h):
+        row = rows[y]
+        out: list[tuple[int, int]] = []
+        x = 0
+        while x < w:
+            if row[x]:
+                x0 = x
+                while x < w and row[x]:
+                    x += 1
+                out.append((x0, x))
+            else:
+                x += 1
+        runs.append(out)
+    return runs
+
+
+def label_components(mask: np.ndarray, conn8: bool = True) -> tuple[np.ndarray, int]:
+    """Connected-component labelling without scipy (A-19, P0-3).
+
+    Row-run union-find, fully vectorised in NumPy: each maximal True run in a
+    row is a node; touching runs on adjacent rows become edges (vertical
+    overlap for 4-connectivity, plus the two diagonal touches for
+    8-connectivity) and the forest is flattened by pointer jumping. Labels are
+    1..n in raster order of first appearance, so the result equals
+    ``scipy.ndimage.label`` with a 4- or 8-connected structure.
+    """
+    m = np.asarray(mask, dtype=bool)
+    if m.ndim != 2:
+        raise ValueError("mask must be 2-D")
+    h, w = m.shape
+    if not m.any():
+        return np.zeros((h, w), dtype=np.int32), 0
+    # crop to the bounding box of True cells (sparse masks are the common case)
+    if not m.all():
+        ys = np.flatnonzero(m.any(axis=1))
+        xs = np.flatnonzero(m.any(axis=0))
+        y0, y1 = int(ys[0]), int(ys[-1]) + 1
+        x0, x1 = int(xs[0]), int(xs[-1]) + 1
+        if (y1 - y0) < h or (x1 - x0) < w:
+            sub, n = label_components(m[y0:y1, x0:x1], conn8=conn8)
+            out = np.zeros((h, w), dtype=np.int32)
+            out[y0:y1, x0:x1] = sub
+            return out, n
+    lab = np.zeros((h, w), dtype=np.int32)
+
+    # --- run-length encode each row (vectorised) --------------------------
+    pad = np.zeros((h, w + 2), dtype=np.int8)
+    pad[:, 1:-1] = m
+    d = np.diff(pad, axis=1)                      # (h, w+1)
+    sy, sx = np.nonzero(d == 1)                   # run starts (inclusive), raster order
+    _, ex = np.nonzero(d == -1)                   # run ends (exclusive)
+    n_runs = len(sy)
+    rows = sy.astype(np.int64)
+    starts = sx.astype(np.int64)
+    ends = ex.astype(np.int64)
+    lengths = ends - starts
+
+    # cell -> node id (-1 where False), built without Python loops
+    flat_nodes = np.full(h * w, -1, dtype=np.int64)
+    run_start_cell = rows * w + starts
+    total_cells = int(lengths.sum())
+    run_of_cell = np.repeat(np.arange(n_runs, dtype=np.int64), lengths)
+    flat_nodes[np.repeat(run_start_cell, lengths) + (
+        np.arange(total_cells, dtype=np.int64)
+        - np.repeat(np.cumsum(lengths) - lengths, lengths))] = run_of_cell
+    node_img = flat_nodes.reshape(h, w)
+
+    # --- edges between touching runs on adjacent rows (vectorised) --------
+    ea_parts = []
+    eb_parts = []
+
+    def _add(a, b):
+        keep = (a >= 0) & (b >= 0) & (a != b)
+        if keep.any():
+            ea_parts.append(a[keep])
+            eb_parts.append(b[keep])
+
+    top, bot = node_img[:-1], node_img[1:]
+    _add(top, bot)                                 # vertical overlap (4-conn)
+    if conn8:
+        _add(top[:, :-1], bot[:, 1:])              # diagonal down-right
+        _add(top[:, 1:], bot[:, :-1])              # diagonal down-left
+
+    parent = np.arange(n_runs, dtype=np.int64)
+    if ea_parts:
+        ea = np.concatenate(ea_parts)
+        eb = np.concatenate(eb_parts)
+        while True:
+            pa = parent[ea]
+            pb = parent[eb]
+            lo = np.minimum(pa, pb)
+            da = pa > lo
+            db = pb > lo
+            if not (da.any() or db.any()):
+                break
+            if da.any():
+                parent[ea[da]] = lo[da]
+            if db.any():
+                parent[eb[db]] = lo[db]
+            while True:                            # path halving
+                pp = parent[parent]
+                if np.array_equal(pp, parent):
+                    break
+                parent = pp
+        while True:
+            pp = parent[parent]
+            if np.array_equal(pp, parent):
+                break
+            parent = pp
+
+    # --- label in raster order of first appearance -------------------------
+    uniq, first_idx = np.unique(parent, return_index=True)
+    order = np.argsort(first_idx)
+    root_to_label = np.zeros(n_runs, dtype=np.int32)
+    root_to_label[uniq[order]] = np.arange(1, len(uniq) + 1, dtype=np.int32)
+    run_label = root_to_label[parent]
+    n = len(uniq)
+
+    # --- paint the runs into the label image -------------------------------
+    out_flat = np.zeros(h * w, dtype=np.int32)
+    out_flat[np.repeat(run_start_cell, lengths) + (
+        np.arange(total_cells, dtype=np.int64)
+        - np.repeat(np.cumsum(lengths) - lengths, lengths))] = np.repeat(run_label, lengths)
+    return out_flat.reshape(h, w), int(n)
+
+
 def connected_components(mask: np.ndarray, conn8: bool = True) -> int:
     if not mask.any():
         return 0
-    if conn8:
-        structure = np.ones((3, 3), dtype=int)
-    else:
-        structure = np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], dtype=int)
-    _, n = ndi.label(mask, structure=structure)
+    _, n = label_components(mask, conn8=conn8)
     return int(n)
 
 
@@ -46,8 +172,7 @@ def count_holes(bg_mask: np.ndarray) -> int:
     """Background 4-connected holes: components of bg not touching the image border."""
     if not bg_mask.any():
         return 0
-    structure = np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], dtype=int)
-    lab, n = ndi.label(bg_mask, structure=structure)
+    lab, n = label_components(bg_mask, conn8=False)
     if n == 0:
         return 0
     border = set(lab[0, :]) | set(lab[-1, :]) | set(lab[:, 0]) | set(lab[:, -1])
