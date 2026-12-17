@@ -186,6 +186,36 @@ def cmd_bench(args) -> int:
     return EXIT_OK
 
 
+def cmd_batch(args) -> int:
+    """v0.3.0 Step 2: folder batch with relative-path preservation & skip/overwrite."""
+    from .batch import run_batch, write_report
+
+    inp = Path(args.input)
+    if not inp.is_dir():
+        print(f"error: E_INPUT_NOT_DIR: {inp}", file=sys.stderr)
+        return EXIT_INPUT
+    try:
+        report = run_batch(
+            inp, args.output, recursive=bool(args.recursive),
+            overwrite=bool(args.overwrite),
+            palette_lock=bool(args.palette_lock),
+            palette_file=args.palette_file, scale=int(args.scale),
+            strict=bool(args.strict), palette_size=args.palette_size,
+            orphan_max_delta_e=float(getattr(args, "orphan_max_delta_e", 0.15)),
+        )
+    except ValueError as e:
+        print(f"error: E_BAD_BATCH_OPTION: {e}", file=sys.stderr)
+        return EXIT_INPUT
+    write_report(report, args.report)
+    if args.report:
+        print(json.dumps({k: report[k] for k in
+                          ("total", "processed", "ok", "skipped", "ambiguous", "failed")},
+                         ensure_ascii=False))
+    if report["failed"] or report["ambiguous"]:
+        return EXIT_GRID
+    return EXIT_OK
+
+
 def cmd_serve(args) -> int:  # M2
     from .server.app import serve
 
@@ -242,6 +272,22 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--palette-size", type=int, default=16)
     b.add_argument("--out", default="reports/bench.json")
     b.set_defaults(func=cmd_bench)
+
+    bt = sub.add_parser("batch", help="process a folder of images (v0.3.0)")
+    bt.add_argument("input", help="input folder")
+    bt.add_argument("-o", "--output", required=True, help="output folder")
+    bt.add_argument("--recursive", action="store_true",
+                    help="recurse into sub-folders and preserve relative paths")
+    bt.add_argument("--overwrite", action="store_true", help="overwrite existing outputs")
+    bt.add_argument("--palette-lock", action="store_true",
+                    help="lock the first good frame's palette for the rest")
+    bt.add_argument("--palette-file", help="lock to an existing .gpl/.hex/.pal palette")
+    bt.add_argument("--scale", type=int, choices=[1, 4, 8], default=1)
+    bt.add_argument("--palette-size", type=int)
+    bt.add_argument("--orphan-max-delta-e", type=float, default=0.15)
+    bt.add_argument("--strict", action="store_true", help="stop at the first error/ambiguous")
+    bt.add_argument("--report", help="write the summary JSON report here")
+    bt.set_defaults(func=cmd_batch)
 
     sv = sub.add_parser("serve", help="local cockpit web server (M2)")
     sv.add_argument("--port", type=int, default=0)

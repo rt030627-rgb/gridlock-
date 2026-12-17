@@ -176,3 +176,14 @@ v0.8/v0.9 스펙 문서는 개정하지 않는다. 아래는 구현·실측 근�
 - **ambiguous 판정 보강**: 상위 1·2위 후보 점수 격차 `< 0.03` 이면 `ambiguous=true` (기존 A1 판정과 OR).
 - **UI**: 좌측 `격자 직접 입력` 폼(W×H/pitch + 적용/자동 복귀), `ambiguous` 이면 캔버스 상단 비차단 배너(닫기/후보 선택/수동 적용 시 사라짐).
 - 검증: `pytest -q` **160 passed**, `check_golden.py --check` 168 0 diff, `golden_digests.py --check` OK.
+
+## v0.3.0 Step 2 · 폴더 배치 CLI (`gridlock batch`)
+
+- **새 서브커맨드** `gridlock batch <입력폴더> -o <출력폴더>`: `.png/.jpg/.jpeg/.webp` 를 **UTF-8 상대 경로 오름차순**으로 결정론 처리, 1장씩 로드→Stage A→저장→해제(O(1) 메모리).
+- **경로·덮어쓰기**: `--recursive` 는 입력 기준 상대 하위 구조를 `-o` 아래 그대로 보존(동명 파일 충돌 없음). 기존 출력이 있으면 기본 `skipped`, `--overwrite` 명시 시에만 덮어씁니다.
+- **팔레트 락**: `--palette-lock` 은 첫 성공 프레임의 팔레트를 고정, `--palette-file path` 는 `.gpl/.hex/.pal` 을 로드해 전 프레임에 강제(`parse_palette_file`).
+- **`--scale 1|4|8`** NEAREST 확대(기존 스튜디오 Export 와 동일 규칙), 그 외 값은 거부.
+- **오류 격리·종료코드**: 1장 실패는 `status:"error"` 로 기록하고 계속, `--strict` 는 첫 오류/ambiguous 에서 중단. 전원 ok → 0, failed/ambiguous 포함 → 3(EXIT_GRID), 입력 폴더 아님/옵션 오류 → 2.
+- **리포트 JSON**: `total, processed, ok, skipped, ambiguous, failed, files[{rel_path, out_path, status, cols, rows, pitch, palette_size, warnings, elapsed_ms}]`. `--report` 생략 시 stdout.
+- **`gridlock/memory_util.py`** (신규): `maybe_malloc_trim()` — `sys.platform == "linux"` 가드 밖에서는 즉시 반환(Windows/macOS 안전). 스튜디오 `trim_heap()` 도 이 헬퍼로 위임.
+- 검증: `pytest -q` **172 passed**, 골든 다이제스트 불변.

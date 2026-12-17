@@ -49,20 +49,14 @@ def _b64(data: bytes) -> str:
 # --- allocator trim (v0.2.5 Step 4) ------------------------------------------
 
 def trim_heap() -> None:
-    """Return freed heap pages to the OS after a big request (glibc only).
+    """Return freed heap pages to the OS after a big request (v0.2.5 Step 4).
 
-    Numpy/PIL allocate large buffers per upload; glibc keeps them in the
-    process after free, so a long-lived server shows RSS climbing with every
-    request even though nothing is retained (stress: +100 MB -> +11 MB with
-    trim). No-op on platforms without malloc_trim.
+    v0.3.0: delegates to the platform-guarded ``memory_util.maybe_malloc_trim``
+    (``sys.platform == "linux"`` only) so Windows/macOS never call malloc_trim.
     """
-    try:
-        import ctypes
+    from ..memory_util import maybe_malloc_trim
 
-        libc = ctypes.CDLL("libc.so.6")
-        libc.malloc_trim(0)
-    except Exception:
-        pass
+    maybe_malloc_trim()
 
 
 # --- source RGBA cache with LRU cap of 1 project (v0.2.5 Step 2) --------------
