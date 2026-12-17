@@ -117,9 +117,8 @@ dist/GridLock/GridLock --smoke-test smoke.json    # headless check
 
 Tagging `v*` runs `.github/workflows/release.yml`: version single-source check →
 tests → licence audit → Windows/macOS builds → built-app smoke test → GitHub
-Release with zips and `SHA256SUMS.txt`. The macOS build is manual-only (`workflow_dispatch`)
-for now because no GitHub-hosted macOS runner is available on this account;
-the Windows build and the release are unaffected.
+Release with zips and `SHA256SUMS.txt`. The macOS arm64 zip is built on
+GitHub's `macos-15` (Apple Silicon) runner as a best-effort job.
 
 ## Roadmap & Support
 

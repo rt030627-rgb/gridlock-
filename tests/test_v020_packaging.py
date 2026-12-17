@@ -325,5 +325,5 @@ def test_release_workflow_has_required_pieces():
     for needle in ("permissions:", "contents: write", "scripts/check_version.py",
                    "check_licenses.py", "make_icons.py", "pyinstaller packaging/gridlock.spec",
                    "--smoke-test", "codesign --verify", "ditto -c -k --keepParent",
-                   "SHA256SUMS.txt", "windows-2022", "macos-13"):
+                   "SHA256SUMS.txt", "windows-2022", "macos-15"):
         assert needle in text, needle

@@ -107,7 +107,7 @@ pyinstaller packaging/gridlock.spec --noconfirm
 dist/GridLock/GridLock --smoke-test smoke.json    # 헤드리스 확인
 ```
 
-`v*` 태그를 푸시하면 `.github/workflows/release.yml`이 버전 단일출처 검사 → 테스트 → 라이선스 감사 → Windows/macOS 빌드 → 빌드된 앱 스모크 테스트 → zip과 `SHA256SUMS.txt`를 붙인 GitHub Release를 실행합니다. macOS 빌드는 이 계정에서 GitHub 호스팅 macOS 러너가 제공되지 않아 현재는 수동 실행(`workflow_dispatch`) 전용입니다. Windows 빌드와 Release는 영향받지 않습니다.
+`v*` 태그를 푸시하면 `.github/workflows/release.yml`이 버전 단일출처 검사 → 테스트 → 라이선스 감사 → Windows/macOS 빌드 → 빌드된 앱 스모크 테스트 → zip과 `SHA256SUMS.txt`를 붙인 GitHub Release를 실행합니다. macOS arm64 zip은 GitHub의 `macos-15`(Apple Silicon) 러너에서 최선 노력(best-effort) 빌드로 만듭니다.
 
 ## 로드맵 및 지원
 
