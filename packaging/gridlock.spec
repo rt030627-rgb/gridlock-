@@ -74,9 +74,6 @@ datas = [d for d in datas
 
 excludes = [
     "pytest",
-    "pip",
-    "setuptools",
-    "wheel",
     "tkinter",
     "matplotlib",
     "websockets",   # A-19: the studio UI does not use WebSockets
