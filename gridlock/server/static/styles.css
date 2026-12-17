@@ -182,3 +182,10 @@ kbd { background: var(--panel-2); border: 1px solid var(--line); border-radius: 
 }
 .toast.hidden { display: none; }
 .toast.err { border-color: var(--danger); color: #f0a39d; }
+
+/* v0.3.0 Step 1: manual grid form + ambiguous banner */
+.manual-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 6px; }
+.manual-row input[type="number"] { width: 52px; background: #1a1e26; color: #e8edf3; border: 1px solid #2e3644; border-radius: 4px; padding: 3px 4px; font-size: 12px; }
+.manual-row .mini-select { background: #1a1e26; color: #e8edf3; border: 1px solid #2e3644; border-radius: 4px; padding: 3px 4px; font-size: 12px; }
+.banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 10px 0; padding: 8px 12px; background: #5a4416; color: #ffe9b0; border: 1px solid #8a6a22; border-radius: 6px; font-size: 13px; }
+.banner[hidden] { display: none; }

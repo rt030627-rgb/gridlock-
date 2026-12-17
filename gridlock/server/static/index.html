@@ -56,6 +56,23 @@
         <p class="hint">이미지를 업로드하면 상위 후보 3개가 보입니다.</p>
       </div>
     </section>
+    <section id="manual-section">
+      <h2>격자 직접 입력</h2>
+      <div class="manual-row">
+        <select id="manual-kind" class="mini-select">
+          <option value="grid" selected>W×H</option>
+          <option value="pitch">pitch</option>
+        </select>
+        <input id="manual-a" type="number" min="1" step="1" value="16" aria-label="W 또는 pitch X">
+        <span id="manual-x" class="muted">×</span>
+        <input id="manual-b" type="number" min="1" step="1" value="16" aria-label="H 또는 pitch Y">
+        <button id="manual-apply" class="mini primary">적용</button>
+      </div>
+      <div class="manual-row">
+        <button id="manual-auto" class="mini" disabled>자동 복귀</button>
+        <span id="manual-status" class="hint muted">자동 모드</span>
+      </div>
+    </section>
     <section>
       <h2>위상 미세 조정 <button id="phase-reset" class="mini">리셋</button></h2>
       <label class="slider-row">X <input id="phase-x" type="range" min="-0.5" max="0.5" step="0.01" value="0"><span id="phase-x-val">0.00</span></label>
@@ -81,6 +98,10 @@
       </div>
     </div>
     <div id="workspace" class="workspace" hidden>
+      <div id="ambiguous-banner" class="banner" hidden>
+        <span>⚠ 격자가 불확실합니다 — 좌측 후보를 선택하거나 셀 크기를 직접 입력해 보세요.</span>
+        <button id="ambiguous-dismiss" class="mini">닫기</button>
+      </div>
       <div id="viewbar" class="viewbar">
         <div class="seg-group" id="view-modes">
           <button class="seg active" data-view="split">Split</button>

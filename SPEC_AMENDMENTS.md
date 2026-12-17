@@ -166,3 +166,13 @@ v0.8/v0.9 스펙 문서는 개정하지 않는다. 아래는 구현·실측 근�
 - **엣지 케이스 테스트 `tests/test_v025_step4.py`** (8건): 2048×32 · 16×16, 완전 단색 · 완전 투명, EXIF 회전(orientation 6) JPEG, 한글·공백·이모지 파일명.
 - **번들 다이어트**: `packaging/gridlock.spec`에서 수집 데이터·바이너리의 `tests/test/__pycache__/locale(s)` 제거(테스트·캐시·로케일 트리만; `pip/setuptools/wheel` excludes 는 macOS 스모크에서 pkg_resources 의 `jaraco.text` 누락·Windows 스모크 타임아웃을 일으켜 되돌림). 버전 0.2.5 통일(pyproject·`__init__`·spec CFBundle·release.yml 기본값).
 - **검증**: `pytest -q` **149 passed**, `check_golden.py --check` 168 0 diff, `check_licenses.py` 0 copyleft, `check_version.py` OK.
+
+## v0.3.0 Step 1 · 오탐 즉시 복구 UX (수동 격자 + ambiguous 배너)
+
+- **CLI `--pitch K|KX,KY` / `--grid WxH`** (`gridlock snap`, 상호 배타): A1 후보 탐색을 건너뛰고 주어진 피치에 대한 **위상 탐색(`_phase_scan`)만** 수행합니다. `--grid` 는 `pitch = 크기 / 칸수` 로 환산합니다. 자동 경로(옵션 없음)의 동작·다이제스트는 불변입니다.
+- **`grid_recover.recover_grid_manual()`** (신규): `pitch < 1.0`, 칸 수 `< 1` 또는 `> 1024`(MAX_MANUAL_CELLS), 비유한 값은 `InputError("E_BAD_GRID_OVERRIDE")` → CLI 종료코드 2, 스튜디오 HTTP 400 + `error_code`.
+- **`run_stage_a(..., manual_grid=(cols,rows) | manual_pitch=(px,py))`**: 수동 격자 경로. report.warnings 에 `manual_grid` 가 남습니다.
+- **스튜디오 `/stage-a/preview`**: body `manual: {kind:"grid",cols,rows}` 또는 `{kind:"pitch",pitch_x,pitch_y}` (또는 `manual_grid`/`manual_pitch`, `manual: null` 로 자동 복귀). 수동 격자일 때 `ambiguous` 는 False, 응답·저장 상태에 `manual` 필드를 노출합니다.
+- **ambiguous 판정 보강**: 상위 1·2위 후보 점수 격차 `< 0.03` 이면 `ambiguous=true` (기존 A1 판정과 OR).
+- **UI**: 좌측 `격자 직접 입력` 폼(W×H/pitch + 적용/자동 복귀), `ambiguous` 이면 캔버스 상단 비차단 배너(닫기/후보 선택/수동 적용 시 사라짐).
+- 검증: `pytest -q` **160 passed**, `check_golden.py --check` 168 0 diff, `golden_digests.py --check` OK.

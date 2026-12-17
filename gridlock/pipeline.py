@@ -50,6 +50,8 @@ def run_stage_a(
     grid_override: dict[str, Any] | None = None,
     a0_result: A0Result | None = None,
     protected: np.ndarray | None = None,
+    manual_grid: tuple[int, int] | None = None,
+    manual_pitch: tuple[float, float] | None = None,
 ) -> StageAResult:
     """Run Stage A.
 
@@ -60,6 +62,9 @@ def run_stage_a(
     * ``a0_result`` — a cached A0Result (A0 is skipped).
     * ``protected`` — boolean cell mask (rows x cols); protected cells are kept
       untouched by ``clean_topology`` (studio protection brush, A-18).
+    * ``manual_grid`` — (cols, rows) from a user/CLI override: skip A1 and run only
+      the phase scan for pitch = size / count (v0.3.0 Step 1).
+    * ``manual_pitch`` — (pitch_x, pitch_y) from a user/CLI override: phase scan only.
     """
     p = dict(DEFAULT_PARAMS)
     if params:
@@ -88,7 +93,20 @@ def run_stage_a(
 
     # A1
     t1 = time.perf_counter()
-    if grid_override:
+    if manual_grid is not None or manual_pitch is not None:
+        from .grid_recover import recover_grid_manual
+
+        grid = recover_grid_manual(
+            rgba, a0.fg,
+            pitch_x=manual_pitch[0] if manual_pitch is not None else None,
+            pitch_y=manual_pitch[1] if manual_pitch is not None else None,
+            cols=int(manual_grid[0]) if manual_grid is not None else None,
+            rows=int(manual_grid[1]) if manual_grid is not None else None,
+            w_alpha=p["w_alpha"], w_e=p["w_e"], w_w=p["w_w"],
+            lambda_cell=p["lambda_cell"],
+        )
+        warnings.extend(grid.warnings)
+    elif grid_override:
         # A-17 studio: render an explicit candidate grid (A1 skipped)
         from .grid_recover import GridResult
 

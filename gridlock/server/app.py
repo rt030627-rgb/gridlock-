@@ -43,6 +43,7 @@ UPLOAD_ERRORS = {
     "E_INPUT_FORMAT": "지원하지 않는 이미지 형식이에요 (PNG · JPEG · WebP만 됩니다).",
     "E_INPUT_CMYK": "CMYK 이미지는 지원하지 않아요 — RGB로 변환해 주세요.",
     "E_BAD_REQUEST": "이미지를 읽지 못했어요. 파일이 깨졌거나 이미지가 아닐 수 있어요.",
+    "E_BAD_GRID_OVERRIDE": "격자 값이 올바르지 않아요 — 셀 크기는 1px 이상, 칸 수는 1~1024 사이여야 해요.",
 }
 
 
@@ -277,8 +278,12 @@ def create_app(project_root: str | Path, security: Security | None = None,
     async def stage_a_preview(pid: str, request: Request):
         """Compute-only: If-Match exempt; response carries the current revision."""
         body = await request.json()
+        from ..preprocess import InputError
+
         try:
             return JSONResponse(studio.handle_preview(store, pid, body or {}))
+        except InputError as e:
+            return JSONResponse(status_code=400, content=upload_error_body(e.code, str(e)))
         except Exception as e:
             return JSONResponse(status_code=400,
                                 content=upload_error_body("E_BAD_REQUEST", str(e)))

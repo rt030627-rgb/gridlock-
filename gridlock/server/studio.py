@@ -187,6 +187,16 @@ def _thumb_b64(res: StageAResult) -> str:
     return _b64(png)
 
 
+def _pair_gap_ambiguous(pairs: list[dict[str, Any]]) -> bool:
+    """v0.3.0 Step 1: top-1 vs top-2 candidate score gap < 0.03 counts as ambiguous."""
+    if len(pairs) < 2:
+        return False
+    try:
+        return float(pairs[0].get("score", 0.0)) - float(pairs[1].get("score", 0.0)) < 0.03
+    except (TypeError, ValueError):
+        return False
+
+
 def _grid_override(pair: dict[str, Any]) -> dict[str, Any]:
     return {
         "pitch_x": pair["pitch_x"], "pitch_y": pair["pitch_y"],
@@ -279,14 +289,16 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
               "orphan_max_delta_e": float(orphan_max_delta_e)}
     state = {
         "image": image,
-        "ambiguous": bool(grid.ambiguous),
+        "ambiguous": bool(grid.ambiguous) or _pair_gap_ambiguous(pairs),
         "candidates": candidates,
         "selected": {"index": 0, "grid": _grid_override(pairs[0])},
         "params": params,
+        "manual": None,
     }
     rev = int(store.read_meta(pid).get("revision", 1))
     state["result"] = result_payload(chosen_res, revision=rev, image=image,
-                                     candidates=candidates, ambiguous=bool(grid.ambiguous),
+                                     candidates=candidates,
+                                     ambiguous=bool(state["ambiguous"]),
                                      params=params)
     # A-18: a new image invalidates the old protection mask (it belongs to the old grid)
     store.clear_mask(pid, MASK_FID)
@@ -341,6 +353,25 @@ def handle_preview(store, pid: str, body: dict[str, Any]) -> dict[str, Any]:
     orph = float(body.get("orphan_max_delta_e",
                            state.get("params", {}).get("orphan_max_delta_e", 0.15)))
 
+    # v0.3.0 Step 1: manual grid override (skip A1, phase scan only)
+    manual = state.get("manual")
+    if "manual" in body:
+        raw = body.get("manual")
+        manual = raw if isinstance(raw, dict) and raw.get("kind") in ("grid", "pitch") else None
+    elif "manual_grid" in body or "manual_pitch" in body:
+        if body.get("manual_grid"):
+            g = body["manual_grid"]
+            if isinstance(g, (list, tuple)) and len(g) == 2:
+                manual = {"kind": "grid", "cols": int(g[0]), "rows": int(g[1])}
+            elif isinstance(g, dict):
+                manual = {"kind": "grid", "cols": int(g.get("cols", 0)), "rows": int(g.get("rows", 0))}
+        elif body.get("manual_pitch"):
+            p_ = body["manual_pitch"]
+            if isinstance(p_, (list, tuple)) and len(p_) == 2:
+                manual = {"kind": "pitch", "pitch_x": float(p_[0]), "pitch_y": float(p_[1])}
+            elif isinstance(p_, (int, float)):
+                manual = {"kind": "pitch", "pitch_x": float(p_), "pitch_y": float(p_)}
+
     mode = str(body.get("mode", "snap") or "snap")
     if mode not in ("snap", "pixelize"):
         mode = "snap"
@@ -361,6 +392,43 @@ def handle_preview(store, pid: str, body: dict[str, Any]) -> dict[str, Any]:
             orphan_max_delta_e=orph, palette_lock=palette_lock,
             protected=prot,
         )
+    elif manual is not None and manual.get("kind") == "grid":
+        try:
+            mcols, mrows = int(manual.get("cols", 0)), int(manual.get("rows", 0))
+        except (TypeError, ValueError):
+            raise InputError("E_BAD_GRID_OVERRIDE", "bad manual grid")
+        if not (1 <= mcols <= 1024 and 1 <= mrows <= 1024):
+            raise InputError("E_BAD_GRID_OVERRIDE",
+                             f"grid must be 1..1024 (got {mcols}x{mrows})")
+        cols, rows = mcols, mrows
+        prot = load_protected(store, pid, rows, cols)
+        res = run_stage_a(
+            rgba, palette_size=ps, a0_result=a0,
+            manual_grid=(cols, rows),
+            outline_mode=outline, dither=dither, orphan_max_delta_e=orph,
+            palette_lock=palette_lock, protected=prot,
+        )
+    elif manual is not None and manual.get("kind") == "pitch":
+        from ..grid_recover import recover_grid_manual
+
+        mx, my = float(manual.get("pitch_x", 0.0)), float(manual.get("pitch_y", 0.0))
+        if not (math.isfinite(mx) and math.isfinite(my)) or mx < 1.0 or my < 1.0:
+            raise InputError("E_BAD_GRID_OVERRIDE", f"pitch must be >= 1.0 (got {mx}, {my})")
+        cols = int(math.ceil((rgba.shape[1] - 0.0) / mx))
+        rows = int(math.ceil((rgba.shape[0] - 0.0) / my))
+        cols = max(1, min(cols, 1024))
+        rows = max(1, min(rows, 1024))
+        # validate through the shared helper (same bounds as the CLI path)
+        recover_grid_manual(rgba, a0.fg, pitch_x=mx, pitch_y=my,
+                            w_e=DEFAULT_PARAMS["w_e"], w_w=DEFAULT_PARAMS["w_w"],
+                            lambda_cell=DEFAULT_PARAMS["lambda_cell"])
+        prot = load_protected(store, pid, rows, cols)
+        res = run_stage_a(
+            rgba, palette_size=ps, a0_result=a0,
+            manual_pitch=(mx, my),
+            outline_mode=outline, dither=dither, orphan_max_delta_e=orph,
+            palette_lock=palette_lock, protected=prot,
+        )
     else:
         prot = load_protected(store, pid, rows, cols)
         res = run_stage_a(
@@ -371,21 +439,28 @@ def handle_preview(store, pid: str, body: dict[str, Any]) -> dict[str, Any]:
             palette_lock=palette_lock, protected=prot,
         )
 
+    g_ = res.grid
     params = {"candidate_index": ci, "palette_size": ps, "outline": outline,
               "dither": dither, "phase_dx": float(body.get("phase_dx", 0.0)),
               "phase_dy": float(body.get("phase_dy", 0.0)),
               "orphan_max_delta_e": orph, "mode": mode,
               "target_size": int(body.get("target_size", 32) or 32),
-              "protected_cells": int(prot.sum()) if prot is not None else 0}
+              "protected_cells": int(prot.sum()) if prot is not None else 0,
+              "manual": manual if mode == "snap" else None}
     rev = int(store.read_meta(pid).get("revision", 1))
     payload = result_payload(res, revision=rev, image=state.get("image"),
-                             candidates=cand, ambiguous=bool(state.get("ambiguous")),
+                             candidates=cand,
+                             ambiguous=bool(state.get("ambiguous")) and manual is None and mode == "snap",
                              params=params)
+    payload["manual"] = manual if mode == "snap" else None
     payload["protected_keys"] = mask_keys(store, pid, res.idx.shape[0], res.idx.shape[1])
     state["result"] = payload
+    state["manual"] = manual if mode == "snap" else None
     state["selected"] = {"index": ci, "grid": {
-        "pitch_x": pitch_x, "pitch_y": pitch_y, "phase_x": phase_x, "phase_y": phase_y,
-        "cols": cols, "rows": rows, "score": pair.get("score", 0.0)}}
+        "pitch_x": float(g_.pitch_x), "pitch_y": float(g_.pitch_y),
+        "phase_x": float(g_.phase_x), "phase_y": float(g_.phase_y),
+        "cols": int(res.idx.shape[1]), "rows": int(res.idx.shape[0]),
+        "score": pair.get("score", 0.0)}}
     state["params"] = params
     store.save_stage_a(pid, state)
     trim_heap()
@@ -493,6 +568,7 @@ def state_summary(state: dict[str, Any]) -> dict[str, Any]:
     out = dict(state.get("result", {}))
     out["candidates"] = state.get("candidates", [])
     out["image"] = state.get("image", {})
-    out["ambiguous"] = state.get("ambiguous", False)
+    out["ambiguous"] = state.get("ambiguous", False) and state.get("manual") is None
+    out["manual"] = state.get("manual")
     out.setdefault("protected_keys", [])
     return out

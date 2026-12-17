@@ -632,6 +632,105 @@ def recover_grid(
     )
 
 
+MAX_MANUAL_CELLS = 1024
+
+
+def recover_grid_manual(
+    rgba: np.ndarray,
+    fg: np.ndarray,
+    *,
+    pitch_x: float | None = None,
+    pitch_y: float | None = None,
+    cols: int | None = None,
+    rows: int | None = None,
+    w_alpha: float = 0.5,
+    w_e: float = 1.0,
+    w_w: float = 2.0,
+    lambda_cell: float = 0.05,
+) -> GridResult:
+    """v0.3.0 Step 1: phase-only grid from an explicit pitch or W×H (A1 skipped).
+
+    No candidate search: the artist supplies the pitch (or the logical W×H) and
+    only the phase scan (the §5.1 DP) runs on each axis. Invalid overrides raise
+    InputError("E_BAD_GRID_OVERRIDE").
+    """
+    from .preprocess import InputError
+
+    h, w = rgba.shape[:2]
+
+    def _axis(pitch: float | None, count: int | None, length: int, name: str) -> tuple[float, int]:
+        if count is not None:
+            try:
+                count = int(count)
+            except (TypeError, ValueError):
+                raise InputError("E_BAD_GRID_OVERRIDE", f"bad {name} count")
+            if count < 1 or count > MAX_MANUAL_CELLS:
+                raise InputError("E_BAD_GRID_OVERRIDE",
+                                 f"{name} count must be 1..{MAX_MANUAL_CELLS} (got {count})")
+            k = length / float(count)
+        else:
+            try:
+                k = float(pitch)  # type: ignore[arg-type]
+            except (TypeError, ValueError):
+                raise InputError("E_BAD_GRID_OVERRIDE", f"bad {name} pitch")
+            if not math.isfinite(k) or k < 1.0:
+                raise InputError("E_BAD_GRID_OVERRIDE", f"{name} pitch must be >= 1.0 (got {pitch})")
+            count = int(round(length / k))
+            if count < 1 or count > MAX_MANUAL_CELLS:
+                raise InputError("E_BAD_GRID_OVERRIDE",
+                                 f"{name} count must be 1..{MAX_MANUAL_CELLS} (got {count})")
+        if k < 1.0:
+            raise InputError("E_BAD_GRID_OVERRIDE", f"{name} pitch must be >= 1.0 (got {k:.3f})")
+        return float(k), int(count)
+
+    px_, cols_ = _axis(pitch_x, cols, w, "x")
+    py_, rows_ = _axis(pitch_y, rows, h, "y")
+
+    rows_has = fg.any(axis=1)
+    cols_has = fg.any(axis=0)
+    if not rows_has.any() or not cols_has.any():
+        return GridResult(px_, py_, 0.0, 0.0, cols_, rows_, 0.0, 0.0, [], True,
+                          ["empty_fg", "manual_grid"])
+
+    y_lo = int(np.argmax(rows_has))
+    y_hi = int(h - 1 - np.argmax(rows_has[::-1]))
+    x_lo = int(np.argmax(cols_has))
+    x_hi = int(w - 1 - np.argmax(cols_has[::-1]))
+    h_fg = float(y_hi - y_lo + 1)
+    w_fg = float(x_hi - x_lo + 1)
+
+    P_x, R_x, P_y, R_y = _profiles(rgba, fg, w_alpha)
+    Pn_x = _normalise(P_x, R_x, h_fg)
+    Pn_y = _normalise(P_y, R_y, w_fg)
+    cache: dict = {}
+    cost_x, x0, _nx, _bx = _phase_scan(Pn_x, w, px_, w_e, w_w, lambda_cell, cache=cache)
+    cost_y, y0, _ny, _by = _phase_scan(Pn_y, h, py_, w_e, w_w, lambda_cell, cache=cache)
+
+    def _uniform(P: np.ndarray, k: float, length: int) -> float:
+        if k <= 1:
+            return 0.0
+        xs_ = np.arange(1, int(round(length / k))) * k
+        xs_ = xs_[xs_ < length]
+        if xs_.size == 0:
+            return 0.0
+        return float(P[np.round(xs_).astype(int)].mean())
+
+    cands = [
+        {"axis": "x", "pitch": px_, "score": round(float(cost_x), 5),
+         "score_uniform": _uniform(Pn_x, px_, w), "cols": cols_},
+        {"axis": "y", "pitch": py_, "score": round(float(cost_y), 5),
+         "score_uniform": _uniform(Pn_y, py_, h), "rows": rows_},
+    ]
+    pair = {"score": round(float(cost_x + cost_y), 5), "pitch_x": px_, "pitch_y": py_,
+            "phase_x": float(x0), "phase_y": float(y0), "cols": cols_, "rows": rows_}
+    return GridResult(
+        pitch_x=px_, pitch_y=py_, phase_x=float(x0), phase_y=float(y0),
+        cols=cols_, rows=rows_, score_dp=float(cost_x + cost_y),
+        score_uniform=_uniform(Pn_x, px_, w), candidates=cands,
+        ambiguous=False, warnings=["manual_grid"], top_pairs=[pair],
+    )
+
+
 def cell_edges(phase: float, pitch: float, count: int, length: int) -> list[int]:
     """Return integer cell boundaries [e_0, e_1, ..., e_count] clipped to [0,length]."""
     edges = []

@@ -23,10 +23,53 @@ def _emit_report(report: dict, out: str | None) -> None:
         print(text)
 
 
+def _parse_pitch(text: str) -> tuple[float, float]:
+    """Parse ``K`` or ``KX,KY`` into (pitch_x, pitch_y)."""
+    parts = [p.strip() for p in str(text).replace("x", ",").replace("X", ",").split(",")]
+    try:
+        vals = [float(p) for p in parts if p != ""]
+    except ValueError:
+        raise ValueError(f"bad pitch: {text!r}")
+    if len(vals) == 1:
+        return vals[0], vals[0]
+    if len(vals) == 2:
+        return vals[0], vals[1]
+    raise ValueError(f"bad pitch: {text!r}")
+
+
+def _parse_grid(text: str) -> tuple[int, int]:
+    """Parse ``WxH`` (``x``, ``X`` or ``×``) into (cols, rows)."""
+    import re
+
+    parts = re.split(r"[xX×]", str(text).strip())
+    if len(parts) != 2:
+        raise ValueError(f"bad grid: {text!r}")
+    try:
+        cols, rows = int(parts[0]), int(parts[1])
+    except ValueError:
+        raise ValueError(f"bad grid: {text!r}")
+    return cols, rows
+
+
 def cmd_snap(args) -> int:
     from .preprocess import InputError, load_rgba
     from .pipeline import run_stage_a
     from .png_io import encode_indexed_png
+
+    manual_grid = None
+    manual_pitch = None
+    if getattr(args, "grid", None):
+        try:
+            manual_grid = _parse_grid(args.grid)
+        except ValueError as e:
+            print(f"error: E_BAD_GRID_OVERRIDE: {e}", file=sys.stderr)
+            return EXIT_INPUT
+    if getattr(args, "pitch", None):
+        try:
+            manual_pitch = _parse_pitch(args.pitch)
+        except ValueError as e:
+            print(f"error: E_BAD_GRID_OVERRIDE: {e}", file=sys.stderr)
+            return EXIT_INPUT
 
     try:
         rgba = load_rgba(args.input)
@@ -44,13 +87,19 @@ def cmd_snap(args) -> int:
         params["w_w"] = args.w_w
     if getattr(args, "lambda_cell", None) is not None:
         params["lambda_cell"] = args.lambda_cell
-    res = run_stage_a(
-        rgba, params, mode="snap",
-        outline_mode=args.outline or "none",
-        outline_index=getattr(args, "outline_index", None),
-        dither=bool(getattr(args, "dither", False)),
-        palette_size=getattr(args, "palette_size", None),
-    )
+    try:
+        res = run_stage_a(
+            rgba, params, mode="snap",
+            outline_mode=args.outline or "none",
+            outline_index=getattr(args, "outline_index", None),
+            dither=bool(getattr(args, "dither", False)),
+            palette_size=getattr(args, "palette_size", None),
+            manual_grid=manual_grid,
+            manual_pitch=manual_pitch,
+        )
+    except InputError as e:
+        print(f"error: {e.code}: {e}", file=sys.stderr)
+        return EXIT_INPUT
     if res.grid.ambiguous or res.report.warnings.count("bg_needs_hitl") > 0:
         # still produce output but signal low confidence
         rc = EXIT_GRID
@@ -167,6 +216,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--w-e", type=float)
     s.add_argument("--w-w", type=float)
     s.add_argument("--lambda-cell", type=float)
+    # v0.3.0 Step 1: manual grid recovery (A1 skipped, phase scan only)
+    ov = s.add_mutually_exclusive_group()
+    ov.add_argument("--pitch", metavar="K[KX,KY]",
+                    help="cell size in source px (single value or KX,KY); skips A1")
+    ov.add_argument("--grid", metavar="WxH",
+                    help="logical grid cols x rows; skips A1")
     s.set_defaults(func=cmd_snap)
 
     px = sub.add_parser("pixelize", help="pixelize a continuous-tone image to a target size")

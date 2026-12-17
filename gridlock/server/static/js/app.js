@@ -25,6 +25,8 @@
     candidates: [],
     selectedCandidate: 0,
     ambiguous: false,
+    bannerDismissed: false,
+    manual: null,          // v0.3.0: {kind:"grid",cols,rows} | {kind:"pitch",pitch_x,pitch_y}
     phaseDx: 0, phaseDy: 0,
     orphanDe: 0.15,
     targetSize: 64,
@@ -137,6 +139,9 @@
       state.selectedCandidate = payload.params.candidate_index || 0;
       state.outline = payload.params.outline || "none";
     }
+    if ("manual" in payload) state.manual = payload.manual || null;
+    updateManualUi();
+    updateBanner();
     if (Array.isArray(payload.protected_keys)) {
       state.mask = new Set(payload.protected_keys);
     }
@@ -160,6 +165,28 @@
     } else {
       setBadge(txt, "ok");
     }
+  }
+
+  // ---- v0.3.0 manual grid + ambiguous banner ----------------------------
+  function updateManualUi() {
+    const st = $("manual-status"), auto = $("manual-auto");
+    if (!st) return;
+    if (state.manual && state.manual.kind === "grid") {
+      st.textContent = "직접 입력 " + state.manual.cols + "×" + state.manual.rows;
+      if (auto) auto.disabled = false;
+    } else if (state.manual && state.manual.kind === "pitch") {
+      st.textContent = "직접 입력 pitch " + state.manual.pitch_x + " / " + state.manual.pitch_y;
+      if (auto) auto.disabled = false;
+    } else {
+      st.textContent = "자동 모드";
+      if (auto) auto.disabled = true;
+    }
+  }
+  function updateBanner() {
+    const b = $("ambiguous-banner");
+    if (!b) return;
+    const show = !!state.result && state.ambiguous && !state.manual && !state.bannerDismissed;
+    b.hidden = !show;
   }
 
   // ---- drawing ----------------------------------------------------------
@@ -397,6 +424,7 @@
 
   async function selectCandidate(i) {
     state.selectedCandidate = i;
+    state.manual = null;
     state.phaseDx = 0; state.phaseDy = 0;
     syncPhaseSliders();
     renderCandidates();
@@ -406,6 +434,7 @@
   // ---- preview ----------------------------------------------------------
   function previewPayload() {
     return {
+      manual: state.manual,
       candidate_index: state.selectedCandidate,
       palette_size: state.paletteSize === "auto" ? null : parseInt(state.paletteSize, 10),
       outline: state.outline,
@@ -442,6 +471,7 @@
       } else {
         const j = await r.json().catch(function () { return {}; });
         toast("프리뷰 실패: " + (j.message || j.error_code || r.status), true);
+        if (j.error_code === "E_BAD_GRID_OVERRIDE") { state.manual = null; updateManualUi(); }
       }
     } catch (e) {
       if (e && e.name === "AbortError") return;
@@ -532,6 +562,8 @@
       state.ambiguous = !!payload.ambiguous;
       state.phaseDx = 0; state.phaseDy = 0; state.paletteEdited = false;
       syncPhaseSliders();
+      state.manual = null;
+      state.bannerDismissed = false;
       $("dropzone").hidden = true;
       $("workspace").hidden = false;
       applyResult(payload);
@@ -802,6 +834,33 @@
       state.targetSize = parseInt(e.target.value, 10);
       $("target-size-val").textContent = state.targetSize;
       schedulePreview();
+    });
+
+    // v0.3.0: manual grid input + ambiguous banner
+    $("manual-kind").addEventListener("change", function () {
+      const k = $("manual-kind").value;
+      if (k === "grid") { $("manual-a").value = state.cols || 16; $("manual-b").value = state.rows || 16; $("manual-x").textContent = "×"; }
+      else { $("manual-a").value = 4; $("manual-b").value = 4; $("manual-x").textContent = ","; }
+    });
+    $("manual-apply").addEventListener("click", async function () {
+      if (!state.result) return;
+      const kind = $("manual-kind").value;
+      const a = parseInt($("manual-a").value, 10);
+      const b = parseInt($("manual-b").value, 10);
+      if (!(a >= 1) || !(b >= 1)) { toast("1 이상의 숫자를 입력해 주세요", true); return; }
+      state.manual = kind === "grid"
+        ? { kind: "grid", cols: a, rows: b }
+        : { kind: "pitch", pitch_x: a, pitch_y: b };
+      await requestPreview();
+    });
+    $("manual-auto").addEventListener("click", async function () {
+      state.manual = null;
+      updateManualUi();
+      await requestPreview();
+    });
+    $("ambiguous-dismiss").addEventListener("click", function () {
+      state.bannerDismissed = true;
+      updateBanner();
     });
 
     // exports
