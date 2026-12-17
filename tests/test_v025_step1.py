@@ -122,3 +122,57 @@ def test_motw_helpers_and_popup_path(monkeypatch):
     rc = ep.main([])
     assert rc == 1
     assert "Unblock-File" in called.get("text", "")
+
+
+def test_entrypoint_has_no_toplevel_webview_import():
+    """Addendum §7: a top-level `import webview` would run before the MotW
+    error handler is installed; the import must stay lazy."""
+    import ast
+
+    src = (ROOT / "packaging" / "entrypoint.py").read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                assert a.name.split(".")[0] != "webview", "top-level import webview"
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            assert node.module.split(".")[0] != "webview", "top-level from webview"
+    # no webview import anywhere in entrypoint at all
+    assert "import webview" not in src
+
+
+def test_golden_bench_snapshot_exists():
+    snap = ROOT / "reports" / "golden_digests.json"
+    assert snap.exists(), "reports/golden_digests.json missing"
+    data = json.loads(snap.read_text(encoding="utf-8"))
+    assert data["n_cases"] >= 160
+    assert any(k.startswith("orig/") for k in data["cases"])
+    assert any(k.startswith("corrupt/") for k in data["cases"])
+
+
+def test_profile_report_exists():
+    p = ROOT / "reports" / "m4_profile.json"
+    assert p.exists()
+    rep = json.loads(p.read_text(encoding="utf-8"))
+    assert [c["side"] for c in rep["cases"]] == [1024, 4000]
+    for c in rep["cases"]:
+        assert c["recover_grid_ms"] > 0
+        for key in ("profiles", "candidates", "phase_scan", "score_terms_rest"):
+            assert key in c["a1_breakdown_ms"]
+
+
+def test_mem_budget_verdict_uses_os_peak_primary():
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import mem_budget
+
+    assert mem_budget.verdict({"vmhwm_delta_stage_a_mb": 77.0,
+                               "tracemalloc_peak_mb": 137.5}) == "PASS"
+    assert mem_budget.verdict({"vmhwm_delta_stage_a_mb": 85.0,
+                               "tracemalloc_peak_mb": 100.0}) == "FAIL"
+    assert mem_budget.verdict({"vmhwm_delta_stage_a_mb": 50.0,
+                               "tracemalloc_peak_mb": 160.0}) == "FAIL"
+
+
+def test_slider_debounce_is_150ms():
+    js = (ROOT / "gridlock" / "server" / "static" / "js" / "app.js").read_text(encoding="utf-8")
+    assert "state.previewTimer = setTimeout(requestPreview, 150)" in js

@@ -1,0 +1,179 @@
+{
+  "generated_for": "v0.2.5 Step 0 (m4_profile)",
+  "cases": [
+    {
+      "side": 1024,
+      "pitch": [
+        8.0,
+        8.0
+      ],
+      "grid": [
+        128,
+        128
+      ],
+      "recover_grid_ms": 1316.9,
+      "a1_breakdown_ms": {
+        "profiles": 161.3,
+        "candidates": 15.3,
+        "phase_scan": 665.9,
+        "dp_phase_inside_scan": 723.8,
+        "score_terms_rest": 474.4
+      },
+      "a1_calls": {
+        "_fft_peaks": 2,
+        "_autocorr_candidates": 2,
+        "_run_length_candidates": 2,
+        "_phase_scan": 22,
+        "_dp_phase": 166
+      },
+      "pipeline_timings_ms": {
+        "a0_ms": 14.6,
+        "a1_ms": 1296.4,
+        "a2_ms": 214.3,
+        "a3_ms": 20.1,
+        "a4_ms": 1198.5,
+        "a5_ms": 0.0
+      },
+      "pipeline_total_ms": 2744.3,
+      "cprofile_top": [
+        {
+          "func": "grid_recover.py:327(recover_grid)",
+          "calls": 1,
+          "cum_ms": 1639.0
+        },
+        {
+          "func": "grid_recover.py:498(score_axis)",
+          "calls": 2,
+          "cum_ms": 1476.0
+        },
+        {
+          "func": "grid_recover.py:404(score_candidate)",
+          "calls": 28,
+          "cum_ms": 1442.0
+        },
+        {
+          "func": "grid_recover.py:241(_dp_phase)",
+          "calls": 166,
+          "cum_ms": 928.0
+        },
+        {
+          "func": "grid_recover.py:302(_phase_scan)",
+          "calls": 22,
+          "cum_ms": 891.0
+        },
+        {
+          "func": "color_arr.py:18(rgb8_to_oklab_arr)",
+          "calls": 44,
+          "cum_ms": 365.0
+        },
+        {
+          "func": "grid_recover.py:34(_profiles)",
+          "calls": 1,
+          "cum_ms": 145.0
+        },
+        {
+          "func": "color_arr.py:8(srgb_to_linear_arr)",
+          "calls": 44,
+          "cum_ms": 128.0
+        },
+        {
+          "func": "fromnumeric.py:1236(argmin)",
+          "calls": 28568,
+          "cum_ms": 64.0
+        },
+        {
+          "func": "{built-in",
+          "calls": 57063,
+          "cum_ms": 61.0
+        }
+      ]
+    },
+    {
+      "side": 4000,
+      "pitch": [
+        50.0,
+        50.0
+      ],
+      "grid": [
+        80,
+        80
+      ],
+      "recover_grid_ms": 7328.7,
+      "a1_breakdown_ms": {
+        "profiles": 2622.9,
+        "candidates": 82.2,
+        "phase_scan": 1958.9,
+        "dp_phase_inside_scan": 1978.1,
+        "score_terms_rest": 2664.7
+      },
+      "a1_calls": {
+        "_fft_peaks": 2,
+        "_autocorr_candidates": 2,
+        "_run_length_candidates": 2,
+        "_phase_scan": 30,
+        "_dp_phase": 238
+      },
+      "pipeline_timings_ms": {
+        "a0_ms": 680.6,
+        "a1_ms": 7010.6,
+        "a2_ms": 1819.9,
+        "a3_ms": 42.3,
+        "a4_ms": 227.1,
+        "a5_ms": 0.0
+      },
+      "pipeline_total_ms": 9780.8,
+      "cprofile_top": [
+        {
+          "func": "grid_recover.py:327(recover_grid)",
+          "calls": 1,
+          "cum_ms": 7889.0
+        },
+        {
+          "func": "grid_recover.py:498(score_axis)",
+          "calls": 2,
+          "cum_ms": 4911.0
+        },
+        {
+          "func": "grid_recover.py:404(score_candidate)",
+          "calls": 36,
+          "cum_ms": 4862.0
+        },
+        {
+          "func": "grid_recover.py:34(_profiles)",
+          "calls": 1,
+          "cum_ms": 2885.0
+        },
+        {
+          "func": "color_arr.py:18(rgb8_to_oklab_arr)",
+          "calls": 99,
+          "cum_ms": 2879.0
+        },
+        {
+          "func": "grid_recover.py:241(_dp_phase)",
+          "calls": 238,
+          "cum_ms": 2440.0
+        },
+        {
+          "func": "grid_recover.py:302(_phase_scan)",
+          "calls": 30,
+          "cum_ms": 2373.0
+        },
+        {
+          "func": "color_arr.py:8(srgb_to_linear_arr)",
+          "calls": 99,
+          "cum_ms": 1194.0
+        },
+        {
+          "func": "{method",
+          "calls": 2165,
+          "cum_ms": 793.0
+        },
+        {
+          "func": "{method",
+          "calls": 1766,
+          "cum_ms": 726.0
+        }
+      ]
+    }
+  ]
+}

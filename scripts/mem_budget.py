@@ -63,12 +63,24 @@ def measure() -> dict:
         "vmhwm_after_stage_a_mb": round(after or 0, 1),
         "vmhwm_delta_stage_a_mb": round((after or 0) - (after_load or 0), 1),
         "budget_mb": 150,
+        "os_peak_budget_mb": 79.5,
         "timings": r.report.timings_ms,
     }
 
 
+def verdict(out: dict) -> str:
+    """v0.2.5: OS peak (VmHWM delta; Windows PeakWorkingSet) is the primary gate,
+    tracemalloc is the secondary one."""
+    peak = out.get("vmhwm_delta_stage_a_mb")
+    if peak is None:
+        # Windows: PeakWorkingSet would be filled by the caller; fall back to tracemalloc
+        return "PASS" if out["tracemalloc_peak_mb"] < 150 else "FAIL"
+    ok = peak <= out.get("os_peak_budget_mb", 79.5) and out["tracemalloc_peak_mb"] < 150
+    return "PASS" if ok else "FAIL"
+
+
 if __name__ == "__main__":
     out = measure()
-    out["status"] = "PASS" if out["tracemalloc_peak_mb"] < 150 else "FAIL"
+    out["status"] = verdict(out)
     Path(__file__).resolve().parents[1].joinpath("reports", "m1_memory_16mp.json").write_text(json.dumps(out, indent=2))
     print(json.dumps(out, indent=2))

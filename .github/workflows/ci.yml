@@ -25,6 +25,8 @@ jobs:
           pip install -e ".[web,app]" pytest httpx
       - name: Run tests
         run: python -m pytest -q
+      - name: Golden digest gate (0 diff)
+        run: python scripts/check_golden.py --check
       - name: Licence audit (0 copyleft)
         run: python scripts/check_licenses.py
 

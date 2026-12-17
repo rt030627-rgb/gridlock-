@@ -452,9 +452,11 @@
     }
   }
 
+  // v0.2.5: 150ms debounce on slider input (addendum §3) — the server re-renders
+  // A2..A5 only (grid_override skips A1), so a drag sends one request per pause.
   function schedulePreview() {
     clearTimeout(state.previewTimer);
-    state.previewTimer = setTimeout(requestPreview, 250);
+    state.previewTimer = setTimeout(requestPreview, 150);
   }
 
   // ---- protection mask (A-18) -------------------------------------------
