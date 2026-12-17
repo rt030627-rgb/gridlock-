@@ -24,17 +24,39 @@ def linear_to_srgb(c: float) -> float:
 
 # --- linear sRGB <-> OKLab ------------------------------------------------
 
+# v0.2.5 Step 2: single source of truth for the OKLab matrices. The scalar
+# functions here and the vectorised helpers in color_arr.py both read these
+# tuples, so a coefficient cannot drift between the two files.
+OKLAB_LMS_FROM_LINEAR = (
+    (0.4122214708, 0.5363325363, 0.0514459929),
+    (0.2119034982, 0.6806995451, 0.1073969566),
+    (0.0883024619, 0.2817188376, 0.6299787005),
+)
+OKLAB_LAB_FROM_LMS = (
+    (0.2104542553, 0.7936177850, -0.0040720468),
+    (1.9779984951, -2.4285922050, 0.4505937099),
+    (0.0259040371, 0.7827717662, -0.8086757660),
+)
+OKLAB_LMS_FROM_LAB = (
+    (1.0, 0.3963377774, 0.2158037573),
+    (1.0, -0.1055613458, -0.0638541728),
+    (1.0, -0.0894841775, -1.2914855480),
+)
+
+
 def linear_srgb_to_oklab(r: float, g: float, b: float) -> tuple[float, float, float]:
-    l = 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b
-    m = 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b
-    s = 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b
+    M1 = OKLAB_LMS_FROM_LINEAR
+    l = M1[0][0] * r + M1[0][1] * g + M1[0][2] * b
+    m = M1[1][0] * r + M1[1][1] * g + M1[1][2] * b
+    s = M1[2][0] * r + M1[2][1] * g + M1[2][2] * b
     l_ = _cbrt(l)
     m_ = _cbrt(m)
     s_ = _cbrt(s)
+    M2 = OKLAB_LAB_FROM_LMS
     return (
-        0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_,
-        1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_,
-        0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_,
+        M2[0][0] * l_ + M2[0][1] * m_ + M2[0][2] * s_,
+        M2[1][0] * l_ + M2[1][1] * m_ + M2[1][2] * s_,
+        M2[2][0] * l_ + M2[2][1] * m_ + M2[2][2] * s_,
     )
 
 

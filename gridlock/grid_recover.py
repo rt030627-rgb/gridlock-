@@ -241,8 +241,31 @@ def _band_limits(x0: float, i: int, k: float, W: int, delta_max: float) -> tuple
 def _dp_phase(
     P: np.ndarray, W: int, k: float, x0: float, w_e: float, w_w: float,
     lambda_cell: float, band_factor: float = 0.5, band_min: float = 4.0,
+    cache: dict | None = None,
 ) -> tuple[float, int, list[int]]:
-    """Solve the integer-boundary DP for a given phase; returns (total_cost+λn, n, boundaries)."""
+    """Solve the integer-boundary DP for a given phase; returns (total_cost+λn, n, boundaries).
+
+    v0.2.5 Step 2: `cache` (per recover_grid call) memoises (W, k, x0) — the coarse
+    screen, the refine scan and the ±0.25 refinements evaluate the same phase twice
+    in ~60% of calls; the result is a pure function of those keys.
+    """
+    if cache is not None:
+        # id(P) disambiguates the x profile (Pn_x) from the y profile (Pn_y): a
+        # square image has the same W on both axes, so (W, k, x0) alone collides.
+        ck = (id(P), W, k, x0)
+        hit = cache.get(ck)
+        if hit is not None:
+            return hit
+    out = _dp_phase_uncached(P, W, k, x0, w_e, w_w, lambda_cell, band_factor, band_min)
+    if cache is not None:
+        cache[ck] = out
+    return out
+
+
+def _dp_phase_uncached(
+    P: np.ndarray, W: int, k: float, x0: float, w_e: float, w_w: float,
+    lambda_cell: float, band_factor: float = 0.5, band_min: float = 4.0,
+) -> tuple[float, int, list[int]]:
     n = int(math.ceil((W - x0) / k))
     if n < 1:
         return (float("inf"), 0, [])
@@ -301,7 +324,7 @@ def _dp_phase(
 
 def _phase_scan(
     P: np.ndarray, W: int, k: float, w_e: float, w_w: float, lambda_cell: float,
-    step: float = 0.25,
+    step: float = 0.25, cache: dict | None = None,
 ) -> tuple[float, float, int, list[int]]:
     """Scan x0 in (-k, 0] at `step` px (default 0.25); (best_cost, best_x0, n, boundaries)."""
     best_cost = float("inf")
@@ -317,7 +340,7 @@ def _phase_scan(
         if key in seen:
             cost, n, b = seen[key]
         else:
-            cost, n, b = _dp_phase(P, W, k, x0, w_e, w_w, lambda_cell)
+            cost, n, b = _dp_phase(P, W, k, x0, w_e, w_w, lambda_cell, cache=cache)
             seen[key] = (cost, n, b)
         if cost < best_cost:
             best_cost, best_x0, best_n, best_b = cost, x0, n, b
@@ -353,6 +376,8 @@ def recover_grid(
 
     Pn_x = _normalise(P_x, R_x, h_fg)
     Pn_y = _normalise(P_y, R_y, w_fg)
+    # v0.2.5 Step 2: one DP memo for the whole recover_grid call (exact (W,k,x0) key)
+    dp_cache: dict = {}
 
     def candidates_for(profile: np.ndarray, rgba_axis: int, length: int) -> list[int]:
         # A-08: per-detector quota (FFT 4 / autocorrelation 4 / run-length 4) so no
@@ -402,14 +427,17 @@ def recover_grid(
     cand_y = candidates_for(Pn_y, 0, h)
 
     def score_candidate(k: float, axis: int, P: np.ndarray, length: int, step: float = 0.25,
-                        rows_max: int = 256, x0_fixed: float | None = None):
+                        rows_max: int = 256, x0_fixed: float | None = None,
+                        lab_cache: dict | None = None):
         """4-term candidate score (§5.1): boundary energy ratio, within-segment purity,
         round-trip deltaE, and a complexity penalty for cell count."""
         if x0_fixed is not None:
-            c0, n, bnds = _dp_phase(P, length, float(k), x0_fixed, w_e, w_w, lambda_cell)
+            c0, n, bnds = _dp_phase(P, length, float(k), x0_fixed, w_e, w_w, lambda_cell,
+                                    cache=dp_cache)
             cost, x0 = c0, x0_fixed
         else:
-            cost, x0, n, bnds = _phase_scan(P, length, float(k), w_e, w_w, lambda_cell, step=step)
+            cost, x0, n, bnds = _phase_scan(P, length, float(k), w_e, w_w, lambda_cell,
+                                            step=step, cache=dp_cache)
         edges = sorted({int(e) for e in bnds if 1 <= int(e) < length})
 
         # term 1: comb contrast (A-08) — boundary energy vs cell-centre energy.
@@ -441,14 +469,24 @@ def recover_grid(
 
         # term 2/3: purity along the axis. Only the sampled rows are converted to
         # OKLab, so the candidate score never holds a whole-image float64 array.
-        if axis == 1:
+        # v0.2.5 (Step 2): the sampled-rows OKLab conversion does not depend on the
+        # candidate, so score_axis passes a cache and every candidate after the
+        # first reuses it (removes ~40 repeated conversions per axis).
+        ck = (axis, rows_max)
+        if lab_cache is not None and ck in lab_cache:
+            lab_a, fg_a = lab_cache[ck]
+        elif axis == 1:
             row_idx = np.arange(0, rgba.shape[0], max(1, int(np.ceil(rgba.shape[0] / rows_max))))
             lab_a = rgb8_to_oklab_arr(rgba[row_idx, :, :3])
             fg_a = fg[row_idx]
+            if lab_cache is not None:
+                lab_cache[ck] = (lab_a, fg_a)
         else:
             col_idx = np.arange(0, rgba.shape[1], max(1, int(np.ceil(rgba.shape[1] / rows_max))))
             lab_a = np.transpose(rgb8_to_oklab_arr(rgba[:, col_idx, :3]), (1, 0, 2))
             fg_a = fg[:, col_idx].T
+            if lab_cache is not None:
+                lab_cache[ck] = (lab_a, fg_a)
         cuts = np.array([0] + edges + [length], dtype=int)
         if len(cuts) < 2:
             term2 = 0.0
@@ -496,21 +534,27 @@ def recover_grid(
         return float(P[edges].sum()) / tot
 
     def score_axis(cands: list[int], P: np.ndarray, length: int, axis: int):
+        # v0.2.5 (Step 2): sampled-row OKLab cache per rows_max (one axis at a time)
+        lab_cache: dict = {}
         # 1) screen: coarse phase step + few sample rows, full 4-term score
         coarse = []
         for k in cands:
             t1, t2, t3, t4, x0, n, bnds = score_candidate(
                 float(k), axis, P, length,
-                step=max(0.5, float(k) / 8.0), rows_max=32)
+                step=max(0.5, float(k) / 8.0), rows_max=32, lab_cache=lab_cache)
             coarse.append((t1 + t2 + t3 + t4, float(k)))
         coarse.sort(key=lambda t: (-t[0], t[1]))
         # 2) refine the top 3: 0.5px full scan then 0.25px in a ±0.5 window around the
-        # best phase (same 0.25px final resolution, about half the DP calls)
+        # best phase (same 0.25px final resolution, about half the DP calls).
+        # (v0.2.5 Step 2: a coarse-gap early exit was measured on the calibration set
+        # but rejected — it changed the digest on corrupt/phase_offset, and the golden
+        # 0-diff rule outranks the small saving; all coarse gaps were <= 0.063.)
         scored = []
         for _, k in coarse[:3]:
             kf = float(k)
             h = max(0.5, kf / 8.0)
-            t1, t2, t3, t4, x0, n, bnds = score_candidate(kf, axis, P, length, step=h, rows_max=128)
+            t1, t2, t3, t4, x0, n, bnds = score_candidate(kf, axis, P, length, step=h, rows_max=128,
+                                                          lab_cache=lab_cache)
             base = t1 + t2 + t3 + t4
             cx0 = x0
             for dx in (-0.25, 0.25):
@@ -518,7 +562,7 @@ def recover_grid(
                 if c > 0:
                     continue
                 r1, r2, r3, r4, rx0, rn, rb = score_candidate(kf, axis, P, length, step=0.25, rows_max=128,
-                                                               x0_fixed=c)
+                                                               x0_fixed=c, lab_cache=lab_cache)
                 if r1 + r2 + r3 + r4 > base:
                     base, x0, n, bnds = r1 + r2 + r3 + r4, rx0, rn, rb
             scored.append([base, kf, x0, n, bnds])

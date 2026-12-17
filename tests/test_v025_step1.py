@@ -176,3 +176,52 @@ def test_mem_budget_verdict_uses_os_peak_primary():
 def test_slider_debounce_is_150ms():
     js = (ROOT / "gridlock" / "server" / "static" / "js" / "app.js").read_text(encoding="utf-8")
     assert "state.previewTimer = setTimeout(requestPreview, 150)" in js
+
+
+def test_rgba_cache_keeps_one_project(tmp_path):
+    """v0.2.5 Step 2: LRU(1) source RGBA cache in studio."""
+    from PIL import Image
+
+    from gridlock.server.studio import clear_rgba_cache, load_rgba_cached
+
+    class _Store:
+        pass
+
+    st = _Store()
+    p1 = tmp_path / "a.png"
+    p2 = tmp_path / "b.png"
+    Image.new("RGB", (8, 8), (255, 0, 0)).save(p1)
+    Image.new("RGB", (4, 4), (0, 255, 0)).save(p2)
+    clear_rgba_cache()
+    a = load_rgba_cached(st, "p1", p1)
+    assert load_rgba_cached(st, "p1", p1) is a  # same object on cache hit
+    b = load_rgba_cached(st, "p2", p2)
+    assert b.shape == (4, 4, 4)
+    c = load_rgba_cached(st, "p1", p1)
+    assert c is not a  # cache holds only the most recent project
+    clear_rgba_cache()
+
+
+def test_oklab_arr_matches_scalar_bitwise():
+    import numpy as np
+
+    from gridlock.color_arr import rgb8_to_oklab_arr
+    from gridlock.color_space import srgb8_to_oklab
+
+    a = np.random.default_rng(5).integers(0, 256, (40, 3), dtype=np.uint8)
+    arr = rgb8_to_oklab_arr(a)
+    scal = np.array([srgb8_to_oklab(tuple(int(v) for v in row)) for row in a])
+    assert np.max(np.abs(arr - scal)) < 1e-12
+
+
+def test_legacy_paths_removed():
+    """v0.2.5 Step 2 legacy cleanup: studio zero-grid branch and stage_b None path."""
+    import numpy as np
+    import pytest as _pt
+
+    from gridlock.stage_b import correct_height
+
+    src = (ROOT / "gridlock" / "server" / "studio.py").read_text(encoding="utf-8")
+    assert "legacy behaviour" not in src
+    with _pt.raises(ValueError):
+        correct_height(np.zeros((4, 4), dtype=np.uint8), 8, ["#000000"])

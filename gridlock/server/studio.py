@@ -46,6 +46,33 @@ def _b64(data: bytes) -> str:
     return base64.b64encode(data).decode("ascii")
 
 
+# --- source RGBA cache with LRU cap of 1 project (v0.2.5 Step 2) --------------
+
+_RGBA_CACHE: dict[str, Any] = {"key": None, "rgba": None}
+
+
+def load_rgba_cached(store, pid: str, path) -> np.ndarray:
+    """Keep at most one project's decoded RGBA in memory (LRU of 1).
+
+    The studio previews the same image repeatedly (slider moves) and the stage
+    stores RGBA only on disk; a single-entry cache removes the per-preview decode
+    while capping RSS growth to one source image regardless of project count.
+    """
+    st = path.stat()
+    key = (pid, str(path), st.st_mtime_ns, st.st_size)
+    if _RGBA_CACHE["key"] == key:
+        return _RGBA_CACHE["rgba"]
+    rgba = load_rgba(path)
+    _RGBA_CACHE["key"] = key
+    _RGBA_CACHE["rgba"] = rgba
+    return rgba
+
+
+def clear_rgba_cache() -> None:
+    _RGBA_CACHE["key"] = None
+    _RGBA_CACHE["rgba"] = None
+
+
 # --- A0 cache (A0 is the slowest step: flood fill + ring strip) ---------------
 
 def _a0_paths(store, pid: str):
@@ -253,13 +280,10 @@ def handle_preview(store, pid: str, body: dict[str, Any]) -> dict[str, Any]:
     state = store.load_stage_a(pid)
     src = store.source_image_path(pid)
     if state is None or src is None:
-        # legacy behaviour: no image uploaded yet -> zero grid (kept for old tests)
-        n = int(body.get("size", 8))
-        idx = np.zeros((n, n), dtype=np.uint8)
-        return {"revision": int(store.read_meta(pid).get("revision", 1)),
-                "preview": idx.tolist(), "palette_hex": store.load_palette(pid)}
+        # v0.2.5 Step 2: the legacy zero-grid preview (no image uploaded) was removed.
+        raise InputError("E_NO_IMAGE", "no image uploaded")
 
-    rgba = load_rgba(src)
+    rgba = load_rgba_cached(store, pid, src)
     a0 = get_a0(store, pid, rgba)
 
     cand = state.get("candidates") or []

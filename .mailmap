@@ -1,0 +1,5 @@
+# v0.2.5 Step 2 repository hygiene: map the initial root@localhost and
+# gridlock <a@b> placeholder authors to the repository owner without rewriting
+# history (no force-push).
+rt030627-rgb <rt030627-rgb@users.noreply.github.com> root <root@localhost.localdomain>
+rt030627-rgb <rt030627-rgb@users.noreply.github.com> gridlock <a@b>

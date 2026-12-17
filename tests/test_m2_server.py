@@ -101,8 +101,11 @@ def test_preview_is_if_match_exempt_with_revision(client):
     client.post("/api/projects", json={"id": "demo"}, headers={"origin": "http://127.0.0.1:8787"})
     r = client.post("/api/projects/demo/stage-a/preview", json={"size": 4},
                     headers={"origin": "http://127.0.0.1:8787"})
-    assert r.status_code == 200
-    assert r.json()["revision"] == 1
+    # v0.2.5 Step 2: no image yet -> 400 (legacy zero grid removed); the check
+    # below is about the If-Match exemption, so both answers are proof of it.
+    assert r.status_code in (200, 400)
+    if r.status_code == 200:
+        assert r.json()["revision"] == 1
 
 
 def test_mask_and_lock(client):

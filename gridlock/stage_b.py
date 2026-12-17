@@ -335,41 +335,35 @@ def correct_height(
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Height correction loop (§7.2, up to 2 passes); returns (final idx, log).
 
-    With ``frames_raw`` the loop follows §7.2 for real: A0 foreground -> premultiplied
-    BOX/NEAREST scale -> alpha>=13 un-premultiply -> bottom-center placement -> Stage A
-    re-run with the palette locked. Without it (legacy callers) the logical index is
-    resampled with nearest rows as before.
+    The loop follows §7.2: A0 foreground -> premultiplied BOX/NEAREST scale ->
+    alpha>=13 un-premultiply -> bottom-center placement -> Stage A re-run with the
+    palette locked. v0.2.5 Step 2: the legacy logical-nearest fallback (no source
+    RGBA) was removed; ``frames_raw`` is required.
     """
-    log: dict[str, Any] = {"attempts": [], "mode": "rgba" if frames_raw is not None else "logical_nearest"}
+    if frames_raw is None:
+        raise ValueError("correct_height requires frames_raw (v0.2.5 removed the legacy path)")
+    log: dict[str, Any] = {"attempts": [], "mode": "rgba"}
     cur = frame_idx
     palette_rgb: list[tuple[int, int, int]] = []
     for hx in palette_hex:
         hx = hx.lstrip("#")
         if len(hx) == 6:
             palette_rgb.append((int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16)))
-    raw = None
-    if frames_raw is not None:
-        raw = frames_raw[0] if isinstance(frames_raw, list) else frames_raw
+    raw = frames_raw[0] if isinstance(frames_raw, list) else frames_raw
     for it in range(max_iters):
         hgt = _height(cur)
         log["attempts"].append({"iter": it, "height": hgt, "ref": ref_height})
         if abs(hgt - ref_height) <= tol:
             log["ok"] = True
             return cur, log
-        if raw is not None and palette_rgb:
-            nxt, step_log = _rgba_height_loop_step(raw, ref_height, palette_rgb)
-            log["attempts"][-1].update(step_log)
-            if nxt is None:
-                break
-            cur = nxt
-        elif raw is not None and not palette_rgb:
+        if not palette_rgb:
             log["attempts"][-1]["error"] = "no_palette_for_lock"
             break
-        else:
-            scale = ref_height / max(1, hgt)
-            new_h = max(1, int(round(cur.shape[0] * scale)))
-            ys = np.floor(np.arange(new_h) / scale).astype(int).clip(0, cur.shape[0] - 1)
-            cur = cur[ys]
+        nxt, step_log = _rgba_height_loop_step(raw, ref_height, palette_rgb)
+        log["attempts"][-1].update(step_log)
+        if nxt is None:
+            break
+        cur = nxt
     log["ok"] = abs(_height(cur) - ref_height) <= tol
     return cur, log
 

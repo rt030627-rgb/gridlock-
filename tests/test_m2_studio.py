@@ -112,12 +112,12 @@ def test_upload_raw_body_and_reject_bad_data(client):
     assert client.get("/api/projects/raw/stage-a").json()["size"] == before
 
 
-def test_legacy_preview_without_image_returns_zero_grid(client):
+def test_preview_without_image_is_rejected(client):
+    # v0.2.5 Step 2: the legacy zero-grid preview was removed -> explicit 400.
     _login(client)
     client.post("/api/projects", json={"id": "demo"}, headers=ORIGIN)
     r = client.post("/api/projects/demo/stage-a/preview", json={"size": 4}, headers=ORIGIN)
-    assert r.status_code == 200
-    assert r.json()["preview"] == [[0] * 4 for _ in range(4)]
+    assert r.status_code == 400
 
 
 def test_get_without_origin_allowed_but_bad_origin_rejected(client):

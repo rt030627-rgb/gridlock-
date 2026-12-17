@@ -122,10 +122,15 @@ def test_un_premultiply_floor():
 
 
 def test_correct_height_runs():
+    # v0.2.5 Step 2: the legacy logical-nearest path is gone; frames_raw is required.
     f = _frame()  # height 8
-    out, log = correct_height(f, 16, ["#000000"], max_iters=2)
+    raw = np.zeros((16, 16, 4), dtype=np.uint8)
+    raw[4:12, 4:12] = (255, 0, 0, 255)
+    out, log = correct_height(f, 16, ["#000000", "#FF0000"], max_iters=1, frames_raw=raw)
     assert log["attempts"][0]["height"] == 8
-    assert out.shape[0] >= f.shape[0]
+    assert log["mode"] == "rgba"
+    with pytest.raises(ValueError):
+        correct_height(f, 16, ["#000000"], max_iters=2)
 
 
 # --- packer ------------------------------------------------------------------

@@ -224,8 +224,9 @@ def _strip_blend_ring(rgba: np.ndarray, fg: np.ndarray, tau_bg: float = 0.06) ->
     A ring pixel 4-adjacent to background that is a near-exact OKLab blend between the
     background colour and its interior foreground neighbour (t in [0.08, 0.92],
     residual <= 0.05) is a resampling/JPEG edge artifact, not a subject cell.
-    Only the ring pixels are converted to OKLab so 16MP inputs stay inside the memory
-    budget (no full-frame float64 array).
+    v0.2.5 Step 2: the ring test is evaluated for all ring pixels at once with
+    vectorised OKLab math (the per-pixel Python loop was the A0 bottleneck); the
+    arithmetic is the same float64 expressions, so the accepted pixels are identical.
     """
     from .color_space import srgb8_to_oklab
 
@@ -243,32 +244,57 @@ def _strip_blend_ring(rgba: np.ndarray, fg: np.ndarray, tau_bg: float = 0.06) ->
     inner[:, 1:] &= fg[:, :-1]
     inner[:, :-1] &= fg[:, 1:]
     out = fg.copy()
-    ys, xs = np.nonzero(fg & ~inner)
-    for y, x in zip(ys.tolist(), xs.tolist()):
-        if not ((y > 0 and bg_mask[y - 1, x]) or (y < h - 1 and bg_mask[y + 1, x])
-                or (x > 0 and bg_mask[y, x - 1]) or (x < w - 1 and bg_mask[y, x + 1])):
-            continue
-        nb = []
-        for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-            ny, nx = y + dy, x + dx
-            if 0 <= ny < h and 0 <= nx < w and inner[ny, nx]:
-                c = rgba[ny, nx, :3]
-                nb.append(srgb8_to_oklab((float(c[0]), float(c[1]), float(c[2]))))
-        if not nb:
-            continue
-        c_in = np.mean(np.array(nb, dtype=np.float64), axis=0)
-        v = c_in - c_bg
-        nv = float(np.dot(v, v))
-        if nv < 1e-6:
-            continue
-        c = rgba[y, x, :3]
-        p = np.array(srgb8_to_oklab((float(c[0]), float(c[1]), float(c[2]))), dtype=np.float64)
-        t = float(np.dot(p - c_bg, v) / nv)
-        if t < 0.08 or t > 0.92:
-            continue
-        resid = float(np.linalg.norm(p - (c_bg + t * v)))
-        if resid <= 0.05:
-            out[y, x] = False
+
+    ring = fg & ~inner
+    if not ring.any():
+        return out
+    # ring pixel is adjacent to background? (bounds-checked shifts)
+    bg_adj = np.zeros_like(ring)
+    bg_adj[1:, :] |= bg_mask[:-1, :]
+    bg_adj[:-1, :] |= bg_mask[1:, :]
+    bg_adj[:, 1:] |= bg_mask[:, :-1]
+    bg_adj[:, :-1] |= bg_mask[:, 1:]
+    sel = ring & bg_adj
+    ys, xs = np.nonzero(sel)
+    if ys.size == 0:
+        return out
+
+    # interior 4-neighbours of the selected pixels (valid mask + RGB)
+    nb_ok = np.zeros((ys.size, 4), dtype=bool)
+    for j, (dy, dx) in enumerate(((-1, 0), (1, 0), (0, -1), (0, 1))):
+        ny = ys + dy
+        nx = xs + dx
+        ok = (ny >= 0) & (ny < h) & (nx >= 0) & (nx < w)
+        ok_idx = np.nonzero(ok)[0]
+        nb_ok[ok_idx, j] = inner[ny[ok_idx], nx[ok_idx]]
+    any_nb = nb_ok.any(axis=1)
+    if not any_nb.any():
+        return out
+
+    # OKLab for all 4-neighbour pixels of the candidate ring pixels (vectorised)
+    from .color_arr import rgb8_to_oklab_arr
+    nyi = np.clip(ys[:, None] + np.array([-1, 1, 0, 0])[None, :], 0, h - 1)
+    nxi = np.clip(xs[:, None] + np.array([0, 0, -1, 1])[None, :], 0, w - 1)
+    nb_rgb = rgba[nyi, nxi, :3].astype(np.float64)  # (M, 4, 3)
+    # OKLab of those pixels via the array helper (uint8 path)
+    all_lab = rgb8_to_oklab_arr(nb_rgb.astype(np.uint8).reshape(-1, 3)).reshape(-1, 4, 3)
+
+    cnt = nb_ok.sum(axis=1).astype(np.float64)
+    c_in = np.where(nb_ok[:, :, None], all_lab, 0.0).sum(axis=1) / np.maximum(cnt, 1.0)[:, None]
+    v = c_in - c_bg[None, :]
+    nv = (v * v).sum(axis=1)
+    valid = any_nb & (nv >= 1e-6)
+    if not valid.any():
+        return out
+    ys, xs = ys[valid], xs[valid]
+    v, nv = v[valid], nv[valid]
+    p_rgb = rgba[ys, xs, :3]
+    p_lab = rgb8_to_oklab_arr(p_rgb)
+    dp = p_lab - c_bg[None, :]
+    t = (dp * v).sum(axis=1) / nv
+    resid = np.sqrt(((p_lab - (c_bg[None, :] + t[:, None] * v)) ** 2).sum(axis=1))
+    hit = (t >= 0.08) & (t <= 0.92) & (resid <= 0.05)
+    out[ys[hit], xs[hit]] = False
     return out
 
 
