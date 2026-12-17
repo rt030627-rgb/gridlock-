@@ -68,6 +68,9 @@ with the release notes.
 - **Game-ready exports** — Indexed PNG (`IHDR` colour type 3 + `tRNS`), GIMP/Aseprite `.gpl`, Aseprite JSON, or a `.zip` bundle of all three. Studio export offers 1× / 4× / 8× nearest upscaling (the default 1× is unchanged).
 - **Stage B consistency gates** — 8 sprite-sheet gates (palette, alpha, height drift, ground align, centre drift, width drift, outline, flicker/loop seam), height correction, packer, multi-sheet split.
 - **Local-only desktop studio** — a 3-pane vanilla-JS studio (candidates, split compare, palette editing, mask brush, undo/redo, zoom/pan) served on `127.0.0.1` with a one-time `#token=` session exchange.
+- **v0.3.0 — manual grid override** — `gridlock snap --pitch K|KX,KY` or `--grid WxH` (and the studio manual grid form) skips the candidate search and runs only the phase scan; an `ambiguous` banner appears when the grid is uncertain.
+- **v0.3.0 — folder batch CLI** — `gridlock batch <in> -o <out>` streams one image at a time, preserves relative sub-paths with `--recursive`, skips existing outputs unless `--overwrite`, supports `--palette-lock` / `--palette-file` and `--scale 1|4|8`, and writes a JSON report.
+- **v0.3.0 — multi-frame sheet studio** — drop 2+ images for a filmstrip, apply an atomic all-or-nothing palette lock to every frame (progress + cancel), and export a `sheet.png` + `sheet.json` + `palette.gpl` ZIP whose pixel coordinates scale together.
 - **No copyleft dependencies** — only Pillow and numpy in the core closure (MIT/BSD/Apache only); `check_licenses.py` audits the full closure.
 
 ## Benchmarks
@@ -80,7 +83,7 @@ with the release notes.
 | 16 MP elapsed | **12.9 s** |
 | phase_preview p95 | **29.43 ms** (budget 50 ms) |
 | Stage A 1024 px | **942.2 ms** (budget 2000 ms) |
-| Tests | **149 passed** |
+| Tests | **190 passed** |
 | Dependency licence audit | **0 copyleft** |
 | Packaged app smoke test | `--smoke-test` (static → exchange → Stage A → PNG export) |
 
@@ -99,7 +102,10 @@ Remaining weak spots (documented, not tuned on the evaluation set): bicubic 37.5
 | `gridlock/stage_b.py` | Mode A-Sheet, 8 gates, height correction, packer, Aseprite JSON |
 | `gridlock/server/` | FastAPI local studio: upload, live preview, exports, security (allow-list · `#token` exchange · If-Match · Origin), native save bridge (`bridge.py`), packaged smoke test (`smoke.py`) |
 | `packaging/` | Desktop app entry point, PyInstaller spec, icon generator, release constraints |
-| `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `serve` / `app`, exit codes 0/2/3/4/5 |
+| `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `serve` / `app`, exit codes 0/2/3/4/5 |
+| `gridlock/batch.py` | v0.3.0 folder batch: relpath-preserving, skip/overwrite, palette lock, per-file error isolation |
+| `gridlock/server/sheet.py` | v0.3.0 multi-frame sheet: frame index, atomic palette-lock job, scaled sheet ZIP export |
+| `scripts/eval_real.py` | v0.3.0 Gate A3 observation harness (`split=real`, observation only) |
 
 ## Development
 
@@ -128,7 +134,8 @@ GitHub's `macos-15` (Apple Silicon) runner as a best-effort job.
 
 ## Roadmap & Support
 
-- **Done:** M0 baseline · M1 Stage A (Gate A1 100%, Gate A2 87.5%) · M2 local server security + perf budget · M3 Stage B + exporter · Desktop Studio (A-17) · v0.1.5 studio stabilization · v0.2.0 standalone `.exe` / `.app` packaging + automated release pipeline (A-19) · v0.2.5 A1/A0 vectorization, conditional noise denoise, studio stress test.
-- **Planned:** ComfyUI custom node · batch sprite-sheet UI.
+- **Done:** M0 baseline · M1 Stage A (Gate A1 100%, Gate A2 87.5%) · M2 local server security + perf budget · M3 Stage B + exporter · Desktop Studio (A-17) · v0.1.5 studio stabilization · v0.2.0 standalone `.exe` / `.app` packaging + automated release pipeline (A-19) · v0.2.5 A1/A0 vectorization, conditional noise denoise, studio stress test · v0.3.0 manual grid override, folder batch CLI, multi-frame sheet studio + atomic palette lock, Gate A3 observation harness.
+- **Not adopted (v0.3.0 Stretch):** second-derivative boundary signal — improved `bilinear` (0.5→0.75 at w2=0.2) but regressed `bicubic` (0.375→0.25), so it was rejected per the "no category regression" rule (calibration split only).
+- **Planned:** ComfyUI custom node.
 
 *Want updates? Star or sponsor the project.*

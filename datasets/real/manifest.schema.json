@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "gridlock/datasets/real/manifest.schema.json",
+  "title": "GridLock Gate A3 real-image observation manifest",
+  "description": "Local manifest for scripts/eval_real.py. Observation only during v0.3.0: never tune parameters on this set. Images referenced here must NOT be committed (datasets/real/ is gitignored except this schema and the synthetic example).",
+  "type": "object",
+  "required": ["images"],
+  "properties": {
+    "version": {"type": "string", "const": "1"},
+    "note": {"type": "string", "description": "free-form note about where the images came from"},
+    "images": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["file", "cols", "rows"],
+        "properties": {
+          "file": {"type": "string", "description": "path relative to the manifest directory"},
+          "source": {"type": "string", "description": "provenance memo (URL, licence, author)"},
+          "cols": {"type": "integer", "minimum": 1, "maximum": 1024, "description": "true logical width in cells"},
+          "rows": {"type": "integer", "minimum": 1, "maximum": 1024, "description": "true logical height in cells"},
+          "bg_mode": {
+            "type": "string",
+            "enum": ["alpha", "checker", "solid", "needs_hitl", "unknown"],
+            "description": "optional expected background mode (observed / reported, not scored)"
+          },
+          "note": {"type": "string"}
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

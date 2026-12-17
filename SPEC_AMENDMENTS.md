@@ -196,3 +196,10 @@ v0.8/v0.9 스펙 문서는 개정하지 않는다. 아래는 구현·실측 근�
 - **시트 Export ZIP**: `sheet.png`(pack_frames 배치 + 1px extrude, NEAREST `scale` 배 확대) + `sheet.json`(Aseprite 배열: `frames[].frame`, `spriteSourceSize`, `sourceSize`, `meta.size`, `meta.slices[].bounds` 모두 **동일 `scale` 배수**) + `palette.gpl`. `meta.scale` 기록. 팔레트 편집본이 있으면 우선 적용(nearest OKLab remap).
 - **UI**: 2장 이상일 때 하단 필름스트립(번호·썸네일·클릭 전환·삭제), 우측 `팔레트 락 (전 프레임 적용)` + 진행 바/취소, `Sheet ZIP` 버튼(현재 배율). 파일 선택·드롭 다중 지원, 단일 이미지 워크플로(1장)는 기존과 동일.
 - **검증**: `pytest -q` **183 passed**(신규 11+1), 골든 168 0 diff, 0 copyleft, 헤드리스 Chromium 으로 3장 드롭→필름스트립→프레임 전환→락 완료→시트 export@4x 200 확인. 12프레임 락 잡 RSS 증가 <20MB.
+
+## v0.3.0 Step 4 · Gate A3 관측 하네스 · Stretch 실험 · v0.3.0
+
+- **`scripts/eval_real.py`** (신규): `datasets/real/manifest.json`(스키마 `datasets/real/manifest.schema.json`)을 읽어 이미지별 `grid_exact`(cols/rows ∈ {정답, 정답+1}), `ambiguous`, 처리 시간을 JSON 리포트로 출력. `--make-example` 은 합성 예시 1건을 만듭니다. **관측 전용** — 튜닝에 쓰지 않습니다. `datasets/real/*` 는 gitignore(스키마·예시 manifest만 추적).
+- **Stretch 실험(2차 도함수 경계 보조 신호)**: `scripts/calib_exp2.py`, **calibration 전용** — 결과 `reports/calib_exp2_result.json`. `d2_0.2`: bilinear 0.5→0.75 이지만 bicubic 0.375→0.25 하락; `d2_0.5`: bicubic 0.375→0.5 이지만 scale_odd 0.5→0.375·bilinear 0.625. **타 카테고리 하락 0건 조건 위반 → 미채택**, 엔진 불변(골든 0 diff), evaluation 세트는 미측정.
+- **버전 `0.3.0` 통일**: pyproject / `gridlock/__init__.py` / `packaging/gridlock.spec` CFBundle / release.yml 기본값. README·README.ko 에 v0.3.0 기능·미채택 사유·테스트 수 갱신.
+- 검증: `pytest -q` 전체, `check_golden.py --check` 168 0 diff, `check_licenses.py` 0 copyleft, `check_version.py` OK.

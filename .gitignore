@@ -5,3 +5,8 @@ dist/
 build/
 *.egg-info/
 .gridlock/
+
+# v0.3.0: Gate A3 real-image inputs are local-only (schema + synthetic example are tracked)
+datasets/real/*
+!datasets/real/manifest.schema.json
+!datasets/real/manifest.example.json

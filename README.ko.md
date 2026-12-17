@@ -57,6 +57,9 @@ gridlock snap input.jpg -o output.png   # 0토큰 CLI
 - **게임용 내보내기** — Indexed PNG(`IHDR` 컬러 타입 3 + `tRNS`), GIMP/Aseprite `.gpl`, Aseprite JSON, 또는 셋을 묶은 `.zip`. 스튜디오 내보내기는 1× / 4× / 8× 확대(NEAREST)를 지원합니다(기본 1× 그대로).
 - **Stage B 일관성 게이트** — 스프라이트 시트 게이트 8종(팔레트·알파·높이 드리프트·지면 정렬·중심 드리프트·폭 드리프트·아웃라인·플리커/루프 이음), 신장 보정, 패커, 멀티 시트 분할.
 - **로컬 전용 데스크톱 스튜디오** — 3단 바닐라 JS 스튜디오(후보·분할 비교·팔레트 편집·마스크 브러시·Undo/Redo·줌/팬). `127.0.0.1`에만 열리고 일회용 `#token=` 세션 교환을 씁니다.
+- **v0.3.0 — 격자 직접 입력** — `gridlock snap --pitch K|KX,KY` 또는 `--grid WxH`(스튜디오 직접 입력 폼 포함)로 후보 탐색을 건너뛰고 위상 탐색만 실행합니다. 격자가 불확실하면 `ambiguous` 배너가 뜹니다.
+- **v0.3.0 — 폴더 배치 CLI** — `gridlock batch <in> -o <out>`은 한 장씩 스트리밍 처리, `--recursive`로 상대 하위 경로 보존, 기존 출력은 기본 건너뜀(`--overwrite` 시 덮어쓰기), `--palette-lock` / `--palette-file`, `--scale 1|4|8`, JSON 리포트를 지원합니다.
+- **v0.3.0 — 다중 프레임 시트 스튜디오** — 이미지 2장 이상을 드롭하면 필름스트립이 뜨고, 전 프레임 원자적 팔레트 락(진행률·취소)과 `sheet.png`·`sheet.json`·`palette.gpl`을 묶은 ZIP(좌표까지 같은 배율로 확대)을 내보냅니다.
 - **카피레프트 의존성 0개** — 코어 의존성은 Pillow·numpy뿐(MIT/BSD/Apache만), `check_licenses.py`가 전체 의존성 클로저를 감사합니다.
 
 ## 벤치마크
@@ -69,7 +72,7 @@ gridlock snap input.jpg -o output.png   # 0토큰 CLI
 | 16MP 처리 시간 | **12.9 s** |
 | phase_preview p95 | **29.43 ms** (예산 50 ms) |
 | Stage A 1024px | **942.2 ms** (예산 2000 ms) |
-| 테스트 | **149 passed** |
+| 테스트 | **190 passed** |
 | 의존성 라이선스 감사 | **0 copyleft** |
 | 패키지 앱 스모크 테스트 | `--smoke-test` (정적 → 세션 교환 → Stage A → PNG 내보내기) |
 
@@ -88,7 +91,10 @@ gridlock snap input.jpg -o output.png   # 0토큰 CLI
 | `gridlock/stage_b.py` | Mode A-Sheet, 게이트 8종, 신장 보정, 패커, Aseprite JSON |
 | `gridlock/server/` | FastAPI 로컬 스튜디오: 업로드, 라이브 프리뷰, 내보내기, 보안(허용목록·`#token` 교환·If-Match·Origin), 네이티브 저장 브리지(`bridge.py`), 패키지 스모크 테스트(`smoke.py`) |
 | `packaging/` | 데스크톱 앱 진입점, PyInstaller 스펙, 아이콘 생성기, 릴리스 제약 파일 |
-| `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `serve` / `app`, 종료 코드 0/2/3/4/5 |
+| `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `serve` / `app`, 종료 코드 0/2/3/4/5 |
+| `gridlock/batch.py` | v0.3.0 폴더 배치: 상대 경로 보존, skip/overwrite, 팔레트 락, 파일별 오류 격리 |
+| `gridlock/server/sheet.py` | v0.3.0 다중 프레임 시트: 프레임 인덱스, 원자적 팔레트 락 잡, 배율 동기화 시트 ZIP |
+| `scripts/eval_real.py` | v0.3.0 Gate A3 관측 하네스 (`split=real`, 관측 전용) |
 
 ## 개발
 
@@ -114,7 +120,8 @@ dist/GridLock/GridLock --smoke-test smoke.json    # 헤드리스 확인
 
 ## 로드맵 및 지원
 
-- **완료:** M0 베이스라인 · M1 Stage A (Gate A1 100%, Gate A2 87.5%) · M2 로컬 서버 보안 + 성능 예산 · M3 Stage B + 익스포터 · Desktop Studio (A-17) · v0.1.5 스튜디오 안정화 · v0.2.0 단독 `.exe` / `.app` 패키징 + 자동 릴리즈 파이프라인 (A-19) · v0.2.5 A1/A0 벡터화·조건부 노이즈 디노이즈·스튜디오 스트레스 테스트.
+- **완료:** M0 베이스라인 · M1 Stage A (Gate A1 100%, Gate A2 87.5%) · M2 로컬 서버 보안 + 성능 예산 · M3 Stage B + 익스포터 · Desktop Studio (A-17) · v0.1.5 스튜디오 안정화 · v0.2.0 단독 `.exe` / `.app` 패키징 + 자동 릴리즈 파이프라인 (A-19) · v0.2.5 A1/A0 벡터화·조건부 노이즈 디노이즈·스튜디오 스트레스 테스트 · v0.3.0 격자 직접 입력, 폴더 배치 CLI, 다중 프레임 시트 스튜디오 + 원자적 팔레트 락, Gate A3 관측 하네스.
+- **미채택 (v0.3.0 Stretch):** 2차 도함수 경계 보조 신호 — `bilinear`는 0.5→0.75로 올랐지만 `bicubic`이 0.375→0.25로 하락해 "타 카테고리 하락 없음" 규칙에 따라 기각(캘리브레이션 전용 실험).
 - **계획:** ComfyUI 커스텀 노드 · 배치 스프라이트시트 UI.
 
 *소식이 궁금하면 Star 또는 sponsor를 눌러 주세요.*

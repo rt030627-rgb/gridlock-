@@ -1,0 +1,15 @@
+{
+  "experiment": "v0.3.0 Step 4 Stretch — second-derivative boundary signal",
+  "split": "calibration",
+  "k": 6,
+  "seed": 7,
+  "n_originals": 8,
+  "variant": {
+    "base":    {"clean_nearest": 1.0, "bilinear": 0.5,   "bicubic": 0.375, "scale_odd": 0.5,   "gaussian_noise": 1.0, "salt_pepper": 1.0, "gaussian_blur": 1.0, "jpeg_q60": 1.0},
+    "d2_0.2":  {"clean_nearest": 1.0, "bilinear": 0.75,  "bicubic": 0.25,  "scale_odd": 0.5,   "gaussian_noise": 1.0, "salt_pepper": 1.0, "gaussian_blur": 1.0, "jpeg_q60": 1.0},
+    "d2_0.5":  {"clean_nearest": 1.0, "bilinear": 0.625, "bicubic": 0.5,   "scale_odd": 0.375, "gaussian_noise": 1.0, "salt_pepper": 1.0, "gaussian_blur": 1.0, "jpeg_q60": 1.0}
+  },
+  "decision": "rejected",
+  "reason": "d2_0.2 improves bilinear (0.5->0.75) but regresses bicubic (0.375->0.25); d2_0.5 improves bicubic (0.375->0.5) but regresses scale_odd (0.5->0.375) and bilinear only 0.625. Adoption requires zero regression in other categories -> not adopted; engine unchanged.",
+  "evaluation_split": "not run (no candidate to evaluate; the evaluation set is only measured once for an adopted change)"
+}
