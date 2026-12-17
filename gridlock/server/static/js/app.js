@@ -49,6 +49,7 @@
     activeFid: "0",
     lockJobId: null,
     lockTimer: null,
+    lockBusy: false,
   };
 
   const $ = function (id) { return document.getElementById(id); };
@@ -455,6 +456,7 @@
 
   async function requestPreview() {
     if (!state.pid || !state.result) return;
+    if (state.lockBusy) return;  // v0.3.5: don't race a running palette-lock commit
     if (state.uploading) { state.pendingPreview = true; return; }
     // A-18: abort the in-flight request and always render the latest slider value.
     if (state.previewAbort) state.previewAbort.abort();
@@ -476,7 +478,7 @@
       } else {
         const j = await r.json().catch(function () { return {}; });
         toast("프리뷰 실패: " + (j.message || j.error_code || r.status), true);
-        if (j.error_code === "E_BAD_GRID_OVERRIDE") { state.manual = null; updateManualUi(); }
+        if (j.error_code === "E_BAD_GRID_OVERRIDE") { state.manual = null; updateManualUi(); updateBanner(); }
       }
     } catch (e) {
       if (e && e.name === "AbortError") return;
@@ -540,6 +542,7 @@
   // ---- upload -----------------------------------------------------------
   async function uploadBlob(blob, filename) {
     if (state.uploading) return;
+    if (state.lockBusy) { toast("팔레트 락이 끝날 때까지 기다려 주세요", true); return; }
     state.uploading = true;
     if (!state.pid) await ensureProject();
     if (!state.pid) { state.uploading = false; toast("프로젝트를 만들지 못했어요", true); return; }
@@ -624,11 +627,13 @@
     const el = $("filmstrip");
     if (!el) return;
     const multi = state.sheetFrames.length >= 2;
+    const busy = !!state.lockBusy;
     el.hidden = !multi;
     const btn = $("btn-sheet-zip");
-    if (btn) btn.disabled = !multi;
+    if (btn) btn.disabled = !multi || busy;
     const lock = $("sheet-lock");
-    if (lock) lock.disabled = !multi;
+    if (lock) lock.disabled = !multi || busy;
+    el.classList.toggle("busy", busy);
     if (!multi) { el.innerHTML = ""; return; }
     el.innerHTML = "";
     state.sheetFrames.forEach(function (f, i) {
@@ -648,7 +653,7 @@
       del.className = "fdel";
       del.textContent = "✕";
       del.title = "프레임 삭제";
-      if (f.fid === "0") { del.disabled = true; del.style.opacity = "0.25"; }
+      if (f.fid === "0" || busy) { del.disabled = true; del.style.opacity = "0.25"; }
       del.addEventListener("click", function (ev) { ev.stopPropagation(); deleteSheetFrame(f.fid); });
       d.appendChild(n); d.appendChild(img); d.appendChild(nm); d.appendChild(del);
       d.addEventListener("click", function () { selectSheetFrame(f.fid); });
@@ -658,6 +663,7 @@
 
   async function selectSheetFrame(fid) {
     if (!state.pid || fid === state.activeFid) return;
+    if (state.lockBusy) { toast("팔레트 락이 끝날 때까지 기다려 주세요"); return; }
     try {
       const r = await fetch("/api/projects/" + state.pid + "/sheet/frames/" + encodeURIComponent(fid),
         { credentials: "same-origin" });
@@ -677,28 +683,33 @@
 
   async function deleteSheetFrame(fid) {
     if (!state.pid || fid === "0") return;
+    if (state.lockBusy) { toast("팔레트 락이 끝날 때까지 기다려 주세요"); return; }
     try {
       const r = await sheetApi("/sheet/frames/" + encodeURIComponent(fid), {
         method: "DELETE",
         headers: { "if-match": '"' + state.revision + '"' },
       });
-      if (!r.ok) { toast("프레임 삭제 실패", true); return; }
+      if (!r.ok) {
+        const j = await r.json().catch(function () { return {}; });
+        toast("프레임 삭제 실패: " + (j.error_code || r.status), true);
+        return;
+      }
       const j = await r.json();
       state.revision = j.revision || state.revision;
+      state.sheetFrames = j.frames || [];
       if (state.activeFid === fid) {
-        state.activeFid = "0";
-        await loadSheet();
-        await selectSheetFrame("0x");  // force reload via a different id
+        state.activeFid = "";
+        renderFilmstrip();
         await selectSheetFrame("0");
       } else {
-        await loadSheet();
+        renderFilmstrip();
       }
-      renderFilmstrip();
     } catch (e) { toast("프레임 삭제 오류", true); }
   }
 
   async function addSheetFiles(files) {
     if (!state.pid || !files || !files.length) return;
+    if (state.lockBusy) { toast("팔레트 락이 끝날 때까지 기다려 주세요", true); return; }
     const fd = new FormData();
     for (let i = 0; i < files.length; i++) fd.append("files", files[i], files[i].name || ("frame" + i + ".png"));
     setLoading(true);
@@ -723,6 +734,7 @@
 
   async function doSheetExport() {
     if (!state.pid || !state.result) return;
+    if (state.lockBusy) { toast("팔레트 락이 끝날 때까지 기다려 주세요", true); return; }
     const scaleSel = $("export-scale");
     const scale = scaleSel ? scaleSel.value : "1";
     try {
@@ -771,6 +783,7 @@
 
   async function startSheetLock() {
     if (!state.pid || state.sheetFrames.length < 2) return;
+    if (state.lockBusy) return;
     try {
       const r = await sheetApi("/sheet/apply-lock", {
         method: "POST",
@@ -784,6 +797,10 @@
       }
       const j = await r.json();
       state.lockJobId = j.job_id;
+      state.lockBusy = true;
+      if (state.previewAbort) { state.previewAbort.abort(); state.previewAbort = null; }
+      clearTimeout(state.previewTimer);
+      renderFilmstrip();
       setLockProgress(0, j.total || state.sheetFrames.length);
       pollSheetLock();
     } catch (e) { toast("팔레트 락 오류", true); }
@@ -794,7 +811,7 @@
     clearTimeout(state.lockTimer);
     try {
       const r = await sheetApi("/jobs/" + state.lockJobId);
-      if (!r.ok) { hideLockProgress(); state.lockJobId = null; return; }
+      if (!r.ok) { hideLockProgress(); state.lockJobId = null; state.lockBusy = false; renderFilmstrip(); return; }
       const j = await r.json();
       if (j.status === "running") {
         setLockProgress(j.done || 0, j.total || 0);
@@ -802,9 +819,11 @@
         return;
       }
       state.lockJobId = null;
+      state.lockBusy = false;
       if (j.status === "done") {
         setLockProgress(j.total || 0, j.total || 0, "팔레트 락 완료");
         toast("모든 프레임에 팔레트를 적용했어요");
+        state.undo = []; state.redo = [];  // old palettes would undo the lock
         await loadSheet();
         await reloadActiveFrame();
         $("lock-progress").hidden = true;
@@ -815,7 +834,8 @@
         toast("팔레트 락 실패: " + (j.error || j.error_frame || "error"), true);
         hideLockProgress();
       }
-    } catch (e) { hideLockProgress(); state.lockJobId = null; }
+      renderFilmstrip();
+    } catch (e) { hideLockProgress(); state.lockJobId = null; state.lockBusy = false; renderFilmstrip(); }
   }
 
   async function cancelSheetLock() {
@@ -1094,14 +1114,16 @@
       const a = parseInt($("manual-a").value, 10);
       const b = parseInt($("manual-b").value, 10);
       if (!(a >= 1) || !(b >= 1)) { toast("1 이상의 숫자를 입력해 주세요", true); return; }
+      if (a > 1024 || b > 1024) { toast("1~1024 사이의 숫자를 입력해 주세요", true); return; }
       state.manual = kind === "grid"
         ? { kind: "grid", cols: a, rows: b }
         : { kind: "pitch", pitch_x: a, pitch_y: b };
+      updateManualUi(); updateBanner();
       await requestPreview();
     });
     $("manual-auto").addEventListener("click", async function () {
       state.manual = null;
-      updateManualUi();
+      updateManualUi(); updateBanner();
       await requestPreview();
     });
     $("ambiguous-dismiss").addEventListener("click", function () {

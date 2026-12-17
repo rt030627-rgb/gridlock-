@@ -269,7 +269,10 @@ def create_app(project_root: str | Path, security: Security | None = None,
             return err
         if fid == "0":
             return JSONResponse(status_code=400, content={"error_code": "E_CANNOT_DELETE_MAIN"})
-        ok = sheet_mod.delete_frame(store, pid, fid)
+        try:
+            ok = sheet_mod.delete_frame(store, pid, fid)
+        except ValueError as e:
+            return JSONResponse(status_code=409, content={"error_code": str(e)[:60]})
         if not ok:
             raise HTTPException(status_code=404)
         meta = store.read_meta(pid)
@@ -287,7 +290,10 @@ def create_app(project_root: str | Path, security: Security | None = None,
         order = body.get("order", [])
         if not isinstance(order, list):
             return JSONResponse(status_code=400, content={"error_code": "E_BAD_REQUEST"})
-        new = sheet_mod.reorder_frames(store, pid, [str(x) for x in order])
+        try:
+            new = sheet_mod.reorder_frames(store, pid, [str(x) for x in order])
+        except ValueError as e:
+            return JSONResponse(status_code=409, content={"error_code": str(e)[:60]})
         meta = store.read_meta(pid)
         meta["revision"] = rev + 1
         store.write_meta(pid, meta)
@@ -308,24 +314,26 @@ def create_app(project_root: str | Path, security: Security | None = None,
         try:
             job = sheet_mod.start_apply_lock(store, pid, pal)
         except ValueError as e:
-            return JSONResponse(status_code=400, content={"error_code": str(e)[:60]})
+            code = str(e)[:60]
+            status = 409 if code == "E_LOCK_RUNNING" else 400
+            return JSONResponse(status_code=status, content={"error_code": code})
         return JSONResponse({"job_id": job["job_id"], "total": job["total"],
                              "revision": rev}, headers={"ETag": sec.etag(rev)})
 
     @app.get("/api/projects/{pid}/jobs/{job_id}")
     async def sheet_job_get(pid: str, job_id: str):
         j = sheet_mod.get_job(job_id)
-        if j is None:
+        if j is None or j.get("project_id") != pid:
             raise HTTPException(status_code=404)
         return JSONResponse(j)
 
     @app.post("/api/projects/{pid}/jobs/{job_id}/cancel")
-    async def sheet_job_cancel(pid: str, job_id: str):
-        ok = sheet_mod.cancel_job(job_id)
+    async def sheet_job_cancel(pid: str, job_id: str, request: Request):
         j = sheet_mod.get_job(job_id)
-        if j is None:
+        if j is None or j.get("project_id") != pid:
             raise HTTPException(status_code=404)
-        return JSONResponse({"cancel_requested": ok, **j})
+        ok = sheet_mod.cancel_job(job_id)
+        return JSONResponse({"cancel_requested": ok, **sheet_mod.get_job(job_id)})
 
     @app.post("/api/projects/{pid}/sheet/export")
     async def sheet_export(pid: str, request: Request):
@@ -333,15 +341,17 @@ def create_app(project_root: str | Path, security: Security | None = None,
         if err:
             return err
         scale_raw = request.query_params.get("scale", "1")
-        try:
-            scale = int(scale_raw)
-        except (TypeError, ValueError):
-            scale = 1
+        if scale_raw not in ("1", "4", "8"):
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_SCALE",
+                                                          "message": "scale must be 1, 4 or 8"})
+        scale = int(scale_raw)
         try:
             data, fname = sheet_mod.sheet_export_bytes(store, pid, scale)
         except ValueError as e:
-            return JSONResponse(status_code=400, content={"error_code": "E_BAD_REQUEST",
-                                                          "message": str(e)[:200]})
+            code = str(e)[:60]
+            status = 413 if code == "E_EXPORT_TOO_LARGE" else 400
+            return JSONResponse(status_code=status, content={"error_code": code,
+                                                             "message": str(e)[:200]})
         store.save_exported(pid, fname, data)
         store.append_event(pid, {"type": "sheet_export", "scale": scale, "at": time.time()})
         return Response(content=data, media_type="application/zip", headers={
@@ -454,10 +464,10 @@ def create_app(project_root: str | Path, security: Security | None = None,
             except Exception:
                 fmt = None
         scale_raw = request.query_params.get("scale", "1")
-        try:
-            scale = int(scale_raw)
-        except (TypeError, ValueError):
-            scale = 1
+        if scale_raw not in ("1", "4", "8"):
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_SCALE",
+                                                          "message": "scale must be 1, 4 or 8"})
+        scale = int(scale_raw)
         if fmt:
             try:
                 data, fname, media = studio.export_bytes(store, pid, str(fmt), scale=scale)

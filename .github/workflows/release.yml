@@ -96,14 +96,14 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           VER="${GITHUB_REF_NAME#v}"
-          [ -z "$VER" ] && VER="0.3.0"
+          [ -z "$VER" ] && VER="0.3.5"
           ditto -c -k --keepParent dist/GridLock.app "GridLock-v${VER}-macos-arm64.zip"
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $ver = $env:GITHUB_REF_NAME -replace '^v',''
-          if (-not $ver) { $ver = '0.3.0' }
+          if (-not $ver) { $ver = '0.3.5' }
           Compress-Archive -Path dist/GridLock -DestinationPath "GridLock-v$ver-windows-x64.zip"
       - uses: actions/upload-artifact@v4
         with:
@@ -173,7 +173,7 @@ jobs:
       - name: Package (macOS, ditto keeps signature + exec bits)
         run: |
           VER="${GITHUB_REF_NAME#v}"
-          [ -z "$VER" ] && VER="0.3.0"
+          [ -z "$VER" ] && VER="0.3.5"
           ditto -c -k --keepParent dist/GridLock.app "GridLock-v${VER}-macos-arm64.zip"
       - uses: actions/upload-artifact@v4
         with:
@@ -220,7 +220,7 @@ jobs:
             - **Verification:** `pytest -q` · `check_licenses.py` (0 copyleft) ·
               `check_version.py`
             - **Checksums:** see `SHA256SUMS.txt`
-            - **Benchmarks (v0.3.0):** Gate A1 100% · Gate A2 `grid_exact` 87.5% ·
+            - **Benchmarks (v0.3.5):** Gate A1 100% · Gate A2 `grid_exact` 87.5% ·
               16 MP 12.9 s / VmHWM delta 78 MB · phase_preview p95 29.43 ms ·
               Stage A 1024 px 942.2 ms
             - **Platforms:** Windows x64 zip is attached. The macOS arm64 zip

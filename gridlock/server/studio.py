@@ -234,6 +234,9 @@ def load_protected(store, pid: str, rows: int, cols: int) -> np.ndarray | None:
 def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
                   palette_size: int | None = None, orphan_max_delta_e: float = 0.15) -> dict[str, Any]:
     """Save the source image, run A0+A1 once and render the top-3 candidates."""
+    from ..filename_safety import sanitize_filename
+
+    filename = sanitize_filename(filename, "upload.png")
     path = store.save_source_image(pid, data, filename, mime)
     try:
         rgba = load_rgba(path)
@@ -396,7 +399,7 @@ def handle_preview(store, pid: str, body: dict[str, Any]) -> dict[str, Any]:
     elif manual is not None and manual.get("kind") == "grid":
         try:
             mcols, mrows = int(manual.get("cols", 0)), int(manual.get("rows", 0))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             raise InputError("E_BAD_GRID_OVERRIDE", "bad manual grid")
         if not (1 <= mcols <= 1024 and 1 <= mrows <= 1024):
             raise InputError("E_BAD_GRID_OVERRIDE",
@@ -412,7 +415,10 @@ def handle_preview(store, pid: str, body: dict[str, Any]) -> dict[str, Any]:
     elif manual is not None and manual.get("kind") == "pitch":
         from ..grid_recover import recover_grid_manual
 
-        mx, my = float(manual.get("pitch_x", 0.0)), float(manual.get("pitch_y", 0.0))
+        try:
+            mx, my = float(manual.get("pitch_x", 0.0)), float(manual.get("pitch_y", 0.0))
+        except (TypeError, ValueError):
+            raise InputError("E_BAD_GRID_OVERRIDE", "bad manual pitch")
         if not (math.isfinite(mx) and math.isfinite(my)) or mx < 1.0 or my < 1.0:
             raise InputError("E_BAD_GRID_OVERRIDE", f"pitch must be >= 1.0 (got {mx}, {my})")
         cols = int(math.ceil((rgba.shape[1] - 0.0) / mx))

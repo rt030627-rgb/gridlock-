@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -24,21 +23,33 @@ def _emit_report(report: dict, out: str | None) -> None:
 
 
 def _parse_pitch(text: str) -> tuple[float, float]:
-    """Parse ``K`` or ``KX,KY`` into (pitch_x, pitch_y)."""
-    parts = [p.strip() for p in str(text).replace("x", ",").replace("X", ",").split(",")]
+    """Parse ``K`` or ``KX,KY`` into (pitch_x, pitch_y).
+
+    v0.3.5: non-finite (``nan``/``inf``) and ``< 1.0`` values are rejected here
+    with a clean error instead of reaching the phase scan (which would divide
+    by zero or produce a 0-cell grid).
+    """
+    import math
+
+    s = str(text).strip()
+    parts = [p.strip() for p in s.replace("x", ",").replace("X", ",").split(",")]
+    if "" in parts:
+        raise ValueError(f"bad pitch: {text!r}")
     try:
-        vals = [float(p) for p in parts if p != ""]
+        vals = [float(p) for p in parts]
     except ValueError:
         raise ValueError(f"bad pitch: {text!r}")
     if len(vals) == 1:
-        return vals[0], vals[0]
-    if len(vals) == 2:
-        return vals[0], vals[1]
-    raise ValueError(f"bad pitch: {text!r}")
+        vals = [vals[0], vals[0]]
+    if len(vals) != 2:
+        raise ValueError(f"bad pitch: {text!r}")
+    if not all(math.isfinite(v) for v in vals) or any(v < 1.0 for v in vals):
+        raise ValueError(f"pitch must be finite and >= 1.0 (got {text!r})")
+    return vals[0], vals[1]
 
 
 def _parse_grid(text: str) -> tuple[int, int]:
-    """Parse ``WxH`` (``x``, ``X`` or ``×``) into (cols, rows)."""
+    """Parse ``WxH`` (``x``, ``X`` or ``×``) into (cols, rows). 1..1024 each."""
     import re
 
     parts = re.split(r"[xX×]", str(text).strip())
@@ -48,6 +59,8 @@ def _parse_grid(text: str) -> tuple[int, int]:
         cols, rows = int(parts[0]), int(parts[1])
     except ValueError:
         raise ValueError(f"bad grid: {text!r}")
+    if not (1 <= cols <= 1024 and 1 <= rows <= 1024):
+        raise ValueError(f"grid must be 1..1024 each (got {text!r})")
     return cols, rows
 
 

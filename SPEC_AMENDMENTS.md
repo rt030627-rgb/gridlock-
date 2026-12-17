@@ -203,3 +203,29 @@ v0.8/v0.9 스펙 문서는 개정하지 않는다. 아래는 구현·실측 근�
 - **Stretch 실험(2차 도함수 경계 보조 신호)**: `scripts/calib_exp2.py`, **calibration 전용** — 결과 `reports/calib_exp2_result.json`. `d2_0.2`: bilinear 0.5→0.75 이지만 bicubic 0.375→0.25 하락; `d2_0.5`: bicubic 0.375→0.5 이지만 scale_odd 0.5→0.375·bilinear 0.625. **타 카테고리 하락 0건 조건 위반 → 미채택**, 엔진 불변(골든 0 diff), evaluation 세트는 미측정.
 - **버전 `0.3.0` 통일**: pyproject / `gridlock/__init__.py` / `packaging/gridlock.spec` CFBundle / release.yml 기본값. README·README.ko 에 v0.3.0 기능·미채택 사유·테스트 수 갱신.
 - 검증: `pytest -q` 전체, `check_golden.py --check` 168 0 diff, `check_licenses.py` 0 copyleft, `check_version.py` OK.
+
+## v0.3.5 · 전수 구멍 감사(hole audit) · 하드닝
+
+### 1) 입력 경계 · 레이스 · 크로스플랫폼
+- **CLI `--pitch` / `--grid`**: `_parse_pitch` rejects empty parts, non-finite (`nan`/`inf`/`1e999`) and `< 1.0`; `_parse_grid` enforces `1..1024` per axis. Every bad value is `EXIT_INPUT(2)` with `E_BAD_GRID_OVERRIDE` on stderr, no traceback. `recover_grid_manual` additionally rejects NaN/inf pitch and out-of-range counts (studio path).
+- **`gridlock batch`**:
+  - output dir nested under input is excluded from discovery (`exclude_dir`, resolved); never re-processes its own `*.png`.
+  - directory symlinks are not followed (cycle-safe), file symlinks skipped; unreadable entries are skipped per-entry.
+  - every output path goes through `filename_safety.safe_relative_png`: POSIX `/`, Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1-9`, `LPT1-9`) prefixed `_`, trailing dots/spaces trimmed, `.png` suffix forced.
+  - case-insensitive collisions (`Hero.png` vs `hero.png`) get a deterministic `~2`, `~3` … suffix and a `name_collision` warning; identical-path re-run still skips (skip/overwrite semantics unchanged).
+  - zero-byte / broken files stay isolated per-file errors; empty folder → `total 0`, exit 0.
+- **Server API**:
+  - `sheet/frames`: whole batch refused with `E_SHEET_FULL` (400) when it would exceed `MAX_SHEET_FRAMES=64` (no silent partial add); uploaded filenames sanitised (`sanitize_filename`) before being stored/echoed.
+  - frame ids validated by `valid_fid` (`^(0|[A-Za-z0-9_-]{1,32})$`) in every lookup/delete/commit path — `../`, dots, overlong ids, null bytes are 404.
+  - `sheet/apply-lock`: one running lock job per project (`E_LOCK_RUNNING` → 409); the cancel flag is re-checked inside `_COMMIT_LOCK` right before the first live file is replaced, so a cancel landing at the commit boundary rolls back; add/delete/reorder are 409/400 while a lock job runs; unknown job → 404; job endpoints verify `project_id`.
+  - `sheet/export` and studio `export`: `scale` must be exactly `1|4|8` (`E_BAD_SCALE`, 400); sheet ZIP over 64 MB or canvas over 8192² → `E_EXPORT_TOO_LARGE` (413).
+  - `sheet.json` `meta.version` now comes from `TOOL_VERSION` (0.3.5).
+- **Studio UI (`app.js`)**:
+  - `lockBusy` state locks the whole editing surface during a lock job (preview, upload, frame select/delete/add, sheet export, filmstrip buttons); stale undo/redo stacks are cleared when the job completes.
+  - deleting the active frame now resets `activeFid` and reloads frame `0` directly (the `"0x"` reload hack is removed).
+  - manual-grid apply clamps `1..1024` client-side and both `updateManualUi`/`updateBanner` run after apply/auto; the ambiguous banner re-appears when manual override is cleared.
+- **Cross-platform**: no `os.path` `\` in report/`out_path`; frame/export filenames go through `sanitize_filename`; `maybe_malloc_trim()` Linux guard kept (stress re-checked).
+
+### 2) 리소스 / 테스트
+- `tests/test_v030_step5.py` (19 tests): CLI bounds, batch nested output / symlink loop / reserved names / case collision / empty folder, sheet frame cap, filename sanitise + traversal ids, concurrent lock 409, cancel at commit boundary, scale validation (both export routes), `sheet.json` version, UI static guards, 16-frame success→cancel→export→delete cycle (staging empty, fd delta ≤ 2, RSS delta < 20 MB).
+- 검증: `pytest -q` **209 passed**, `check_golden.py --check` 168 0 diff, `check_licenses.py` 0 copyleft, `check_version.py` 0.3.5.

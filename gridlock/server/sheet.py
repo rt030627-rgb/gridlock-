@@ -15,7 +15,7 @@ from __future__ import annotations
 import base64
 import io
 import json
-import math
+import re
 import shutil
 import threading
 import time
@@ -26,20 +26,35 @@ from typing import Any
 
 import numpy as np
 
+from .. import TOOL_VERSION
+from ..filename_safety import sanitize_filename
 from ..memory_util import maybe_malloc_trim
 from ..pipeline import StageAResult, run_stage_a
 from ..png_io import encode_indexed_png
 from ..preprocess import InputError, load_rgba
-from ..schemas import DEFAULT_PARAMS
 from ..stage_b import pack_frames
 from .store import _atomic_write
 
 MAX_SHEET_FRAMES = 64
-FRAME_ID_RE = None  # validated by membership in the index only
+MAX_SHEET_ZIP_BYTES = 64 * 1024 * 1024  # v0.3.5: export size cap
+MAX_FRAME_PIXELS_SIDE = 8192
+FID_RE = re.compile(r"^(0|[A-Za-z0-9_-]{1,32})$")
 
 _JOBS: dict[str, dict[str, Any]] = {}
 _CANCEL: dict[str, threading.Event] = {}
 _THREADS: dict[str, threading.Thread] = {}
+_ACTIVE_LOCK: dict[str, str] = {}      # project id -> running job id (one lock job per project)
+_COMMIT_LOCK = threading.Lock()        # serialises cancel flag check + commit
+_JOBS_LOCK = threading.Lock()
+
+
+def valid_fid(fid: Any) -> bool:
+    """v0.3.5: a frame id is a path component; only letters/digits/_/- allowed."""
+    return isinstance(fid, str) and bool(FID_RE.match(fid))
+
+
+def active_lock_job(pid: str) -> str | None:
+    return _ACTIVE_LOCK.get(pid)
 
 
 # --- paths & index -----------------------------------------------------------
@@ -71,6 +86,8 @@ def save_index(store, pid: str, idx: dict[str, Any]) -> None:
 
 
 def _frame_dir(store, pid: str, fid: str) -> Path:
+    if not valid_fid(fid):
+        raise ValueError("E_BAD_FRAME_ID")
     d = sheet_dir(store, pid) / "frames" / fid
     d.mkdir(parents=True, exist_ok=True)
     return d
@@ -80,7 +97,7 @@ def register_main(store, pid: str, filename: str) -> None:
     """Register the main uploaded image as sheet frame "0" (front of the order)."""
     idx = load_index(store, pid)
     frames = [f for f in idx["frames"] if f.get("fid") != "0"]
-    frames.insert(0, {"fid": "0", "filename": filename or "upload.png", "kind": "main"})
+    frames.insert(0, {"fid": "0", "filename": sanitize_filename(filename, "upload.png"), "kind": "main"})
     idx["frames"] = frames
     save_index(store, pid, idx)
 
@@ -126,6 +143,8 @@ def _write_frame_result(dirpath: Path, res: StageAResult, filename: str) -> dict
 
 
 def load_frame_meta(store, pid: str, fid: str) -> dict[str, Any] | None:
+    if not valid_fid(fid):
+        return None
     if fid == "0":
         state = store.load_stage_a(pid)
         if not state or "result" not in state:
@@ -150,6 +169,8 @@ def load_frame_meta(store, pid: str, fid: str) -> dict[str, Any] | None:
 
 
 def load_frame_idx(store, pid: str, fid: str) -> tuple[np.ndarray, list[str]] | None:
+    if not valid_fid(fid):
+        return None
     if fid == "0":
         state = store.load_stage_a(pid)
         if not state or "result" not in state:
@@ -200,12 +221,15 @@ def frame_payload(store, pid: str, fid: str) -> dict[str, Any] | None:
 
 def add_frames(store, pid: str, files: list[tuple[bytes, str, str]]) -> dict[str, Any]:
     """Add uploaded files as sheet frames (main frame "0" untouched)."""
+    if active_lock_job(pid):
+        raise ValueError("E_LOCK_RUNNING")
     idx = load_index(store, pid)
+    files = [(data, sanitize_filename(filename, f"frame.png")) for data, filename, mime in files]
     room = MAX_SHEET_FRAMES - len(idx["frames"])
-    if room <= 0:
+    if room <= 0 or len(files) > room:
         raise ValueError("E_SHEET_FULL")
     added = []
-    for data, filename, mime in files[:room]:
+    for data, filename in files:
         fid = _next_fid(idx)
         d = _frame_dir(store, pid, fid)
         ext = Path(filename or "").suffix.lower()
@@ -248,6 +272,10 @@ def sheet_summary(store, pid: str) -> dict[str, Any]:
 def delete_frame(store, pid: str, fid: str) -> bool:
     if fid == "0":
         raise ValueError("E_CANNOT_DELETE_MAIN")
+    if not valid_fid(fid):
+        return False
+    if active_lock_job(pid):
+        raise ValueError("E_LOCK_RUNNING")
     idx = load_index(store, pid)
     before = len(idx["frames"])
     idx["frames"] = [f for f in idx["frames"] if f["fid"] != fid]
@@ -259,6 +287,8 @@ def delete_frame(store, pid: str, fid: str) -> bool:
 
 
 def reorder_frames(store, pid: str, order: list[str]) -> list[str]:
+    if active_lock_job(pid):
+        raise ValueError("E_LOCK_RUNNING")
     idx = load_index(store, pid)
     by_id = {f["fid"]: f for f in idx["frames"]}
     new = [by_id[fid] for fid in order if fid in by_id]
@@ -289,16 +319,30 @@ def start_apply_lock(store, pid: str, palette_hex: list[str] | None = None) -> d
             palette_hex = list(main["palette_hex"]) if main else []
     if not palette_hex:
         raise ValueError("E_NO_PALETTE")
+    if not isinstance(palette_hex, list) or len(palette_hex) > 64:
+        raise ValueError("E_BAD_PALETTE")
     palette_rgb = [tuple(int(h.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4)) for h in palette_hex]
 
-    job_id = uuid.uuid4().hex[:12]
-    job = {"job_id": job_id, "project_id": pid, "kind": "sheet-apply-lock",
-           "status": "running", "done": 0, "total": len(frames), "error_frame": None,
-           "error": None, "palette_hex": list(palette_hex),
-           "started_at": time.time(), "finished_at": None}
-    _JOBS[job_id] = job
-    ev = threading.Event()
-    _CANCEL[job_id] = ev
+    with _JOBS_LOCK:
+        if pid in _ACTIVE_LOCK:
+            raise ValueError("E_LOCK_RUNNING")
+        # v0.3.5: keep the in-memory job table bounded (drop oldest finished jobs)
+        finished = [(j.get("finished_at") or 0.0, k) for k, j in _JOBS.items()
+                    if j.get("status") != "running"]
+        if len(finished) > 64:
+            for _ts, k in sorted(finished)[: len(finished) - 64]:
+                _JOBS.pop(k, None)
+                _CANCEL.pop(k, None)
+                _THREADS.pop(k, None)
+        job_id = uuid.uuid4().hex[:12]
+        job = {"job_id": job_id, "project_id": pid, "kind": "sheet-apply-lock",
+               "status": "running", "done": 0, "total": len(frames), "error_frame": None,
+               "error": None, "palette_hex": list(palette_hex),
+               "started_at": time.time(), "finished_at": None}
+        _JOBS[job_id] = job
+        _CANCEL[job_id] = threading.Event()
+        _ACTIVE_LOCK[pid] = job_id
+    ev = _CANCEL[job_id]
 
     def run() -> None:
         staging = sheet_dir(store, pid) / "staging" / job_id
@@ -335,22 +379,26 @@ def start_apply_lock(store, pid: str, palette_hex: list[str] | None = None) -> d
                     return
                 finally:
                     maybe_malloc_trim()
-            if ev.is_set():
-                job.update(status="cancelled", finished_at=time.time())
-                shutil.rmtree(staging, ignore_errors=True)
-                return
-            # commit: every frame's staged result replaces the live one (atomic per file)
-            for fid in frames:
-                sd = staging / fid
-                if fid == "0":
-                    # main frame: update the stage_a state's result with the locked idx/palette
-                    _commit_main_frame(store, pid, sd)
-                else:
-                    dd = sheet_dir(store, pid) / "frames" / fid
-                    dd.mkdir(parents=True, exist_ok=True)
-                    for name in ("result.npz", "meta.json"):
-                        if (sd / name).exists():
-                            _atomic_write(dd / name, (sd / name).read_bytes())
+            # v0.3.5: re-check the cancel flag INSIDE the commit lock right before
+            # the first live file is replaced — a cancel that lands while the last
+            # frame is being staged must still roll back (nothing is committed).
+            with _COMMIT_LOCK:
+                if ev.is_set():
+                    job.update(status="cancelled", finished_at=time.time())
+                    shutil.rmtree(staging, ignore_errors=True)
+                    return
+                # commit: every frame's staged result replaces the live one (atomic per file)
+                for fid in frames:
+                    sd = staging / fid
+                    if fid == "0":
+                        # main frame: update the stage_a state's result with the locked idx/palette
+                        _commit_main_frame(store, pid, sd)
+                    else:
+                        dd = sheet_dir(store, pid) / "frames" / fid
+                        dd.mkdir(parents=True, exist_ok=True)
+                        for name in ("result.npz", "meta.json"):
+                            if (sd / name).exists():
+                                _atomic_write(dd / name, (sd / name).read_bytes())
             shutil.rmtree(staging, ignore_errors=True)
             meta = store.read_meta(pid)
             meta["revision"] = int(meta.get("revision", 1)) + 1
@@ -361,6 +409,10 @@ def start_apply_lock(store, pid: str, palette_hex: list[str] | None = None) -> d
         except Exception as e:  # noqa: BLE001
             job.update(status="failed", error=str(e)[:200], finished_at=time.time())
             shutil.rmtree(staging, ignore_errors=True)
+        finally:
+            with _JOBS_LOCK:
+                if _ACTIVE_LOCK.get(pid) == job_id:
+                    _ACTIVE_LOCK.pop(pid, None)
 
     t = threading.Thread(target=run, name=f"sheet-lock-{job_id}", daemon=True)
     _THREADS[job_id] = t
@@ -405,19 +457,23 @@ def get_job(job_id: str) -> dict[str, Any] | None:
     j = _JOBS.get(job_id)
     if j is None:
         return None
-    return {k: j.get(k) for k in ("job_id", "kind", "status", "done", "total",
+    return {k: j.get(k) for k in ("job_id", "project_id", "kind", "status", "done", "total",
                                   "error_frame", "error", "palette_hex",
                                   "started_at", "finished_at")}
 
 
 def cancel_job(job_id: str) -> bool:
-    ev = _CANCEL.get(job_id)
-    j = _JOBS.get(job_id)
-    if ev is None or j is None:
+    """Request cancellation; safe for unknown/finished jobs (returns False)."""
+    if not isinstance(job_id, str) or not job_id:
         return False
-    if j.get("status") != "running":
-        return False
-    ev.set()
+    with _JOBS_LOCK:
+        ev = _CANCEL.get(job_id)
+        j = _JOBS.get(job_id)
+        if ev is None or j is None:
+            return False
+        if j.get("status") != "running":
+            return False
+        ev.set()
     return True
 
 
@@ -426,6 +482,15 @@ def wait_job(job_id: str, timeout: float = 120.0) -> dict[str, Any] | None:
     if t is not None:
         t.join(timeout=timeout)
     return get_job(job_id)
+
+
+def reset_jobs_for_tests() -> None:
+    """Drop in-memory job state (tests only; a restart starts with empty dicts)."""
+    with _JOBS_LOCK:
+        _JOBS.clear()
+        _CANCEL.clear()
+        _THREADS.clear()
+        _ACTIVE_LOCK.clear()
 
 
 # --- sheet export (scale coordinate sync) ------------------------------------
@@ -464,7 +529,7 @@ def build_sheet_json(placements: list[dict[str, Any]], frame_w: int, frame_h: in
         "frames": frames,
         "meta": {
             "app": "GridLock",
-            "version": "0.3.0",
+            "version": TOOL_VERSION,
             "format": "I8",
             "image": "sheet.png",
             "scale": str(scale),
@@ -543,5 +608,8 @@ def sheet_export_bytes(store, pid: str, scale: int = 1) -> tuple[bytes, str]:
             zi.compress_type = zipfile.ZIP_DEFLATED
             zi.external_attr = 0o644 << 16
             zf.writestr(zi, content)
+    data = buf.getvalue()
+    if len(data) > MAX_SHEET_ZIP_BYTES:
+        raise ValueError("E_EXPORT_TOO_LARGE")
     suffix = "" if scale == 1 else f"@{scale}x"
-    return buf.getvalue(), f"{pid}-sheet{suffix}.zip"
+    return data, f"{pid}-sheet{suffix}.zip"

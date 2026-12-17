@@ -71,7 +71,11 @@ def test_eval_real_cli_without_manifest_exits_2(tmp_path):
 
 
 def test_version_is_0_3_0_single_source():
+    from gridlock import __version__
+
     p = subprocess.run([sys.executable, str(ROOT / "scripts" / "check_version.py")],
                        capture_output=True, text=True, cwd=str(ROOT))
     assert p.returncode == 0, p.stdout + p.stderr
-    assert "0.3.0" in p.stdout
+    # v0.3.5: pinned literal → follow the single source (both pyproject and __init__ print it)
+    assert __version__ in p.stdout
+    assert p.stdout.count(__version__) >= 2

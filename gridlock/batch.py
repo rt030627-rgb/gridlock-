@@ -3,6 +3,16 @@
 Streams one image at a time (O(1) memory), preserves relative sub-paths under
 ``--recursive``, skips existing outputs unless ``--overwrite``, and supports
 ``--palette-lock`` / ``--palette-file``.
+
+v0.3.5 hardening (hole audit):
+* an output folder nested inside the input folder is never re-discovered as
+  input (its ``*.png`` outputs would otherwise be processed as sources);
+* directory symlinks are never followed (loop-safe) and symlinked files are
+  skipped (no escaping the input root);
+* the relative path is always POSIX ``/`` and every output path component is
+  Windows-safe (reserved device names, trailing dots/spaces);
+* case-insensitive output collisions (``Hero.png`` vs ``hero.png``) get a
+  deterministic ``~2`` suffix and a ``name_collision`` warning.
 """
 
 from __future__ import annotations
@@ -14,20 +24,56 @@ from typing import Any
 
 import numpy as np
 
+from .filename_safety import safe_relative_png
 from .memory_util import maybe_malloc_trim
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 
 
-def discover_images(input_dir: Path, recursive: bool) -> list[tuple[str, Path]]:
-    """Deterministic (UTF-8 relative posix path ascending) image list."""
+def discover_images(input_dir: Path, recursive: bool,
+                    exclude_dir: Path | None = None) -> list[tuple[str, Path]]:
+    """Deterministic (UTF-8 relative posix path ascending) image list.
+
+    ``exclude_dir`` (the output folder) and anything below it are skipped.
+    Symlinks (files or directories) are skipped: a directory symlink can form a
+    cycle and a file symlink can point outside the input root.
+    """
     root = Path(input_dir)
-    it = root.rglob("*") if recursive else root.glob("*")
+    excl = exclude_dir.resolve() if exclude_dir is not None else None
     items: list[tuple[str, Path]] = []
-    for p in it:
-        if p.is_file() and p.suffix.lower() in IMAGE_EXTS:
-            rel = p.relative_to(root).as_posix()
-            items.append((rel, p))
+    seen: set[tuple[int, int]] = set()
+
+    def _scan(d: Path) -> None:
+        try:
+            st = d.stat()
+        except OSError:
+            return
+        key = (st.st_dev, st.st_ino)
+        if key in seen:
+            return
+        seen.add(key)
+        try:
+            entries = sorted(d.iterdir(), key=lambda p: p.name)
+        except OSError:
+            return
+        for p in entries:
+            try:
+                if p.is_symlink():
+                    continue
+                if p.is_dir():
+                    if excl is not None:
+                        rp = p.resolve()
+                        if rp == excl or excl in rp.parents:
+                            continue
+                    if recursive:
+                        _scan(p)
+                    continue
+                if p.is_file() and p.suffix.lower() in IMAGE_EXTS:
+                    items.append((p.relative_to(root).as_posix(), p))
+            except OSError:
+                continue
+
+    _scan(root)
     items.sort(key=lambda t: t[0])
     return items
 
@@ -77,17 +123,41 @@ def run_batch(
         locked = colors
         palette_lock = True
 
-    files = discover_images(in_dir, recursive)
+    files = discover_images(in_dir, recursive, exclude_dir=out_dir)
     entries: list[dict[str, Any]] = []
     counts = {"ok": 0, "skipped": 0, "ambiguous": 0, "failed": 0}
     stopped = False
+    # case-folded key -> the exact relative path already claimed on disk / earlier in this run
+    owners: dict[str, str] = {}
+    for p in out_dir.rglob("*.png"):
+        try:
+            if p.is_file() and not p.is_symlink():
+                rel_existing = p.relative_to(out_dir).as_posix()
+                owners.setdefault(rel_existing.casefold(), rel_existing)
+        except OSError:
+            continue
 
     for rel, src in files:
         t0 = time.perf_counter()
-        out_path = out_dir / Path(rel).with_suffix(".png")
-        entry: dict[str, Any] = {"rel_path": rel, "out_path": out_path.relative_to(out_dir).as_posix()}
+        out_rel = safe_relative_png(rel)
+        extra_warn: list[str] = []
+        owner = owners.get(out_rel.casefold())
+        if owner is not None and owner != out_rel:
+            # the output path differs only by case from a file already there
+            n = 2
+            stem = out_rel[:-4]
+            while True:
+                cand = f"{stem}~{n}.png"
+                if owners.get(cand.casefold()) in (None, cand):
+                    out_rel = cand
+                    break
+                n += 1
+            extra_warn.append("name_collision")
+        owners.setdefault(out_rel.casefold(), out_rel)
+        out_path = out_dir / Path(out_rel)
+        entry: dict[str, Any] = {"rel_path": rel, "out_path": out_rel}
         if out_path.exists() and not overwrite:
-            entry.update({"status": "skipped", "warnings": [], "elapsed_ms": 0.0})
+            entry.update({"status": "skipped", "warnings": extra_warn, "elapsed_ms": 0.0})
             entries.append(entry)
             counts["skipped"] += 1
             continue
@@ -108,7 +178,7 @@ def run_batch(
                 "cols": int(idx.shape[1]), "rows": int(idx.shape[0]),
                 "pitch": [float(res.grid.pitch_x), float(res.grid.pitch_y)],
                 "palette_size": len(pal_rgb),
-                "warnings": list(res.report.warnings),
+                "warnings": extra_warn + list(res.report.warnings),
                 "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1),
             })
             counts["ambiguous" if status == "ambiguous" else "ok"] += 1
@@ -116,7 +186,7 @@ def run_batch(
         except (InputError, Exception) as e:  # noqa: BLE001 - isolate per-file failures
             code = getattr(e, "code", "") or type(e).__name__
             entry.update({"status": "error", "error": str(code)[:200],
-                          "warnings": [], "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1)})
+                          "warnings": extra_warn, "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1)})
             entries.append(entry)
             counts["failed"] += 1
             maybe_malloc_trim()
@@ -130,9 +200,6 @@ def run_batch(
             stopped = True
             break
 
-    if stopped:
-        for rel, src in files[len(entries):]:
-            pass  # remaining files are simply not processed in --strict mode
     report = {
         "input": str(in_dir), "output": str(out_dir), "recursive": bool(recursive),
         "overwrite": bool(overwrite), "scale": int(scale),

@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .color_arr import rgb8_to_oklab_arr, srgb_to_linear_arr
+from .color_arr import rgb8_to_oklab_arr
 
 
 @dataclass
