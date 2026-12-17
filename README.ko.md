@@ -31,7 +31,7 @@ gridlock snap input.jpg -o output.png   # 0토큰 CLI
 
 압축을 풀고 `GridLock.exe`(Windows) 또는 `GridLock.app`(macOS)을 실행하세요.
 
-**Windows — SmartScreen.** 다운로드한 zip에는 Mark-of-the-Web이 붙어 첫 실행 때 "Windows에서 PC를 보호했습니다"가 뜰 수 있습니다 → **추가 정보** → **실행**.
+**Windows — SmartScreen.** 다운로드한 zip에는 Mark-of-the-Web이 붙어 첫 실행 때 "Windows에서 PC를 보호했습니다"가 뜰 수 있습니다 → **추가 정보** → **실행**. 그래도 실행 후 Python.Runtime.dll 차단 오류가 나면 ZIP 속성에서 **차단 해제**를 체크해 다시 풀거나, PowerShell에서 `Get-ChildItem -Path "<압축 해제 폴더>" -Recurse | Unblock-File`를 실행하세요.
 (서명되지 않은 빌드입니다.)
 
 **macOS — 첫 실행.** ad-hoc 서명만 되어 있어 공증(notarization)은 없습니다.

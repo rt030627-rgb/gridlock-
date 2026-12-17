@@ -192,6 +192,18 @@ def topology_stats(idx: np.ndarray) -> tuple[int, int, int]:
     return same, alpha_cc, holes
 
 
+def _shift(arr, dy, dx):
+    """Out-of-bounds filled copy: out[i,j] = arr[i-dy, j-dx]."""
+    h, w = arr.shape[:2]
+    out = np.zeros_like(arr)
+    yd = slice(max(dy, 0), h + min(dy, 0))
+    ys = slice(max(-dy, 0), h + min(-dy, 0))
+    xd = slice(max(dx, 0), w + min(dx, 0))
+    xs = slice(max(-dx, 0), w + min(-dx, 0))
+    out[yd, xd] = arr[ys, xs]
+    return out
+
+
 def clean_topology(
     idx: np.ndarray,
     palette_lab: np.ndarray,
@@ -206,92 +218,117 @@ def clean_topology(
     opaque 4-neighbours is >= ``orphan_max_delta_e`` is treated as an intentional detail
     (eye, blush, highlight) and is not repainted — only logged as
     ``orphan_protected_contrast``.
+
+    v0.2.5: rules 1 and 2 evaluate all pixels against the rule snapshot with shifted
+    arrays (same decisions, same log order — raster order); rule 3 keeps its sequential
+    invariant check but only walks the double-pixel candidates.
     """
     idx = idx.copy()
     h, w = idx.shape
     log = fixes_log if fixes_log is not None else []
     prot = protected if protected is not None else np.zeros_like(idx, dtype=bool)
+    n8 = ((-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1))
+    n4 = ((-1, 0), (1, 0), (0, -1), (0, 1))
+    luma = np.concatenate([[0.0], np.asarray(palette_lab, dtype=np.float64)[:, 0]])
 
     for _round in range(max_rounds):
         changed = False
 
-        # 1. Isolated Alpha: >=3 of 4 neighbours background and <=1 opaque 8-neighbour
+        # 1. Isolated Alpha: >=3 of 4 neighbours background and <=1 opaque 8-neighbour.
+        #    Sequential in raster order (an earlier clear changes later counts), so
+        #    the loop is kept as is.
         fg = idx > 0
         if int(fg.sum()) >= 16:
             for y in range(h):
                 for x in range(w):
                     if idx[y, x] == 0 or prot[y, x]:
                         continue
-                    nb4 = [idx[ny, nx] for ny, nx in _n4(y, x, h, w)]
-                    bg4 = sum(1 for v in nb4 if v == 0)
-                    nb8 = [idx[ny, nx] for ny, nx in _n8(y, x, h, w) if idx[ny, nx] > 0]
-                    if bg4 >= 3 and len(nb8) <= 1:
+                    bg4 = 0
+                    nb8 = 0
+                    for dy, dx in n4:
+                        ny, nx = y + dy, x + dx
+                        if 0 <= ny < h and 0 <= nx < w and idx[ny, nx] == 0:
+                            bg4 += 1
+                    if bg4 < 3:
+                        continue
+                    for dy, dx in n8:
+                        ny, nx = y + dy, x + dx
+                        if 0 <= ny < h and 0 <= nx < w and idx[ny, nx] > 0:
+                            nb8 += 1
+                    if nb8 <= 1:
                         idx[y, x] = 0
-                        log.append({"rule": "isolated_alpha", "at": [y, x]})
+                        log.append({"rule": "isolated_alpha", "at": [int(y), int(x)]})
                         changed = True
 
-        # 2. Orphan Pixel
+        # 2. Orphan Pixel (decided against the snapshot; raster-order log)
         snap = idx.copy()
-        for y in range(h):
-            for x in range(w):
-                v = snap[y, x]
-                if v == 0 or prot[y, x]:
-                    continue
-                has = False
-                Lv = _luma_one(v, palette_lab)
-                for ny, nx in _n8(y, x, h, w):
-                    nv = snap[ny, nx]
-                    if nv == 0:
+        v = snap
+        Lv = luma[v]
+        has = np.zeros((h, w), dtype=bool)
+        for dy, dx in n8:
+            nv = _shift(snap, dy, dx)
+            has |= (nv > 0) & ((nv == v) | (np.abs(Lv - luma[nv]) < 0.12))
+        cand = (snap > 0) & ~prot & ~has
+        if cand.any():
+            for y, x in zip(*np.nonzero(cand)):
+                vv = int(snap[y, x])
+                vals = [int(snap[y + dy, x + dx]) for dy, dx in n4
+                        if 0 <= y + dy < h and 0 <= x + dx < w
+                        and snap[y + dy, x + dx] > 0]
+                if vals:
+                    nb_lab = palette_lab[np.array(vals) - 1]
+                    d = float(np.sqrt(((palette_lab[vv - 1] - nb_lab.mean(axis=0)) ** 2).sum()))
+                    if d >= orphan_max_delta_e:
+                        log.append({"rule": "orphan_protected_contrast", "at": [int(y), int(x)],
+                                    "to": vv, "delta_e": round(d, 4)})
                         continue
-                    if nv == v or abs(Lv - _luma_one(nv, palette_lab)) < 0.12:
-                        has = True
-                        break
-                if not has:
-                    vals = [snap[ny, nx] for ny, nx in _n4(y, x, h, w) if snap[ny, nx] > 0]
-                    if vals:
-                        nb_lab = np.array([palette_lab[vv - 1] for vv in vals], dtype=np.float64)
-                        nb_mean = nb_lab.mean(axis=0)
-                        d = float(np.sqrt(((palette_lab[v - 1] - nb_mean) ** 2).sum()))
-                        if d >= orphan_max_delta_e:
-                            log.append({"rule": "orphan_protected_contrast", "at": [y, x], "to": int(v),
-                                        "delta_e": round(d, 4)})
+                    counts: dict[int, int] = {}
+                    for c in vals:
+                        counts[c] = counts.get(c, 0) + 1
+                    newv = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
+                else:
+                    newv = 0
+                idx[y, x] = newv
+                log.append({"rule": "orphan_pixel", "at": [int(y), int(x)], "to": int(newv)})
+                changed = True
+
+        # 3. Double-Pixel — sequential in raster order (each accepted fix changes
+        #    snap for later pixels): walk raster order, test the cheap four-window
+        #    pattern inline and run the invariant only for candidates.
+        snap = idx.copy()
+        if h > 2 and w > 2:
+            base_stats = topology_stats(snap)
+            up = _shift(snap, 1, 0)
+            left = _shift(snap, 0, 1)
+            ul = _shift(snap, 1, 1)
+            for y in range(1, h - 1):
+                for x in range(1, w - 1):
+                    v = snap[y, x]
+                    if v == 0 or prot[y, x]:
+                        continue
+                    if up[y, x] == v and left[y, x] == v and ul[y, x] == v \
+                            and snap[y - 1, x + 1] != v and snap[y + 1, x - 1] != v:
+                        cand_vals = [int(snap[y + dy, x + dx]) for dy, dx in n4
+                                     if snap[y + dy, x + dx] != v]
+                        if not cand_vals:
                             continue
-                    if vals:
-                        counts = {}
-                        for vv in vals:
-                            counts[vv] = counts.get(vv, 0) + 1
-                        newv = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
-                    else:
-                        newv = 0
-                    idx[y, x] = newv
-                    log.append({"rule": "orphan_pixel", "at": [y, x], "to": int(newv)})
-                    changed = True
-
-        # 3. Double-Pixel
-        snap = idx.copy()
-        base_stats = topology_stats(snap)
-        for y in range(1, h - 1):
-            for x in range(1, w - 1):
-                v = snap[y, x]
-                if v == 0 or prot[y, x]:
-                    continue
-                up, left, ul = snap[y - 1, x], snap[y, x - 1], snap[y - 1, x - 1]
-                if up == v and left == v and ul == v and snap[y - 1, x + 1] != v and snap[y + 1, x - 1] != v:
-                    cand_vals = [snap[ny, nx] for ny, nx in _n4(y, x, h, w) if snap[ny, nx] != v]
-                    if not cand_vals:
-                        continue
-                    counts = {}
-                    for vv in cand_vals:
-                        counts[vv] = counts.get(vv, 0) + 1
-                    has_zero = 0 in counts
-                    newv = sorted(counts.items(), key=lambda kv: (-kv[1], (0 if (has_zero and kv[0] == 0) else 1), kv[0]))[0][0]
-                    trial = snap.copy()
-                    trial[y, x] = newv
-                    if topology_stats(trial) == base_stats:
-                        idx[y, x] = newv
-                        snap[y, x] = newv
-                        log.append({"rule": "double_pixel", "at": [y, x], "to": int(newv)})
-                        changed = True
+                        counts: dict[int, int] = {}
+                        for c in cand_vals:
+                            counts[c] = counts.get(c, 0) + 1
+                        has_zero = 0 in counts
+                        newv = sorted(counts.items(), key=lambda kv: (
+                            -kv[1], (0 if (has_zero and kv[0] == 0) else 1), kv[0]))[0][0]
+                        trial = snap.copy()
+                        trial[y, x] = newv
+                        if topology_stats(trial) == base_stats:
+                            idx[y, x] = newv
+                            snap[y, x] = newv
+                            up[y, x] = left[y, x] = ul[y, x] = newv
+                            up[y + 1, x] = newv      # up[y+1,x] = snap[y,x]
+                            left[y, x + 1] = newv    # left[y,x+1] = snap[y,x]
+                            ul[y + 1, x + 1] = newv  # ul[y+1,x+1] = snap[y,x]
+                            log.append({"rule": "double_pixel", "at": [y, x], "to": int(newv)})
+                            changed = True
 
         if not changed:
             break

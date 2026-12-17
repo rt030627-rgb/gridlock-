@@ -93,6 +93,30 @@ def _setup_logging() -> None:
         sys.stderr = _StreamToLog(logging.ERROR)
 
 
+def _unblock_command(folder: str) -> str:
+    """PowerShell one-liner that clears Zone.Identifier (Mark-of-the-Web) recursively."""
+    return f'Get-ChildItem -Path "{folder}" -Recurse | Unblock-File'
+
+
+def _is_motw_error(exc: BaseException) -> bool:
+    """True when a failed webview start looks like a blocked Python.Runtime.dll (MotW)."""
+    text = f"{type(exc).__name__}: {exc}"
+    return "Python.Runtime" in text or "LoadLibrary" in text or "Zone.Identifier" in text
+
+
+def _motw_message(folder: str, log_path: str) -> str:
+    return (
+        "GridLock이 Python.Runtime.dll을 불러오지 못했습니다.\n"
+        "대부분 압축 파일에 붙은 '차단(Mark-of-the-Web)' 때문입니다.\n\n"
+        "해결 방법 (둘 중 하나):\n"
+        "  1) ZIP 파일 속성 → '차단 해제'에 체크 → 다시 압축 풀기\n"
+        "  2) PowerShell에서 아래 명령 실행 후 다시 시작:\n\n"
+        f"{_unblock_command(folder)}\n\n"
+        f"압축을 푼 폴더: {folder}\n"
+        f"로그: {log_path}"
+    )
+
+
 def _message_box(title: str, text: str) -> None:
     """Native message box for startup failures (best effort, never raises)."""
     try:
@@ -225,8 +249,15 @@ def main(argv: list[str] | None = None) -> int:
     try:
         from gridlock.server.app import serve
 
-        rc = serve(port=args.port, no_browser=True, project_dir=args.project,
-                   app_mode=True, allow_browser_fallback=not frozen)
+        try:
+            rc = serve(port=args.port, no_browser=True, project_dir=args.project,
+                       app_mode=True, allow_browser_fallback=not frozen)
+        except RuntimeError as e:
+            if frozen and _is_motw_error(e):
+                _message_box(APP_TITLE, _motw_message(
+                    str(Path(sys.executable).resolve().parent), str(_log_path())))
+                return 1
+            raise
         if rc != 0 or frozen:
             # In package mode a failed native window is an error worth showing;
             # serve() already returned 1 when the webview failed (allow_fallback=False).

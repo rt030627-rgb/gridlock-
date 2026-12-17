@@ -1,0 +1,192 @@
+{
+  "version": "v0.2.0",
+  "commit": "968641d",
+  "cases": {
+    "clean16_k8": {
+      "semantic_digest": "22a0673a196ae677d6fcb3c33d42dec4d0e302fe73c9f2b3ad410f9a640fe803",
+      "idx_shape": [
+        16,
+        16
+      ],
+      "palette_hex": [
+        "#3DDC5A",
+        "#DCC83C",
+        "#3C6EDC",
+        "#8C46C8",
+        "#DC3C3C"
+      ],
+      "grid_chosen": {
+        "pitch_x": 8.0,
+        "pitch_y": 8.0,
+        "phase_x": null,
+        "phase_y": null,
+        "cols": 16,
+        "rows": 16
+      }
+    },
+    "clean24_k7_odd": {
+      "semantic_digest": "be8188595a1014120c3a3783247b08b0cd98bfbb083c9e5a0034573c465b9e7c",
+      "idx_shape": [
+        24,
+        24
+      ],
+      "palette_hex": [
+        "#8C46C8",
+        "#3C6EDC",
+        "#DC3C3C",
+        "#DCC83C",
+        "#3DDC5A"
+      ],
+      "grid_chosen": {
+        "pitch_x": 7.0,
+        "pitch_y": 7.0,
+        "phase_x": null,
+        "phase_y": null,
+        "cols": 24,
+        "rows": 24
+      }
+    },
+    "phase_2px_k8": {
+      "semantic_digest": "61615802a6f27a8f97cd318ed0e06d062d8e639da803bfab46b02db4dbbe8237",
+      "idx_shape": [
+        16,
+        17
+      ],
+      "palette_hex": [
+        "#3DDC5A",
+        "#8C46C8",
+        "#3C6EDC",
+        "#DC3C3C",
+        "#DCC83C"
+      ],
+      "grid_chosen": {
+        "pitch_x": 8.0,
+        "pitch_y": 8.0,
+        "phase_x": null,
+        "phase_y": null,
+        "cols": 17,
+        "rows": 16
+      }
+    },
+    "alpha_sprite_k8": {
+      "semantic_digest": "72f1bfa1f43207a52a1d40fa4666b34de45672443bc9ac8b0eee5ab768488dfc",
+      "idx_shape": [
+        16,
+        16
+      ],
+      "palette_hex": [
+        "#3C6EDC",
+        "#8C46C8",
+        "#3DDC5A",
+        "#DCC83C",
+        "#DC3C3C"
+      ],
+      "grid_chosen": {
+        "pitch_x": 8.0,
+        "pitch_y": 8.0,
+        "phase_x": null,
+        "phase_y": null,
+        "cols": 16,
+        "rows": 16
+      }
+    },
+    "gaussian_noise_k8": {
+      "semantic_digest": "722580939f76959e4705a47eb6769b23a751da03d3cd038a13ea48618f0d7ba4",
+      "idx_shape": [
+        16,
+        16
+      ],
+      "palette_hex": [
+        "#500F8B",
+        "#8C46C7",
+        "#DB7CDB",
+        "#00A356",
+        "#3DDC5A",
+        "#43FFDB",
+        "#901900",
+        "#DC3D3C",
+        "#FF914F",
+        "#829A23",
+        "#DCC83C",
+        "#E9FFA2"
+      ],
+      "grid_chosen": {
+        "pitch_x": 8.0,
+        "pitch_y": 8.0,
+        "phase_x": null,
+        "phase_y": null,
+        "cols": 16,
+        "rows": 16
+      }
+    },
+    "pixelize_t16": {
+      "semantic_digest": "ecfadb278bff8018b637a9dd46b5f7b335f58dddc421d53db0fd976995c9e572",
+      "idx_shape": [
+        16,
+        16
+      ],
+      "palette_hex": [
+        "#6882BD",
+        "#C1B45D",
+        "#C48C61",
+        "#7BA795",
+        "#CF5A55",
+        "#A36C96",
+        "#80CD60",
+        "#7C63C4"
+      ],
+      "grid_chosen": {
+        "pitch_x": 6.25,
+        "pitch_y": 6.25,
+        "phase_x": null,
+        "phase_y": null,
+        "cols": 16,
+        "rows": 16
+      }
+    },
+    "protected_cell": {
+      "semantic_digest": "02e952acdc15bed9ce195f42fac17d5221834eb4ca6695b2b173397f54c86ced",
+      "idx_shape": [
+        16,
+        16
+      ],
+      "palette_hex": [
+        "#3C6EDC",
+        "#8C46C8",
+        "#DC3C3C",
+        "#3DDC5A",
+        "#DCC83C"
+      ],
+      "grid_chosen": {
+        "pitch_x": 8.0,
+        "pitch_y": 8.0,
+        "phase_x": null,
+        "phase_y": null,
+        "cols": 16,
+        "rows": 16
+      }
+    },
+    "grid_override": {
+      "semantic_digest": "d2ee797b960a1f43fce3f9d43766289070ec58898946abdd6b285745d2a24032",
+      "idx_shape": [
+        16,
+        16
+      ],
+      "palette_hex": [
+        "#DC3C3C",
+        "#3C6EDC",
+        "#8C46C8",
+        "#DCC83C",
+        "#3DDC5A"
+      ],
+      "grid_chosen": {
+        "pitch_x": 8.0,
+        "pitch_y": 8.0,
+        "phase_x": null,
+        "phase_y": null,
+        "cols": 16,
+        "rows": 16
+      }
+    }
+  }
+}

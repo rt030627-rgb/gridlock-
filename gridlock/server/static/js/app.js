@@ -572,7 +572,10 @@
   async function doExport(fmt) {
     if (!state.pid || !state.result) return;
     try {
-      const r = await api("/api/projects/" + state.pid + "/export?format=" + fmt, {
+      const scaleSel = $("export-scale");
+      const scale = scaleSel ? scaleSel.value : "1";
+      const r = await api("/api/projects/" + state.pid + "/export?format=" + fmt
+        + (scale && scale !== "1" ? "&scale=" + scale : ""), {
         method: "POST",
         headers: { "if-match": '"' + state.revision + '"' },
       });

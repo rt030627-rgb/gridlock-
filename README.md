@@ -34,6 +34,9 @@ Unzip, then run `GridLock.exe` (Windows) or `GridLock.app` (macOS).
 
 **Windows — SmartScreen.** A downloaded zip inherits the Mark-of-the-Web, so the
 first run may show "Windows protected your PC" → *More info* → *Run anyway*.
+If Python.Runtime.dll is still blocked, tick **Unblock** in the ZIP properties
+before extracting, or run
+`Get-ChildItem -Path "<extracted folder>" -Recurse | Unblock-File` in PowerShell.
 (Unofficial upstream builds are unsigned.)
 
 **macOS — first launch.** The app is ad-hoc signed, not notarized.

@@ -223,3 +223,11 @@ jobs:
             - **Platforms:** Windows x64 zip is attached. The macOS arm64 zip
               is built on GitHub's `macos-15` (Apple Silicon) runner as a
               best-effort job (`continue-on-error`).
+            - **Windows first run (Mark-of-the-Web):** if the download shows
+              "Windows protected your PC" → **More info** → **Run anyway**. If
+              `Python.Runtime.dll` is still blocked, tick **Unblock** in the ZIP
+              properties before extracting, or run
+              `Get-ChildItem -Path "<extracted folder>" -Recurse | Unblock-File`
+              in PowerShell.
+            - **Export scale:** the Studio export dropdown adds 1× / 4× / 8×
+              (NEAREST); the default 1× Indexed PNG is unchanged.

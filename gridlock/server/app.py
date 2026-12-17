@@ -305,9 +305,14 @@ def create_app(project_root: str | Path, security: Security | None = None,
                 fmt = body.get("format") if isinstance(body, dict) else None
             except Exception:
                 fmt = None
+        scale_raw = request.query_params.get("scale", "1")
+        try:
+            scale = int(scale_raw)
+        except (TypeError, ValueError):
+            scale = 1
         if fmt:
             try:
-                data, fname, media = studio.export_bytes(store, pid, str(fmt))
+                data, fname, media = studio.export_bytes(store, pid, str(fmt), scale=scale)
             except ValueError as e:
                 return JSONResponse(status_code=400, content={"error_code": "E_BAD_REQUEST",
                                                               "message": str(e)[:200]})
@@ -488,7 +493,12 @@ def _run_pywebview(url: str, title: str = "GridLock", width: int = 1280, height:
     """
     try:
         import webview  # type: ignore
-    except Exception:
+    except Exception as exc:  # noqa: BLE001
+        # A blocked Python.Runtime.dll (Mark-of-the-Web) raises RuntimeError here;
+        # let it reach the entry point so the user gets the Unblock hint, not the
+        # generic "webview missing" message.
+        if "Python.Runtime" in f"{type(exc).__name__}: {exc}":
+            raise
         return None
     bridge = js_api
     if bridge is None:

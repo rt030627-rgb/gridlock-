@@ -377,7 +377,16 @@ def effective_palette(store, pid: str, state: dict[str, Any]) -> list[str]:
     return base
 
 
-def export_bytes(store, pid: str, fmt: str) -> tuple[bytes, str, str]:
+def _nearest_upscale_bytes(idx: np.ndarray, k: int) -> np.ndarray:
+    """Integer NEAREST upscale of an index grid (v0.2.5 share/preview export)."""
+    if k == 1:
+        return idx
+    return np.repeat(np.repeat(idx, k, axis=0), k, axis=1)
+
+
+def export_bytes(store, pid: str, fmt: str, scale: int = 1) -> tuple[bytes, str, str]:
+    if scale not in (1, 4, 8):
+        raise ValueError("bad_scale")
     state = store.load_stage_a(pid)
     if state is None or "result" not in state:
         raise ValueError("no_stage_a_result")
@@ -390,9 +399,12 @@ def export_bytes(store, pid: str, fmt: str) -> tuple[bytes, str, str]:
         idx = _remap_indices(idx, base_hex, pal_hex)
     pal_rgb = [hex_to_rgb(h) for h in pal_hex]
 
+    suffix = "" if scale == 1 else f"@{scale}x"
     if fmt == "png":
-        data = encode_indexed_png(cols, rows, pal_rgb, idx.tobytes(), deterministic=True)
-        return data, f"{pid}.png", "image/png"
+        big = _nearest_upscale_bytes(idx, scale)
+        data = encode_indexed_png(cols * scale, rows * scale, pal_rgb, big.tobytes(),
+                                  deterministic=True)
+        return data, f"{pid}{suffix}.png", "image/png"
     if fmt == "gpl":
         # index 0 (transparent) is prepended so indices line up with the PNG
         gpl_hex = ["#000000"] + pal_hex
@@ -404,7 +416,9 @@ def export_bytes(store, pid: str, fmt: str) -> tuple[bytes, str, str]:
         return (json.dumps(js, ensure_ascii=False, indent=1) + "\n").encode("utf-8"), \
             f"{pid}.json", "application/json"
     if fmt == "zip":
-        png = encode_indexed_png(cols, rows, pal_rgb, idx.tobytes(), deterministic=True)
+        big = _nearest_upscale_bytes(idx, scale)
+        png = encode_indexed_png(cols * scale, rows * scale, pal_rgb, big.tobytes(),
+                                 deterministic=True)
         gpl_hex = ["#000000"] + pal_hex
         gpl = _gpl_text(pid, gpl_hex).encode("utf-8")
         js = json.dumps(aseprite_json([idx], [{"x": 0, "y": 0, "w": cols, "h": rows}],
@@ -417,7 +431,7 @@ def export_bytes(store, pid: str, fmt: str) -> tuple[bytes, str, str]:
                 zi.compress_type = zipfile.ZIP_DEFLATED
                 zi.external_attr = 0o644 << 16
                 zf.writestr(zi, content)
-        return buf.getvalue(), f"{pid}.zip", "application/zip"
+        return buf.getvalue(), f"{pid}{suffix}.zip", "application/zip"
     raise ValueError("bad_format")
 
 
