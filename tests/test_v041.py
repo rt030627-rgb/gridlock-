@@ -181,13 +181,54 @@ def test_add_frames_appends_without_touching_existing(tmp_path):
 
 # --- 4) deterministic cooperative cancel ---------------------------------------
 
+_OPENER = None
+
+
+def _http(base, method, path, *, json_body=None, data=None, headers=None, timeout=60):
+    """Tiny stdlib HTTP helper with a cookie jar (CI has no requests/httpx)."""
+    import json as _json
+    import urllib.error
+    import urllib.request
+    import http.cookiejar
+
+    global _OPENER
+    if _OPENER is None:
+        _OPENER = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    h = dict(headers or {})
+    body = None
+    if json_body is not None:
+        body = _json.dumps(json_body).encode()
+        h.setdefault("content-type", "application/json")
+    elif data is not None:
+        body = data
+    req = urllib.request.Request(base + path, data=body, method=method, headers=h)
+    try:
+        with _OPENER.open(req, timeout=timeout) as r:
+            raw = r.read()
+            return r.status, (_json.loads(raw) if raw[:1] in (b"{", b"[") else raw)
+    except urllib.error.HTTPError as e:
+        raw = e.read()
+        try:
+            payload = _json.loads(raw)
+        except Exception:
+            payload = raw
+        return e.code, payload
+
+
+def _multipart(field, filename, data, ctype="image/png"):
+    bnd = "----v041boundary"
+    head = (f"--{bnd}\r\nContent-Disposition: form-data; name=\"{field}\"; "
+            f"filename=\"{filename}\"\r\nContent-Type: {ctype}\r\n\r\n").encode()
+    tail = f"\r\n--{bnd}--\r\n".encode()
+    return bnd, head + data + tail
+
+
 def test_cancel_during_slow_stage_aborts_commit_and_releases(monkeypatch, tmp_path):
     """Inject a blocking stage in _phase_scan; cancel must stop it, leave no
-    commit, and a following frame add must complete.  Runs against a real
-    uvicorn server so the cancel request reaches the event loop concurrently."""
+    commit, and a following frame add must complete."""
     import socket
     import uvicorn
-    import requests
     import gridlock.grid_recover as gr
     from gridlock.server.app import create_app
     from gridlock.server.security import Security
@@ -217,45 +258,49 @@ def test_cancel_during_slow_stage_aborts_commit_and_releases(monkeypatch, tmp_pa
         time.sleep(0.05)
     base = f"http://127.0.0.1:{port}"
     OR = {"origin": base}
+    global _OPENER
+    _OPENER = None
     try:
-        with requests.Session() as c:
-            assert c.post(base + "/api/session/exchange", json={"token": sec.boot_token},
-                          headers=OR).status_code == 200
-            c.post(base + "/api/projects", json={"id": "v41"}, headers=OR)
-            r = c.post(base + "/api/projects/v41/image", data=_img_bytes(seed=0),
-                       headers={**OR, "content-type": "image/png"})
-            assert r.status_code == 200, r.text
-            rev = r.json()["revision"]
+        st, _ = _http(base, "POST", "/api/session/exchange",
+                      json_body={"token": sec.boot_token}, headers=OR)
+        assert st == 200
+        _http(base, "POST", "/api/projects", json_body={"id": "v41"}, headers=OR)
+        st, payload = _http(base, "POST", "/api/projects/v41/image", data=_img_bytes(seed=0),
+                            headers={**OR, "content-type": "image/png"})
+        assert st == 200, payload
+        rev = payload["revision"]
 
-            monkeypatch.setattr(gr, "_phase_scan", slow_scan)
-            result = {}
+        monkeypatch.setattr(gr, "_phase_scan", slow_scan)
+        result = {}
 
-            def upload():
-                result["r"] = c.post(
-                    base + "/api/projects/v41/image?x=1&job_id=canceljob1",
-                    data=_img_bytes(seed=9), headers={**OR, "content-type": "image/png"})
+        def upload():
+            result["r"] = _http(base, "POST", "/api/projects/v41/image?x=1&job_id=canceljob1",
+                                data=_img_bytes(seed=9),
+                                headers={**OR, "content-type": "image/png"}, timeout=120)
 
-            t = threading.Thread(target=upload)
-            t.start()
-            assert started.wait(30), "slow stage never entered"
-            r = c.post(base + "/api/projects/v41/jobs/canceljob1/cancel", headers=OR)
-            assert r.status_code == 200 and r.json().get("cancel_requested") is True
-            t.join(30)
-            assert not t.is_alive()
-            rr = result.get("r")
-            assert rr is not None and rr.status_code == 409
-            assert rr.json()["error_code"] == "E_CANCELLED"
-            j = c.get(base + "/api/projects/v41/jobs/canceljob1").json()
-            assert j["status"] == "cancelled"
-            # the old state is still frame 0's (the cancelled upload committed nothing)
-            assert c.get(base + "/api/projects/v41/stage-a").json()["size"]
-            # commit lock is free: the next frame add completes normally
-            monkeypatch.setattr(gr, "_phase_scan", real_scan)
-            r = c.post(base + "/api/projects/v41/sheet/frames",
-                       files={"files": ("after.png", _img_bytes(seed=12), "image/png")},
-                       headers={**OR, "if-match": f'"{rev}"'})
-            assert r.status_code == 200, r.text
-            assert len(r.json()["frames"]) == 2
+        t = threading.Thread(target=upload)
+        t.start()
+        assert started.wait(30), "slow stage never entered"
+        st, j = _http(base, "POST", "/api/projects/v41/jobs/canceljob1/cancel", headers=OR)
+        assert st == 200 and j.get("cancel_requested") is True, (st, j)
+        t.join(30)
+        assert not t.is_alive()
+        st, rr = result.get("r") or (None, None)
+        assert st == 409, (st, rr)
+        assert rr["error_code"] == "E_CANCELLED"
+        st, j = _http(base, "GET", "/api/projects/v41/jobs/canceljob1")
+        assert st == 200 and j["status"] == "cancelled"
+        # the old state is still frame 0's (the cancelled upload committed nothing)
+        st, sa = _http(base, "GET", "/api/projects/v41/stage-a")
+        assert st == 200 and sa["size"]
+        # commit lock is free: the next frame add completes normally
+        monkeypatch.setattr(gr, "_phase_scan", real_scan)
+        bnd, body = _multipart("files", "after.png", _img_bytes(seed=12))
+        st, out = _http(base, "POST", "/api/projects/v41/sheet/frames", data=body,
+                        headers={**OR, "content-type": f"multipart/form-data; boundary={bnd}",
+                                 "if-match": f'"{rev}"'})
+        assert st == 200, (st, out)
+        assert len(out["frames"]) == 2
     finally:
         srv.should_exit = True
 
