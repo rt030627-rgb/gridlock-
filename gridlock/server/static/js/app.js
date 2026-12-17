@@ -54,7 +54,14 @@
     loadJob: null,
     loadPoll: null,
     frameSeq: 0,
+    // v0.4.1: per-frame UI state (undo/redo, palette, manual grid, phase, mode...)
+    frameStates: {},
+    previewSeq: 0,
   };
+
+  function newJobId() {
+    return "c" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+  }
 
   const $ = function (id) { return document.getElementById(id); };
 
@@ -109,19 +116,28 @@
       } catch (e) { /* ignore */ }
     }, 140);
   }
-  // one overlay job at a time; cancel aborts the HTTP request it belongs to
+  // one overlay job at a time; cancel aborts the HTTP request AND tells the
+  // server to stop the compute job (v0.4.1 cooperative cancellation)
   function beginLoadJob(kind) {
     const ctrl = new AbortController();
-    state.loadJob = { kind: kind, ctrl: ctrl, cancelled: false };
+    state.loadJob = { kind: kind, ctrl: ctrl, cancelled: false, jobId: newJobId() };
     showLoadOverlay("준비 중…");
     startLoadPoll();
     return state.loadJob;
+  }
+  async function cancelServerJob(jobId) {
+    if (!jobId || !state.pid) return;
+    try {
+      await api("/api/projects/" + state.pid + "/jobs/" + encodeURIComponent(jobId) + "/cancel",
+        { method: "POST" });
+    } catch (e) { /* the abort still ends the HTTP side */ }
   }
   function cancelLoadJob() {
     const j = state.loadJob;
     if (!j) return;
     j.cancelled = true;
     try { j.ctrl.abort(); } catch (e) { /* ignore */ }
+    cancelServerJob(j.jobId);
     hideLoadOverlay();
     toast("작업을 취소했어요");
     setBadge("취소됨", "muted");
@@ -203,6 +219,8 @@
     }
     if ("manual" in payload) state.manual = payload.manual || null;
     updateManualUi();
+    if ($("manual-kind")) syncManualInputs();
+    updateTargetSizeMax();
     updateBanner();
     if (Array.isArray(payload.protected_keys)) {
       state.mask = new Set(payload.protected_keys);
@@ -447,7 +465,7 @@
       const r = await api("/api/projects/" + state.pid + "/palette", {
         method: "PATCH",
         headers: { "content-type": "application/json", "if-match": '"' + state.revision + '"' },
-        body: JSON.stringify({ palette_hex: state.palette }),
+        body: JSON.stringify({ palette_hex: state.palette, frame_id: state.activeFid }),
       });
       if (r.ok) { parseRevision(r); state.paletteEdited = true; }
       else if (r.status === 409) { const j = await r.json(); state.revision = j.revision; toast("리비전이 바뀌었어요 — 다시 시도해주세요", true); }
@@ -496,6 +514,7 @@
   // ---- preview ----------------------------------------------------------
   function previewPayload() {
     return {
+      frame_id: state.activeFid,
       manual: state.manual,
       candidate_index: state.selectedCandidate,
       palette_size: state.paletteSize === "auto" ? null : parseInt(state.paletteSize, 10),
@@ -519,18 +538,31 @@
     const ctrl = new AbortController();
     state.previewAbort = ctrl;
     state.pendingPreview = false;
+    // v0.4.1: the preview request carries the active frame id and a job id so a
+    // cancel can stop the server-side compute; a stale frame answer is ignored.
+    const fid = state.activeFid;
+    const seq = ++state.previewSeq;
+    const jobId = newJobId();
+    const body = previewPayload();
+    body.job_id = jobId;
+    const findJob = state.loadJob;
+    if (findJob) findJob.jobId = jobId;   // the overlay cancel targets this preview
     setLoading(true);
     try {
       const r = await api("/api/projects/" + state.pid + "/stage-a/preview", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(previewPayload()),
+        body: JSON.stringify(body),
         signal: ctrl.signal,
       });
       if (ctrl.signal.aborted) return;
       if (r.ok) {
         const j = await r.json();
+        if (seq !== state.previewSeq || state.activeFid !== fid) return;
+        if (j.frame_id && j.frame_id !== state.activeFid) return;
         if (j.size) applyResult(j);
+      } else if (r.status === 409) {
+        /* cancelled by the user */
       } else {
         const j = await r.json().catch(function () { return {}; });
         toast("프리뷰 실패: " + (j.message || j.error_code || r.status), true);
@@ -563,7 +595,7 @@
       if (r >= 0 && r < rows && c >= 0 && c < cols) arr[r * cols + c] = 1;
     });
     try {
-      const r = await api("/api/projects/" + state.pid + "/frames/0/mask", {
+      const r = await api("/api/projects/" + state.pid + "/frames/" + encodeURIComponent(state.activeFid) + "/mask", {
         method: "PUT",
         headers: { "content-type": "application/json", "if-match": '"' + state.revision + '"' },
         body: JSON.stringify({ mask: arr, w: cols, h: rows }),
@@ -611,7 +643,8 @@
     const job = beginLoadJob("upload");
     updateLoadOverlay("업로드", 5);
     // v0.4.0: pixelize mode skips the heavy Snap A1 entirely on the server
-    let q = "";
+    // v0.4.1: job_id lets the overlay cancel stop the server-side compute
+    let q = "&job_id=" + job.jobId;
     if (state.paletteSize !== "auto") q += "&palette_size=" + state.paletteSize;
     q += "&orphan_max_delta_e=" + state.orphanDe;
     if (state.mode === "pixelize") q += "&mode=pixelize&target_size=" + state.targetSize;
@@ -624,6 +657,7 @@
         setBadge("업로드 실패", "warn");
         return;
       }
+      if (r.status === 409) return;   // cancelled server-side
       const payload = await r.json();
       if (job.cancelled) return;
       await loadBeforeImage(payload.image);
@@ -634,11 +668,13 @@
       syncPhaseSliders();
       state.manual = null;
       state.bannerDismissed = false;
+      state.frameStates = {};         // new project image: fresh per-frame state
       $("dropzone").hidden = true;
       $("workspace").hidden = false;
       state.activeFid = "0";
       applyResult(payload);
       await loadSheet();
+      updateTargetSizeMax();
       fitZoom();
       if (state.mode === "pixelize") updateLoadOverlay("완료", 100);
       // v0.4.0: a big non-pixel-art illustration in Snap mode is slow — say so
@@ -700,6 +736,8 @@
     if (!el) return;
     const multi = state.sheetFrames.length >= 2;
     const busy = !!state.lockBusy;
+    const wrap = $("filmstrip-wrap");
+    if (wrap) wrap.hidden = state.sheetFrames.length === 0;   // v0.4.1: + 프레임 추가 always reachable once a frame exists
     el.hidden = !multi;
     const btn = $("btn-sheet-zip");
     if (btn) btn.disabled = !multi || busy;
@@ -733,9 +771,112 @@
     });
   }
 
+  // ---- v0.4.1: per-frame UI state (undo/redo, manual grid, mode, palette) ----
+  function snapshotFrameUi() {
+    if (!state.activeFid) return;
+    state.frameStates[state.activeFid] = {
+      undo: state.undo.map(function (a) { return a.slice(); }),
+      redo: state.redo.map(function (a) { return a.slice(); }),
+      palette: state.palette.slice(),
+      paletteEdited: state.paletteEdited,
+      manual: state.manual ? Object.assign({}, state.manual) : null,
+      phaseDx: state.phaseDx, phaseDy: state.phaseDy,
+      mode: state.mode, targetSize: state.targetSize, orphanDe: state.orphanDe,
+      outline: state.outline, paletteSize: state.paletteSize, dither: state.dither,
+      selectedCandidate: state.selectedCandidate,
+      bannerDismissed: state.bannerDismissed,
+    };
+  }
+
+  function setModeUi(mode) {
+    state.mode = mode === "pixelize" ? "pixelize" : "snap";
+    document.querySelectorAll("#mode-group .seg").forEach(function (x) {
+      x.classList.toggle("active", x.dataset.mode === state.mode);
+    });
+    const po = $("pixelize-opts");
+    if (po) po.hidden = state.mode !== "pixelize";
+    updateTargetSizeMax();
+  }
+
+  function updateTargetSizeMax() {
+    const inp = $("target-size"), val = $("target-size-val");
+    const srcMax = Math.max(state.imgW || 0, state.imgH || 0);
+    const m = Math.max(8, Math.min(256, srcMax || 256));
+    if (inp) {
+      inp.max = String(m);
+      if (parseInt(inp.value, 10) > m) inp.value = String(m);
+    }
+    const v = inp ? parseInt(inp.value, 10) : state.targetSize;
+    state.targetSize = v;
+    if (val) val.textContent = srcMax ? (v + " / 최대 " + m + "px") : String(v);
+  }
+
+  function syncManualInputs() {
+    const kind = $("manual-kind") ? $("manual-kind").value : "grid";
+    const m = state.manual;
+    if (m && m.kind === "grid") {
+      $("manual-kind").value = "grid";
+      $("manual-a").step = "1"; $("manual-b").step = "1";
+      $("manual-a").value = m.cols; $("manual-b").value = m.rows;
+      $("manual-x").textContent = "×";
+    } else if (m && m.kind === "pitch") {
+      $("manual-kind").value = "pitch";
+      $("manual-a").step = "0.01"; $("manual-b").step = "0.01";
+      $("manual-a").value = Number(m.pitch_x).toFixed(2);
+      $("manual-b").value = Number(m.pitch_y).toFixed(2);
+      $("manual-x").textContent = ",";
+    } else {
+      // no manual grid on this frame: show the frame's own cols/rows or pitch
+      const g = state.result && state.result.grid;
+      if (kind === "pitch") {
+        const px = Math.max(1, Math.round((g ? Number(g.pitch_x) : 4) * 100) / 100);
+        const py = Math.max(1, Math.round((g ? Number(g.pitch_y) : 4) * 100) / 100);
+        $("manual-a").step = "0.01"; $("manual-b").step = "0.01";
+        $("manual-a").value = px.toFixed(2); $("manual-b").value = py.toFixed(2);
+        $("manual-x").textContent = ",";
+      } else {
+        $("manual-a").step = "1"; $("manual-b").step = "1";
+        $("manual-a").value = state.cols || 16; $("manual-b").value = state.rows || 16;
+        $("manual-x").textContent = "×";
+      }
+    }
+    updateManualUi();
+  }
+
+  function restoreFrameUi(fid) {
+    const f = state.frameStates[fid];
+    if (f) {
+      state.undo = f.undo.map(function (a) { return a.slice(); });
+      state.redo = f.redo.map(function (a) { return a.slice(); });
+      state.paletteEdited = f.paletteEdited;
+      state.manual = f.manual ? Object.assign({}, f.manual) : null;
+      state.phaseDx = f.phaseDx; state.phaseDy = f.phaseDy;
+      state.targetSize = f.targetSize; state.orphanDe = f.orphanDe;
+      state.outline = f.outline; state.paletteSize = f.paletteSize; state.dither = f.dither;
+      state.selectedCandidate = f.selectedCandidate;
+      state.bannerDismissed = f.bannerDismissed;
+      setModeUi(f.mode);
+    } else {
+      state.undo = []; state.redo = [];
+      state.paletteEdited = false;
+      state.manual = null;
+      state.phaseDx = 0; state.phaseDy = 0;
+      state.bannerDismissed = false;
+    }
+    // reflect restored controls in the panel
+    const ps = $("palette-size"); if (ps) ps.value = state.paletteSize;
+    const ol = $("outline"); if (ol) ol.value = state.outline;
+    const od = $("orphan-de"); if (od) { od.value = state.orphanDe; $("orphan-de-val").textContent = Number(state.orphanDe).toFixed(2); }
+    const ts = $("target-size"); if (ts) ts.value = state.targetSize;
+    syncPhaseSliders();
+    syncManualInputs();
+    updateTargetSizeMax();
+  }
+
   async function selectSheetFrame(fid) {
     if (!state.pid || fid === state.activeFid) return;
     if (state.lockBusy) { toast("팔레트 락이 끝날 때까지 기다려 주세요"); return; }
+    snapshotFrameUi();                      // v0.4.1: keep this frame's undo/palette/mode
     // v0.4.0: sequence guard — a late answer for an older click must not win
     const seq = ++state.frameSeq;
     if (state.previewAbort) { state.previewAbort.abort(); state.previewAbort = null; }
@@ -748,21 +889,23 @@
       const j = await r.json();
       if (seq !== state.frameSeq) return;
       state.activeFid = fid;
-      state.manual = null;
-      state.bannerDismissed = false;
-      state.phaseDx = 0; state.phaseDy = 0;
-      state.paletteEdited = false;
-      state.undo = []; state.redo = [];
       // v0.4.0 Critical fix: every per-frame piece of state follows the click —
       // candidates (absent from a frame payload → must be cleared), the source
       // image, the grid, the palette and the ambiguous banner.
       state.candidates = j.candidates || [];
-      state.selectedCandidate = 0;
       state.ambiguous = !!j.ambiguous;
-      syncPhaseSliders();
+      restoreFrameUi(fid);                    // v0.4.1: this frame's undo/palette/manual/mode
       await loadBeforeImage(j.image);
       if (seq !== state.frameSeq) return;
       applyResult(j);
+      {
+        const f = state.frameStates[fid];
+        if (f) {
+          state.paletteEdited = !!f.paletteEdited;
+          state.undo = f.undo.map(function (a) { return a.slice(); });
+          state.redo = f.redo.map(function (a) { return a.slice(); });
+        }
+      }
       renderFilmstrip();
       fitZoom();
       draw();
@@ -799,13 +942,14 @@
   async function addSheetFiles(files) {
     if (!state.pid || !files || !files.length) return;
     if (state.lockBusy) { toast("팔레트 락이 끝날 때까지 기다려 주세요", true); return; }
+    snapshotFrameUi();                    // v0.4.1: keep the current frame's edits
     const jb = beginLoadJob("frames");
     updateLoadOverlay("프레임 추가", 20);
     const fd = new FormData();
     for (let i = 0; i < files.length; i++) fd.append("files", files[i], files[i].name || ("frame" + i + ".png"));
     setLoading(true);
     try {
-      const r = await sheetApi("/sheet/frames", {
+      const r = await sheetApi("/sheet/frames?job_id=" + encodeURIComponent(jb.jobId), {
         method: "POST", body: fd, headers: { "if-match": '"' + state.revision + '"' },
       });
       if (!r.ok) {
@@ -817,7 +961,19 @@
       if (j.revision) state.revision = j.revision;
       state.sheetFrames = j.frames || [];
       renderFilmstrip();
-      toast(files.length + "개 프레임을 추가했어요");
+      const added = j.added || [];
+      if (added.length) {
+        // v0.4.1: always APPEND — activate the newly added frame (last one)
+        const newFid = added[added.length - 1].fid;
+        const idx = state.sheetFrames.findIndex(function (f) { return f.fid === newFid; });
+        toast(added.length === 1
+          ? "프레임 " + (idx + 1) + "(으)로 추가했어요"
+          : added.length + "개 프레임을 추가했어요");
+        state.activeFid = "";               // force selectSheetFrame to load it
+        await selectSheetFrame(newFid);
+      } else {
+        toast(files.length + "개 프레임을 추가했어요");
+      }
     } catch (e) {
       if (e && e.name === "AbortError") return;
       toast("프레임 추가 오류", true);
@@ -959,7 +1115,8 @@
       const scaleSel = $("export-scale");
       const scale = scaleSel ? scaleSel.value : "1";
       const r = await api("/api/projects/" + state.pid + "/export?format=" + fmt
-        + (scale && scale !== "1" ? "&scale=" + scale : ""), {
+        + (scale && scale !== "1" ? "&scale=" + scale : "")
+        + (state.activeFid && state.activeFid !== "0" ? "&frame_id=" + encodeURIComponent(state.activeFid) : ""), {
         method: "POST",
         headers: { "if-match": '"' + state.revision + '"' },
       });
@@ -1018,7 +1175,8 @@
     const scale = scaleSel ? scaleSel.value : "1";
     try {
       const r = await api("/api/projects/" + state.pid + "/export?format=png"
-        + (scale && scale !== "1" ? "&scale=" + scale : ""), {
+        + (scale && scale !== "1" ? "&scale=" + scale : "")
+        + (state.activeFid && state.activeFid !== "0" ? "&frame_id=" + encodeURIComponent(state.activeFid) : ""), {
         method: "POST",
         headers: { "if-match": '"' + state.revision + '"' },
       });
@@ -1077,15 +1235,48 @@
     $("btn-open").addEventListener("click", function () { $("file-input").click(); });
     $("file-input").addEventListener("change", function (e) {
       const fl = e.target.files ? Array.prototype.slice.call(e.target.files) : [];
-      if (fl.length === 1) { uploadBlob(fl[0], fl[0].name); }
-      else if (fl.length > 1) {
-        if (!state.result) uploadBlob(fl[0], fl[0].name).then(function () { addSheetFiles(fl.slice(1)); });
-        else addSheetFiles(fl);
-      }
+      if (!fl.length) { e.target.value = ""; return; }
+      // v0.4.1: "파일 열기" replaces the project (single = one fresh image,
+      // multiple = a fresh multi-frame project).  Use "+ 프레임 추가" to append.
+      if (state.result) newProjectWithFiles(fl);
+      else if (fl.length === 1) uploadBlob(fl[0], fl[0].name);
+      else newProjectWithFiles(fl);
       e.target.value = "";
     });
 
-    // drag & drop on the whole stage
+    // v0.4.1: "+ 프레임 추가" button + filmstrip drop ALWAYS append (never replace)
+    const addBtn = $("btn-add-frame"), frameInput = $("frame-input"), fsw = $("filmstrip-wrap");
+    if (addBtn && frameInput) {
+      addBtn.addEventListener("click", function () {
+        if (state.lockBusy) { toast("팔레트 락이 끝날 때까지 기다려 주세요", true); return; }
+        frameInput.click();
+      });
+      frameInput.addEventListener("change", function (e) {
+        const fl = e.target.files ? Array.prototype.slice.call(e.target.files) : [];
+        if (fl.length) addSheetFiles(fl);
+        e.target.value = "";
+      });
+    }
+    if (fsw) {
+      ["dragenter", "dragover"].forEach(function (ev) {
+        fsw.addEventListener(ev, function (e) {
+          e.preventDefault(); e.stopPropagation();
+          fsw.classList.add("dragover");
+        });
+      });
+      ["dragleave", "drop"].forEach(function (ev) {
+        fsw.addEventListener(ev, function (e) {
+          e.preventDefault(); e.stopPropagation();
+          fsw.classList.remove("dragover");
+          if (ev === "drop") {
+            const fl = e.dataTransfer && e.dataTransfer.files ? Array.prototype.slice.call(e.dataTransfer.files) : [];
+            if (fl.length) addSheetFiles(fl);      // always append
+          }
+        });
+      });
+    }
+
+    // drag & drop on the whole stage (canvas area)
     const dz = $("dropzone");
     const stage = $("stage");
     ["dragenter", "dragover"].forEach(function (ev) {
@@ -1102,12 +1293,24 @@
         if (dz) dz.classList.remove("drag");
       });
     });
+    async function newProjectWithFiles(fl) {
+      // v0.4.1: a multi-file drop on the canvas starts a fresh multi-frame project
+      sessionStorage.removeItem("gl_pid");
+      state.pid = null; state.result = null; state.frameStates = {};
+      state.sheetFrames = []; state.activeFid = "0";
+      const ok = await ensureProject();
+      if (!ok) { toast("프로젝트를 만들지 못했어요", true); return; }
+      await uploadBlob(fl[0], fl[0].name);
+      if (fl.length > 1) await addSheetFiles(fl.slice(1));
+    }
     stage.addEventListener("drop", function (e) {
       const fl = e.dataTransfer && e.dataTransfer.files ? Array.prototype.slice.call(e.dataTransfer.files) : [];
-      if (fl.length === 1) { uploadBlob(fl[0], fl[0].name); }
-      else if (fl.length > 1) {
-        if (!state.result) uploadBlob(fl[0], fl[0].name).then(function () { addSheetFiles(fl.slice(1)); });
-        else addSheetFiles(fl);
+      if (fl.length === 1) {
+        // single drop: append when the project already has a frame, else first upload
+        if (state.result && state.sheetFrames.length >= 1) addSheetFiles(fl);
+        else uploadBlob(fl[0], fl[0].name);
+      } else if (fl.length > 1) {
+        newProjectWithFiles(fl);
       }
     });
 
@@ -1137,6 +1340,7 @@
       b.classList.add("active");
       state.mode = b.dataset.mode;
       $("pixelize-opts").hidden = state.mode !== "pixelize";
+      updateTargetSizeMax();
       if (state.result) requestPreview();
     });
 
@@ -1231,35 +1435,29 @@
 
     // v0.3.0: manual grid input + ambiguous banner
     $("manual-kind").addEventListener("change", function () {
-      const k = $("manual-kind").value;
-      const g = state.result && state.result.grid;
-      if (k === "grid") {
-        $("manual-a").step = "1"; $("manual-b").step = "1";
-        $("manual-a").value = state.cols || 16; $("manual-b").value = state.rows || 16;
-        $("manual-x").textContent = "×";
-      } else {
-        // v0.4.0: pitch inputs get the current grid's real pitch (2 decimals, >= 1.00)
-        const px = Math.max(1, Math.round((g ? Number(g.pitch_x) : 4) * 100) / 100);
-        const py = Math.max(1, Math.round((g ? Number(g.pitch_y) : 4) * 100) / 100);
-        $("manual-a").step = "0.01"; $("manual-b").step = "0.01";
-        $("manual-a").value = px.toFixed(2); $("manual-b").value = py.toFixed(2);
-        $("manual-x").textContent = ",";
-      }
+      // v0.4.1: switching kind shows this frame's applied manual grid (if any)
+      // or the current cols/rows / pitch (direct input "1, 1" included)
+      syncManualInputs();
     });
     $("manual-apply").addEventListener("click", async function () {
       if (!state.result) return;
       const kind = $("manual-kind").value;
-      const a = parseInt($("manual-a").value, 10);
-      const b = parseInt($("manual-b").value, 10);
-      if (!(a >= 1) || !(b >= 1)) { toast("1 이상의 숫자를 입력해 주세요", true); return; }
-      if (a > 1024 || b > 1024) { toast("1~1024 사이의 숫자를 입력해 주세요", true); return; }
       if (kind === "grid") {
+        const a = parseInt($("manual-a").value, 10);
+        const b = parseInt($("manual-b").value, 10);
+        if (!(a >= 1) || !(b >= 1)) { toast("1 이상의 숫자를 입력해 주세요", true); return; }
+        if (a > 1024 || b > 1024) { toast("1~1024 사이의 숫자를 입력해 주세요", true); return; }
         state.manual = { kind: "grid", cols: a, rows: b };
       } else {
         const pa = parseFloat($("manual-a").value), pb = parseFloat($("manual-b").value);
         if (!(pa >= 1) || !(pb >= 1)) { toast("pitch는 1 이상의 숫자여야 해요", true); return; }
         if (!isFinite(pa) || !isFinite(pb) || pa > 1024 || pb > 1024) { toast("pitch는 1~1024 사이여야 해요", true); return; }
         state.manual = { kind: "pitch", pitch_x: pa, pitch_y: pb };
+      }
+      // v0.4.1: a manual grid only exists in Snap mode — switch back automatically
+      if (state.mode === "pixelize") {
+        setModeUi("snap");
+        toast("격자 직접 입력은 Snap 모드에서 적용돼요 — Snap으로 전환했어요");
       }
       updateManualUi(); updateBanner();
       await requestPreview();

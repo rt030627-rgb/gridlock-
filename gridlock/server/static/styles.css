@@ -191,7 +191,10 @@ kbd { background: var(--panel-2); border: 1px solid var(--line); border-radius: 
 .banner[hidden] { display: none; }
 
 /* v0.3.0 Step 3: filmstrip, sheet export, palette lock progress */
-.filmstrip { display: flex; gap: 8px; overflow-x: auto; padding: 8px 10px; background: #141821; border-top: 1px solid #262d3a; }
+.filmstrip-wrap { display: flex; align-items: center; gap: 8px; padding: 0 10px 0 0; background: #141821; border-top: 1px solid #262d3a; }
+.filmstrip-wrap[hidden] { display: none; }
+.filmstrip { flex: 1 1 auto; display: flex; gap: 8px; overflow-x: auto; padding: 8px 10px; background: transparent; border-top: none; }
+.filmstrip-wrap.dragover { outline: 2px dashed #5b9dd9; }
 .filmstrip[hidden] { display: none; }
 .filmstrip .fchip { flex: 0 0 auto; width: 64px; text-align: center; cursor: pointer; border: 2px solid transparent; border-radius: 6px; padding: 2px; background: #1c222d; position: relative; }
 .filmstrip .fchip.active { border-color: #5b9dd9; }

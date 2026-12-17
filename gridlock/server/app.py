@@ -156,19 +156,38 @@ def create_app(project_root: str | Path, security: Security | None = None,
         hexes = body.get("palette_hex", [])
         if not isinstance(hexes, list) or len(hexes) > 64:
             return JSONResponse(status_code=400, content={"error_code": "E_BAD_REQUEST"})
-        store.save_palette(pid, hexes)
+        # v0.4.1: per-frame palette — a PATCH on frame f1 never touches frame 0
+        fid = str(body.get("frame_id") or request.query_params.get("frame_id") or "0")
+        from . import frames as frames_mod
+
+        if not frames_mod.valid_fid(fid):
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_FRAME_ID"})
+        if fid == "0":
+            store.save_palette(pid, hexes)
+        else:
+            st = frames_mod.load_state(store, pid, fid)
+            if st is None:
+                raise HTTPException(status_code=404)
+            frames_mod.set_edited_palette(store, pid, fid, hexes, st)
+            frames_mod.save_state(store, pid, fid, st)
         meta = store.read_meta(pid)
         meta["palette_hex"] = hexes
         meta["revision"] = rev + 1
         store.write_meta(pid, meta)
-        store.append_event(pid, {"type": "palette", "revision": meta["revision"], "at": time.time()})
-        return JSONResponse({"revision": meta["revision"]}, headers={"ETag": sec.etag(meta["revision"])})
+        store.append_event(pid, {"type": "palette", "fid": fid, "revision": meta["revision"],
+                                 "at": time.time()})
+        return JSONResponse({"revision": meta["revision"], "frame_id": fid},
+                            headers={"ETag": sec.etag(meta["revision"])})
 
     @app.put("/api/projects/{pid}/frames/{fid}/mask")
     async def put_mask(pid: str, fid: str, request: Request):
         rev, err = _check_if_match(request, pid)
         if err:
             return err
+        from . import sheet as sheet_mod
+
+        if not sheet_mod.valid_fid(fid):
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_FRAME_ID"})
         body = await request.json()
         mask = body.get("mask", [])
         w, h = int(body.get("w", 0)), int(body.get("h", 0))
@@ -240,14 +259,25 @@ def create_app(project_root: str | Path, security: Security | None = None,
                 continue
             files.append((data, getattr(up, "filename", None) or "frame.png",
                           getattr(up, "content_type", None) or "image/png"))
-        try:
-            out = sheet_mod.add_frames(store, pid, files)
-        except InputError as e:
-            code = getattr(e, "code", "E_INPUT_FORMAT")
-            status = 413 if code == "E_INPUT_TOO_LARGE" else 400
-            return JSONResponse(status_code=status, content=upload_error_body(code, str(e)))
-        except ValueError as e:
-            return JSONResponse(status_code=400, content=upload_error_body(str(e), str(e)))
+        import asyncio
+
+        from . import compute as compute_mod
+
+        job = await asyncio.to_thread(
+            compute_mod.run, pid, "add-frames",
+            lambda ev: sheet_mod.add_frames(store, pid, files, cancel_event=ev),
+            job_id=request.query_params.get("job_id"))
+        if job["status"] == "cancelled":
+            return JSONResponse(status_code=409, content={
+                "error_code": "E_CANCELLED", "job_id": job["job_id"],
+                "message": "작업을 취소했어요."})
+        if job["status"] != "done":
+            code = job.get("error_code") or "E_BAD_REQUEST"
+            if code in ("E_SHEET_FULL", "E_LOCK_RUNNING"):
+                return JSONResponse(status_code=400, content=upload_error_body(code, job.get("error") or ""))
+            return JSONResponse(status_code=400, content=upload_error_body(code, job.get("error") or ""))
+        out = dict(job["result"])
+        out["job_id"] = job["job_id"]
         meta = store.read_meta(pid)
         rev2 = int(meta.get("revision", 1)) + 1
         meta["revision"] = rev2
@@ -320,20 +350,32 @@ def create_app(project_root: str | Path, security: Security | None = None,
         return JSONResponse({"job_id": job["job_id"], "total": job["total"],
                              "revision": rev}, headers={"ETag": sec.etag(rev)})
 
+    def _any_job(job_id: str):
+        j = sheet_mod.get_job(job_id)
+        if j is not None:
+            return j, "sheet"
+        from . import compute as compute_mod
+
+        j = compute_mod.get_job(job_id)
+        return (j, "compute") if j is not None else (None, None)
+
     @app.get("/api/projects/{pid}/jobs/{job_id}")
     async def sheet_job_get(pid: str, job_id: str):
-        j = sheet_mod.get_job(job_id)
+        j, _src = _any_job(job_id)
         if j is None or j.get("project_id") != pid:
             raise HTTPException(status_code=404)
         return JSONResponse(j)
 
     @app.post("/api/projects/{pid}/jobs/{job_id}/cancel")
     async def sheet_job_cancel(pid: str, job_id: str, request: Request):
-        j = sheet_mod.get_job(job_id)
+        from . import compute as compute_mod
+
+        j, src = _any_job(job_id)
         if j is None or j.get("project_id") != pid:
             raise HTTPException(status_code=404)
-        ok = sheet_mod.cancel_job(job_id)
-        return JSONResponse({"cancel_requested": ok, **sheet_mod.get_job(job_id)})
+        ok = sheet_mod.cancel_job(job_id) if src == "sheet" else compute_mod.cancel_job(job_id)
+        j2, _ = _any_job(job_id)
+        return JSONResponse({"cancel_requested": ok, **(j2 or {})})
 
     @app.post("/api/projects/{pid}/sheet/export")
     async def sheet_export(pid: str, request: Request):
@@ -402,19 +444,30 @@ def create_app(project_root: str | Path, security: Security | None = None,
             up_ts = int(qs["target_size"]) if qs.get("target_size") else None
         except ValueError:
             up_ts = None
-        try:
-            result = studio.handle_upload(store, pid, data, filename, mime,
-                                          palette_size=ps, orphan_max_delta_e=orph,
-                                          mode=up_mode, target_size=up_ts)
-        except InputError as e:
-            code = getattr(e, "code", "E_INPUT_FORMAT")
+        import asyncio
+
+        from . import compute as compute_mod
+
+        job_id = qs.get("job_id")
+        job = await asyncio.to_thread(
+            compute_mod.run, pid, "upload",
+            lambda ev: studio.handle_upload(store, pid, data, filename, mime,
+                                            palette_size=ps, orphan_max_delta_e=orph,
+                                            mode=up_mode, target_size=up_ts,
+                                            cancel_event=ev),
+            job_id=job_id)
+        if job["status"] == "cancelled":
+            return JSONResponse(status_code=409, content={
+                "error_code": "E_CANCELLED", "job_id": job["job_id"],
+                "message": "작업을 취소했어요."})
+        if job["status"] != "done":
+            code = job.get("error_code") or "E_BAD_REQUEST"
             status = 413 if code == "E_INPUT_TOO_LARGE" else 400
             return JSONResponse(status_code=status,
-                                content=upload_error_body(code, str(e)))
-        except Exception as e:
-            return JSONResponse(status_code=400,
-                                content=upload_error_body("E_BAD_REQUEST", str(e)))
-        return JSONResponse(result)
+                                content=upload_error_body(code, job.get("error") or ""))
+        res = dict(job["result"])
+        res["job_id"] = job["job_id"]
+        return JSONResponse(res)
 
     @app.get("/api/projects/{pid}/stage-a")
     async def stage_a_state(pid: str):
@@ -460,17 +513,37 @@ def create_app(project_root: str | Path, security: Security | None = None,
 
     @app.post("/api/projects/{pid}/stage-a/preview")
     async def stage_a_preview(pid: str, request: Request):
-        """Compute-only: If-Match exempt; response carries the current revision."""
+        """Compute-only: If-Match exempt; response carries the current revision.
+
+        v0.4.1: body.frame_id selects the frame (default "0"); the computation
+        runs in the caller's thread but writes state only for that frame.
+        """
         body = await request.json()
+        body = body or {}
+        from ..cancel import BudgetExceeded
         from ..preprocess import InputError
 
-        try:
-            return JSONResponse(studio.handle_preview(store, pid, body or {}))
-        except InputError as e:
-            return JSONResponse(status_code=400, content=upload_error_body(e.code, str(e)))
-        except Exception as e:
-            return JSONResponse(status_code=400,
-                                content=upload_error_body("E_BAD_REQUEST", str(e)))
+        fid = str(body.get("frame_id") or request.query_params.get("frame_id") or "0")
+        import asyncio
+
+        from . import compute as compute_mod
+
+        job = await asyncio.to_thread(
+            compute_mod.run, pid, "preview",
+            lambda ev: studio.handle_preview(store, pid, body, fid=fid, cancel_event=ev),
+            job_id=body.get("job_id") or request.query_params.get("job_id"))
+        # keep job_id visible to callers: the body may also carry "job_id_pre" for
+        # cancel-before-start; the real id is in the response.
+        if job["status"] == "cancelled":
+            return JSONResponse(status_code=409, content={
+                "error_code": "E_CANCELLED", "job_id": job["job_id"],
+                "message": "작업을 취소했어요."})
+        if job["status"] != "done":
+            code = job.get("error_code") or "E_BAD_REQUEST"
+            return JSONResponse(status_code=400, content=upload_error_body(code, job.get("error") or ""))
+        res = dict(job["result"])
+        res["job_id"] = job["job_id"]
+        return JSONResponse(res)
 
     @app.post("/api/projects/{pid}/stage-b/generate")
     async def stage_b_generate(pid: str, request: Request):
@@ -500,8 +573,9 @@ def create_app(project_root: str | Path, security: Security | None = None,
                                                           "message": "scale must be 1, 4 or 8"})
         scale = int(scale_raw)
         if fmt:
+            fid = str(request.query_params.get("frame_id") or "0")
             try:
-                data, fname, media = studio.export_bytes(store, pid, str(fmt), scale=scale)
+                data, fname, media = studio.export_bytes(store, pid, str(fmt), scale=scale, fid=fid)
             except ValueError as e:
                 return JSONResponse(status_code=400, content={"error_code": "E_BAD_REQUEST",
                                                               "message": str(e)[:200]})

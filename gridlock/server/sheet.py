@@ -27,6 +27,7 @@ from typing import Any
 import numpy as np
 
 from .. import TOOL_VERSION
+from ..cancel import CancelledError
 from ..filename_safety import sanitize_filename
 from ..memory_util import maybe_malloc_trim
 from ..pipeline import StageAResult, run_stage_a
@@ -119,8 +120,13 @@ def _thumb_png(idx: np.ndarray, pal_rgb: list[tuple[int, int, int]]) -> str:
     ).decode("ascii")
 
 
-def compute_frame_result(rgba: np.ndarray, *, palette_lock: list[tuple[int, int, int]] | None = None):
-    return run_stage_a(rgba, palette_lock=palette_lock)
+def compute_frame_result(rgba: np.ndarray, *, palette_lock: list[tuple[int, int, int]] | None = None,
+                         cancel_event=None):
+    from ..cancel import snap_time_budget
+
+    budget = snap_time_budget(rgba.shape[1], rgba.shape[0])
+    return run_stage_a(rgba, palette_lock=palette_lock, cancel_event=cancel_event,
+                       time_budget_s=budget)
 
 
 def _write_frame_result(dirpath: Path, res: StageAResult, filename: str) -> dict[str, Any]:
@@ -201,38 +207,33 @@ def frame_source_path(store, pid: str, fid: str) -> Path | None:
 
 
 def frame_payload(store, pid: str, fid: str) -> dict[str, Any] | None:
-    """Result payload for one frame (same shape the studio already understands)."""
-    meta = load_frame_meta(store, pid, fid)
-    got = load_frame_idx(store, pid, fid)
-    if meta is None or got is None:
+    """Result payload for one frame (same shape the studio already understands).
+
+    v0.4.1: delegates to the per-frame state layer (frames.py) so a frame keeps
+    its own grid/palette/mask/params instead of being rebuilt from meta.json.
+    """
+    from . import frames as frames_mod
+
+    if not valid_fid(fid):
         return None
-    idx, pal_hex = got
-    rows, cols = int(idx.shape[0]), int(idx.shape[1])
-    pal_rgb = [tuple(int(h[i:i + 2], 16) for i in (1, 3, 5)) for h in pal_hex]
-    png = encode_indexed_png(cols, rows, pal_rgb, idx.tobytes(), deterministic=True)
-    rev = int(store.read_meta(pid).get("revision", 1))
-    return {
-        "revision": rev, "fid": fid, "filename": meta.get("filename", ""),
-        "image": {"filename": meta.get("filename", ""),
-                  "url": f"/api/projects/{pid}/frames/{fid}/source"},
-        "size": [cols, rows],
-        "grid": {"pitch_x": meta.get("pitch_x", 1.0), "pitch_y": meta.get("pitch_y", 1.0),
-                 "phase_x": meta.get("phase_x", 0.0), "phase_y": meta.get("phase_y", 0.0),
-                 "cols": cols, "rows": rows},
-        "ambiguous": bool(meta.get("ambiguous", False)),
-        "warnings": list(meta.get("warnings", [])),
-        "palette_hex": pal_hex, "palette_size": len(pal_hex),
-        "idx0_ratio": round(float((idx == 0).mean()) if idx.size else 0.0, 4),
-        "png_b64": base64.b64encode(png).decode("ascii"),
-        "idx_b64": base64.b64encode(idx.tobytes()).decode("ascii"),
-        "params": {"candidate_index": 0},
-    }
+    if not any(f.get("fid") == fid for f in load_index(store, pid).get("frames", [])):
+        return None
+    return frames_mod.frame_payload(store, pid, fid)
 
 
 # --- adding frames -----------------------------------------------------------
 
-def add_frames(store, pid: str, files: list[tuple[bytes, str, str]]) -> dict[str, Any]:
-    """Add uploaded files as sheet frames (main frame "0" untouched)."""
+def add_frames(store, pid: str, files: list[tuple[bytes, str, str]],
+               cancel_event=None) -> dict[str, Any]:
+    """Add uploaded files as sheet frames (main frame "0" untouched).
+
+    v0.4.1: cooperative cancel between files and inside each frame's A1 search
+    (``cancel_event``); the index write re-checks the cancel flag under the
+    commit lock so a cancelled add leaves no partial frame list change.
+    """
+    from ..cancel import check_cancel
+    from . import compute as compute_mod
+
     if active_lock_job(pid):
         raise ValueError("E_LOCK_RUNNING")
     idx = load_index(store, pid)
@@ -241,9 +242,12 @@ def add_frames(store, pid: str, files: list[tuple[bytes, str, str]]) -> dict[str
     if room <= 0 or len(files) > room:
         raise ValueError("E_SHEET_FULL")
     added = []
+    created: list[str] = []
     for data, filename in files:
+        check_cancel(cancel_event)
         fid = _next_fid(idx)
         d = _frame_dir(store, pid, fid)
+        created.append(fid)
         ext = Path(filename or "").suffix.lower()
         if ext not in (".png", ".jpg", ".jpeg", ".webp"):
             ext = ".png"
@@ -251,8 +255,8 @@ def add_frames(store, pid: str, files: list[tuple[bytes, str, str]]) -> dict[str
         _atomic_write(src, data)
         try:
             rgba = load_rgba(src)
-            res = compute_frame_result(rgba)
-        except InputError:
+            res = compute_frame_result(rgba, cancel_event=cancel_event)
+        except Exception:
             shutil.rmtree(d, ignore_errors=True)
             raise
         meta = _write_frame_result(d, res, filename)
@@ -261,7 +265,14 @@ def add_frames(store, pid: str, files: list[tuple[bytes, str, str]]) -> dict[str
                       "ambiguous": meta["ambiguous"], "thumb_b64": meta["thumb_b64"]})
         del rgba, res
         maybe_malloc_trim()
-    save_index(store, pid, idx)
+    with compute_mod.commit_lock(pid):
+        if cancel_event is not None and cancel_event.is_set():
+            for fid in created:
+                shutil.rmtree(sheet_dir(store, pid) / "frames" / fid, ignore_errors=True)
+            from ..cancel import CancelledError
+
+            raise CancelledError("cancelled")
+        save_index(store, pid, idx)
     return {"added": added, "frames": sheet_summary(store, pid)["frames"]}
 
 
@@ -377,13 +388,19 @@ def start_apply_lock(store, pid: str, palette_hex: list[str] | None = None) -> d
                         if not srcs:
                             raise RuntimeError("no_frame_source")
                         rgba = load_rgba(srcs[0])
-                    res = run_stage_a(rgba, palette_lock=palette_rgb)
+                    res = run_stage_a(rgba, palette_lock=palette_rgb,
+                                      cancel_event=ev)
                     meta = load_frame_meta(store, pid, fid) or {}
                     sd = staging / fid
                     sd.mkdir(parents=True, exist_ok=True)
                     _write_frame_result(sd, res, meta.get("filename", ""))
                     job["done"] = i + 1
                     del rgba, res
+                except CancelledError:
+                    # v0.4.1: cooperative cancel inside run_stage_a (A1 search loop)
+                    job.update(status="cancelled", finished_at=time.time())
+                    shutil.rmtree(staging, ignore_errors=True)
+                    return
                 except Exception as e:  # noqa: BLE001
                     job.update(status="failed", error_frame=fid, error=str(e)[:200],
                                finished_at=time.time())
@@ -411,6 +428,8 @@ def start_apply_lock(store, pid: str, palette_hex: list[str] | None = None) -> d
                         for name in ("result.npz", "meta.json"):
                             if (sd / name).exists():
                                 _atomic_write(dd / name, (sd / name).read_bytes())
+                        # v0.4.1: drop any per-frame state.json written before the lock
+                        (dd / "state.json").unlink(missing_ok=True)
             shutil.rmtree(staging, ignore_errors=True)
             meta = store.read_meta(pid)
             meta["revision"] = int(meta.get("revision", 1)) + 1
@@ -461,7 +480,9 @@ def _commit_main_frame(store, pid: str, sd: Path) -> None:
     if "palette_lock" not in r["warnings"]:
         r["warnings"] = list(r["warnings"]) + ["palette_lock"]
     state["manual"] = {"kind": "palette_lock"}
-    store.save_stage_a(pid, state)
+    from . import frames as frames_mod
+
+    frames_mod.save_state(store, pid, "0", state)
     store.save_palette(pid, pal_hex)
 
 

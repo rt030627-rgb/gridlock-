@@ -240,3 +240,11 @@ v0.8/v0.9 스펙 문서는 개정하지 않는다. 아래는 구현·실측 근�
 6. **클립보드 왕복** — Ctrl+V 는 붙여넣기 즉시 오버레이를 띄우고, 다중 프레임(2장 이상)이면 프레임 추가, 아니면 교체. `copyResultPng()`(버튼 `#btn-copy-png` + Ctrl+C, 입력칸 포커스 중 제외)가 현재 배율의 결과 PNG 를 `ClipboardItem` 으로 복사하고 "결과 PNG를 클립보드에 복사했어요" 토스트. pywebview 에서는 `api.copy_png` 폴백.
 
 검증: `tests/test_v040.py` 9건 + `tests/test_v040_e2e.py` 1건(헤드리스 Chromium), **219 passed**, 골든 168 0 diff, 0 copyleft, 버전 0.4.0.
+
+## v0.4.1 · 멀티프레임 격리 · 협력적 취소
+
+1. **프레임별 상태** (`gridlock/server/frames.py`) — 프레임 0은 기존 `stage_a/state.json`, 다른 프레임은 `sheet/frames/{fid}/state.json`(+ `result.npz`·`meta.json` 동기화)에 같은 모양의 상태를 둔다. `?frame_id=` 또는 body의 `frame_id`가 없는 요청은 "0". preview/palette/mask/export/프레임 조회가 모두 이 레이어를 거치고, 팔레트 편집은 프레임 0은 `palette.json`, 다른 프레임은 `state.edited_palette`에 저장. 프레임 전환 시 UI는 `state.frameStates[fid]`(undo/redo, palette, manual, phase, mode, targetSize)로 복원. `POST .../stage-a/preview` 응답에 `frame_id`를 넣고 프론트는 응답 `frame_id`가 현재 활성 프레임과 다르면 버린다.
+2. **프레임 추가** — `+ 프레임 추가` 버튼(`#btn-add-frame`/`#frame-input`)과 필름스트립 드롭은 항상 `POST /sheet/frames`로 append하고 새 프레임을 활성화. 스테이지 드롭(단일)은 이미 프레임이 있으면 append, 다중 드롭은 새 프로젝트. `파일 열기`는 새 프로젝트.
+3. **협력적 취소** (`gridlock/cancel.py`, `gridlock/server/compute.py`) — upload/preview/add-frames는 `job_id`를 받아 `compute.run`에서 thread-local `threading.Event`를 만들고, 파이프라인은 `_tick`(a0..a4)·`recover_grid`의 후보/스캔 루프·`add_frames`의 파일 루프 사이에서 `check_cancel`을 호출. 취소는 `POST /api/projects/{pid}/jobs/{job_id}/cancel`(compute 잡과 아직 등록 전 job_id는 `_PENDING_CANCEL`로 기억). 결과 커밋은 `compute.commit_lock(pid)` 안에서 취소 여부를 다시 확인. 취소된 upload/preview는 409 `E_CANCELLED`, 상태는 기록되지 않는다. 락은 명시적 뮤텍스가 아니라 짧은 커밋 구간만 잡으므로 취소 직후 다음 작업이 바로 진행된다. 팔레트 락 잡의 `run_stage_a`에도 같은 `ev`를 넘겨 프레임 처리 중 취소 가능(취소 시 staging 폐기).
+4. **Snap 고해상도 가드** — `cancel.snap_time_budget(w, h)`는 `max(w,h) > 1024`일 때만 6초를 돌려주고, 그 값이 `recover_grid(time_budget_s=...)`에 전달된다. 초과 시 `BudgetExceeded` → 400 `E_HIGH_RES_SNAP`("고해상도 일러스트는 Pixelize 모드가 빠릅니다"). **1024 이하 경로에는 인자 `None`이 전달되어 동작이 v0.4.0과 동일**하며 골든 168건 0 diff로 확인.
+5. **UI** — `target-size` 슬라이더의 `max = min(256, max(w, h))`, 라벨에 `값 / 최대 Npx`. Pixelize에서 `격자 직접 입력` 적용 시 `setModeUi("snap")`으로 전환.

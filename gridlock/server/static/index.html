@@ -85,7 +85,7 @@
       <label class="slider-row"><input id="orphan-de" type="range" min="0" max="0.4" step="0.01" value="0.15"><span id="orphan-de-val">0.15</span></label>
     </section>
     <section id="pixelize-opts" hidden>
-      <h2>Pixelize 크기</h2>
+      <h2>Pixelize 크기 <span id="target-size-max" class="muted"></span></h2>
       <label class="slider-row"><input id="target-size" type="range" min="8" max="256" step="1" value="64"><span id="target-size-val">64</span></label>
     </section>
   </aside>
@@ -129,7 +129,11 @@
         <div id="split-handle" class="split-handle" title="드래그하여 비교"></div>
         <div id="loading" class="loading" aria-hidden="true"><span class="spinner"></span>처리 중…</div>
       </div>
-      <div id="filmstrip" class="filmstrip" hidden></div>
+      <div id="filmstrip-wrap" class="filmstrip-wrap" hidden>
+        <div id="filmstrip" class="filmstrip"></div>
+        <button id="btn-add-frame" class="mini" title="현재 프로젝트 뒤에 프레임을 추가합니다">+ 프레임 추가</button>
+        <input id="frame-input" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+      </div>
     </div>
     <div id="load-overlay" class="load-overlay" hidden>
       <div class="load-card">

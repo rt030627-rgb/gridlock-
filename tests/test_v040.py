@@ -201,5 +201,6 @@ def test_static_ui_v040_hooks():
 
 def test_manual_kind_pitch_fills_current_grid_values_in_js():
     js = (STATIC / "js" / "app.js").read_text(encoding="utf-8")
-    block = js.split('$("manual-kind").addEventListener("change"')[1].split("});")[0]
+    # v0.4.1: kind switch delegates to syncManualInputs (frame-aware manual restore)
+    block = js.split("function syncManualInputs()")[1].split("\n  }")[0]
     assert "pitch_x" in block and "toFixed(2)" in block and "Math.max(1" in block

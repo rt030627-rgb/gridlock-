@@ -10,6 +10,7 @@ from typing import Any
 import numpy as np
 
 from . import TOOL_VERSION
+from .cancel import CancelledError, check_cancel
 from .grid_recover import cell_edges, recover_grid
 from .palette import PaletteResult, assign_indices, build_palette, palette_from_rgb
 from .png_io import semantic_digest
@@ -53,6 +54,8 @@ def run_stage_a(
     manual_grid: tuple[int, int] | None = None,
     manual_pitch: tuple[float, float] | None = None,
     progress_cb=None,
+    cancel_event=None,
+    time_budget_s: float | None = None,
 ) -> StageAResult:
     """Run Stage A.
 
@@ -78,6 +81,8 @@ def run_stage_a(
 
     def _tick(step: str) -> None:
         # v0.4.0: optional progress callback (studio % overlay); no-op by default
+        # v0.4.1: cooperative cancel is checked at every stage boundary
+        check_cancel(cancel_event)
         if progress_cb is not None:
             try:
                 progress_cb(step)
@@ -135,7 +140,8 @@ def run_stage_a(
     else:
         grid = recover_grid(
             rgba, a0.fg, w_alpha=p["w_alpha"], w_e=p["w_e"], w_w=p["w_w"],
-            lambda_cell=p["lambda_cell"],
+            lambda_cell=p["lambda_cell"], cancel_event=cancel_event,
+            time_budget_s=time_budget_s,
         )
     timings["a1_ms"] = (time.perf_counter() - t1) * 1000
 
@@ -165,6 +171,7 @@ def run_stage_a(
     )
     timings["a2_ms"] = (time.perf_counter() - t2) * 1000
 
+    check_cancel(cancel_event)
     # A3
     _tick("a3")
     t3 = time.perf_counter()

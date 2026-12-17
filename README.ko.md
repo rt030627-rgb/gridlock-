@@ -72,7 +72,7 @@ gridlock snap input.jpg -o output.png   # 0토큰 CLI
 | 16MP 처리 시간 | **12.9 s** |
 | phase_preview p95 | **29.43 ms** (예산 50 ms) |
 | Stage A 1024px | **942.2 ms** (예산 2000 ms) |
-| 테스트 | **219 passed** |
+| 테스트 | **231 passed** |
 | 의존성 라이선스 감사 | **0 copyleft** |
 | 패키지 앱 스모크 테스트 | `--smoke-test` (정적 → 세션 교환 → Stage A → PNG 내보내기) |
 
@@ -97,6 +97,9 @@ gridlock snap input.jpg -o output.png   # 0토큰 CLI
 | `scripts/eval_real.py` | v0.3.0 Gate A3 관측 하네스 (`split=real`, 관측 전용) |
 | `gridlock/filename_safety.py` | v0.3.5 파일명 안전 정제: Windows 예약 장치명·끝 점/공백·경로 성분 제거 |
 | `gridlock/server/progress.py` | v0.4.0 Stage A 단계별 진행률(% 오버레이용, 인메모리) |
+| `gridlock/server/frames.py` | v0.4.1 프레임별 상태(격자·팔레트·마스크·params·A0 캐시) |
+| `gridlock/server/compute.py` | v0.4.1 협력적 취소 잡 레지스트리(진행률·취소·커밋 락) |
+| `gridlock/cancel.py` | v0.4.1 취소 신호·1024px 고해상도 Snap 시간 예산 |
 
 ## 개발
 
@@ -122,6 +125,7 @@ dist/GridLock/GridLock --smoke-test smoke.json    # 헤드리스 확인
 
 ## 로드맵 및 지원
 
+- **v0.4.1 — 핫픽스: 프레임 격리 · 취소** — preview/palette/mask/export가 요청한 `frame_id`의 프레임 상태를 읽고 씀(프레임별 상태·undo/redo 스택·manual·mode) / `+ 프레임 추가`·필름스트립 드롭은 항상 append, `파일 열기`는 새 프로젝트 / 협력적 취소(`threading.Event`, `POST /jobs/{id}/cancel`, A0~A4·A1 탐색 루프 안 검사, 커밋 락 안 재확인) / Snap 고해상도(`max(w,h)>1024`) A1 시간 예산 6초 — 1024 이하 경로는 1비트 동일 / Pixelize 크기 슬라이더 최대값 `min(256, 원본 장변)`, Pixelize에서 격자 적용 시 Snap 자동 전환.
 - **v0.4.0 — 실기 버그 6건 수정** — 필름스트립 프레임 전환 시 캔버스·후보·원본 교체(시퀀스 가드) / 최상단 `%` 단계별 로딩 오버레이·취소 / Pixelize 직행 업로드(`mode=pixelize`, Snap A1 생략)·1024 초과 안내 / Pixelize `target_size > 원본` 클램프(투명 분단 0) / 직접 입력 W×H↔pitch 전환 시 현재 값 자동 채움·소수 입력 / Ctrl+V 오버레이 즉시 표시·다중 프레임 추가, Ctrl+C 결과 PNG 클립보드 복사.
 - **v0.3.5 — 전수 구멍 감사 · 하드닝** — 입력 경계(CLI `--pitch/--grid` 0·음수·NaN·inf·1024 초과, 스튜디오 수동 격자 타입/범위) / `batch` 자기 출력 재탐색 차단·심볼릭 링크 안전·Windows 예약어·대소문자 충돌 `~2` / 서버 동시 락 잡 `409`·커밋 직전 취소 재확인·프레임 ID 검증·`scale` 엄격 검증·ZIP 64MB 상한 / 스튜디오 UI 락 중 편집 잠금·삭제 후 필름스트립 회복·배너 갱신 / 스테이징·fd·RSS 스트레스 재검증.
 - **완료:** M0 베이스라인 · M1 Stage A (Gate A1 100%, Gate A2 87.5%) · M2 로컬 서버 보안 + 성능 예산 · M3 Stage B + 익스포터 · Desktop Studio (A-17) · v0.1.5 스튜디오 안정화 · v0.2.0 단독 `.exe` / `.app` 패키징 + 자동 릴리즈 파이프라인 (A-19) · v0.2.5 A1/A0 벡터화·조건부 노이즈 디노이즈·스튜디오 스트레스 테스트 · v0.3.0 격자 직접 입력, 폴더 배치 CLI, 다중 프레임 시트 스튜디오 + 원자적 팔레트 락, Gate A3 관측 하네스 · v0.3.5 전수 구멍 감사 하드닝 · v0.4.0 실기 버그 6건 수정.

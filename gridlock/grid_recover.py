@@ -8,10 +8,12 @@
 from __future__ import annotations
 
 import math
+import time
 from dataclasses import dataclass, field
 
 import numpy as np
 
+from .cancel import BudgetExceeded, check_cancel
 from .color_arr import rgb8_to_oklab_arr
 
 
@@ -324,7 +326,8 @@ def _dp_phase_uncached(
 
 def _phase_scan(
     P: np.ndarray, W: int, k: float, w_e: float, w_w: float, lambda_cell: float,
-    step: float = 0.25, cache: dict | None = None,
+    step: float = 0.25, cache: dict | None = None, cancel_event=None,
+    budget_check=None,
 ) -> tuple[float, float, int, list[int]]:
     """Scan x0 in (-k, 0] at `step` px (default 0.25); (best_cost, best_x0, n, boundaries)."""
     best_cost = float("inf")
@@ -334,6 +337,10 @@ def _phase_scan(
     steps = max(1, int(round(k / step)))
     seen: dict[int, tuple[float, int, list[int]]] = {}
     for s in range(steps):
+        if (s & 7) == 0:
+            check_cancel(cancel_event)   # v0.4.1: cooperative cancel inside the scan
+            if budget_check is not None:
+                budget_check()
         x0 = -k + s * step if s > 0 else 0.0
         # several x0 values produce the same integer bands -> cache by rounded centre
         key = int(round(x0 * 4)) * 7919 + int(round((W - x0) / k)) * 31
@@ -356,8 +363,22 @@ def recover_grid(
     lambda_cell: float = 0.05,
     top_candidates: int = 12,
     w_aspect: float = 0.20,
+    cancel_event=None,
+    time_budget_s: float | None = None,
 ) -> GridResult:
-    """Detect (pitch_x, phase_x, cols) and (pitch_y, phase_y, rows)."""
+    """Detect (pitch_x, phase_x, cols) and (pitch_y, phase_y, rows).
+
+    v0.4.1: ``cancel_event`` (cooperative cancel) and ``time_budget_s`` (Snap
+    high-resolution guard, only passed when max(w, h) > 1024) are optional and
+    leave the <= 1024 px path unchanged.
+    """
+    check_cancel(cancel_event)
+    _t_start = time.monotonic()
+
+    def _budget() -> None:
+        if time_budget_s is not None and (time.monotonic() - _t_start) > time_budget_s:
+            raise BudgetExceeded("snap_a1_budget_exceeded")
+
     h, w = rgba.shape[:2]
     P_x, R_x, P_y, R_y = _profiles(rgba, fg, w_alpha)
 
@@ -423,7 +444,11 @@ def recover_grid(
                 _push_float(merged, kk)
         return merged[: top_candidates + 6]
 
+    check_cancel(cancel_event)
+    _budget()
     cand_x = candidates_for(Pn_x, 1, w)
+    check_cancel(cancel_event)
+    _budget()
     cand_y = candidates_for(Pn_y, 0, h)
 
     def score_candidate(k: float, axis: int, P: np.ndarray, length: int, step: float = 0.25,
@@ -437,7 +462,8 @@ def recover_grid(
             cost, x0 = c0, x0_fixed
         else:
             cost, x0, n, bnds = _phase_scan(P, length, float(k), w_e, w_w, lambda_cell,
-                                            step=step, cache=dp_cache)
+                                            step=step, cache=dp_cache, cancel_event=cancel_event,
+                                            budget_check=_budget)
         edges = sorted({int(e) for e in bnds if 1 <= int(e) < length})
 
         # term 1: comb contrast (A-08) — boundary energy vs cell-centre energy.
@@ -539,6 +565,8 @@ def recover_grid(
         # 1) screen: coarse phase step + few sample rows, full 4-term score
         coarse = []
         for k in cands:
+            check_cancel(cancel_event)   # v0.4.1: cancel between candidates
+            _budget()
             t1, t2, t3, t4, x0, n, bnds = score_candidate(
                 float(k), axis, P, length,
                 step=max(0.5, float(k) / 8.0), rows_max=32, lab_cache=lab_cache)
@@ -551,6 +579,8 @@ def recover_grid(
         # 0-diff rule outranks the small saving; all coarse gaps were <= 0.063.)
         scored = []
         for _, k in coarse[:3]:
+            check_cancel(cancel_event)
+            _budget()
             kf = float(k)
             h = max(0.5, kf / 8.0)
             t1, t2, t3, t4, x0, n, bnds = score_candidate(kf, axis, P, length, step=h, rows_max=128,
@@ -638,6 +668,7 @@ MAX_MANUAL_CELLS = 1024
 def recover_grid_manual(
     rgba: np.ndarray,
     fg: np.ndarray,
+    cancel_event=None,
     *,
     pitch_x: float | None = None,
     pitch_y: float | None = None,

@@ -88,19 +88,21 @@ def clear_rgba_cache() -> None:
 
 # --- A0 cache (A0 is the slowest step: flood fill + ring strip) ---------------
 
-def _a0_paths(store, pid: str):
-    d = store.project_dir(pid) / "stage_a"
+def _a0_paths(store, pid: str, fid: str = "0"):
+    from .frames import state_dir
+
+    d = state_dir(store, pid, fid)
     return d / "a0.json", d / "fg.bin"
 
 
-def invalidate_a0(store, pid: str) -> None:
-    j, b = _a0_paths(store, pid)
+def invalidate_a0(store, pid: str, fid: str = "0") -> None:
+    j, b = _a0_paths(store, pid, fid)
     j.unlink(missing_ok=True)
     b.unlink(missing_ok=True)
 
 
-def get_a0(store, pid: str, rgba: np.ndarray) -> A0Result:
-    jp, bp = _a0_paths(store, pid)
+def get_a0(store, pid: str, rgba: np.ndarray, fid: str = "0") -> A0Result:
+    jp, bp = _a0_paths(store, pid, fid)
     h, w = rgba.shape[:2]
     if jp.exists() and bp.exists():
         meta = json.loads(jp.read_text())
@@ -165,13 +167,17 @@ def result_payload(res: StageAResult, *, revision: int, image: dict[str, Any] | 
     return out
 
 
-def mask_keys(store, pid: str, rows: int, cols: int) -> list[str]:
+def mask_keys(store, pid: str, rows: int, cols: int, fid: str = "0") -> list[str]:
     """The saved protection mask as "r:c" keys for the studio UI."""
-    prot = load_protected(store, pid, rows, cols)
+    prot = load_protected(store, pid, rows, cols, fid)
     if prot is None:
         return []
     ys, xs = np.nonzero(prot)
     return [f"{int(y)}:{int(x)}" for y, x in zip(ys, xs)]
+
+
+def mask_keys_for(store, pid: str, fid: str, rows: int, cols: int) -> list[str]:
+    return mask_keys(store, pid, rows, cols, fid)
 
 
 def _thumb_b64(res: StageAResult) -> str:
@@ -206,13 +212,13 @@ def _grid_override(pair: dict[str, Any]) -> dict[str, Any]:
 MASK_FID = "0"
 
 
-def load_protected(store, pid: str, rows: int, cols: int) -> np.ndarray | None:
-    """Load the saved studio protection mask (frames/0/mask) as a bool grid.
+def load_protected(store, pid: str, rows: int, cols: int, fid: str = "0") -> np.ndarray | None:
+    """Load the saved studio protection mask (frames/{fid}/mask) as a bool grid.
 
     The mask is stored in logical cell space (cols x rows). If the requested
     grid differs (e.g. pixelize target size), it is nearest-resampled.
     """
-    m = store.load_mask(pid, MASK_FID)
+    m = store.load_mask(pid, fid if fid else MASK_FID)
     if m is None:
         return None
     raw, meta = m
@@ -233,12 +239,16 @@ def load_protected(store, pid: str, rows: int, cols: int) -> np.ndarray | None:
 
 def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
                   palette_size: int | None = None, orphan_max_delta_e: float = 0.15,
-                  mode: str = "snap", target_size: int | None = None) -> dict[str, Any]:
+                  mode: str = "snap", target_size: int | None = None,
+                  cancel_event=None) -> dict[str, Any]:
     """Save the source image, run A0+A1 once and render the top-3 candidates.
 
     v0.4.0: ``mode="pixelize"`` skips the heavy Snap A1 recovery entirely and
     runs the pixelize pipeline straight away (fast path for large illustrations).
+    v0.4.1: ``cancel_event`` cooperatively aborts A0..A4; the snapshot is committed
+    in one short locked step only after a final cancel check.
     """
+    from ..cancel import check_cancel, snap_time_budget
     from ..filename_safety import sanitize_filename
     from . import progress as progress_mod
 
@@ -253,10 +263,13 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
             f.unlink(missing_ok=True)
         progress_mod.clear_progress(pid)
         raise
+    check_cancel(cancel_event)
     invalidate_a0(store, pid)
     progress_mod.set_progress(pid, "a0")
     a0 = get_a0(store, pid, rgba)
     rgba = a0.rgba  # v0.2.5 Step 3: A0 may have denoised the source
+    check_cancel(cancel_event)
+    budget = snap_time_budget(rgba.shape[1], rgba.shape[0]) if str(mode) != "pixelize" else None
 
     if str(mode) == "pixelize":
         pz_size = max(2, min(int(target_size or 32), 1024))
@@ -265,6 +278,7 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
             rgba, mode="pixelize", target_size=pz_size, palette_size=palette_size,
             a0_result=a0, orphan_max_delta_e=orphan_max_delta_e,
             progress_cb=lambda st: progress_mod.set_progress(pid, st),
+            cancel_event=cancel_event,
         )
         thumb = _thumb_b64(res)
         cols, rows = int(res.idx.shape[1]), int(res.idx.shape[0])
@@ -286,7 +300,14 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
                                          candidates=cand, ambiguous=False, params=params)
         store.clear_mask(pid, MASK_FID)
         state["result"]["protected_keys"] = []
-        store.save_stage_a(pid, state)
+        state["result"]["frame_id"] = "0"
+        state["result"]["revision"] = rev
+        from . import compute as compute_mod
+
+        with compute_mod.commit_lock(pid):
+            check_cancel(cancel_event)
+            frames = __import__("gridlock.server.frames", fromlist=["frames"])
+            frames.save_state(store, pid, "0", state)
         try:
             from . import sheet as sheet_mod
 
@@ -301,7 +322,8 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
     t1 = time.perf_counter()
     grid = recover_grid(rgba, a0.fg, w_alpha=DEFAULT_PARAMS["w_alpha"],
                         w_e=DEFAULT_PARAMS["w_e"], w_w=DEFAULT_PARAMS["w_w"],
-                        lambda_cell=DEFAULT_PARAMS["lambda_cell"])
+                        lambda_cell=DEFAULT_PARAMS["lambda_cell"],
+                        cancel_event=cancel_event, time_budget_s=budget)
     a1_ms = (time.perf_counter() - t1) * 1000
     progress_mod.set_progress(pid, "candidates")
     pairs = list(grid.top_pairs) or [{
@@ -314,9 +336,11 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
     candidates: list[dict[str, Any]] = []
     chosen_res: StageAResult | None = None
     for i, pair in enumerate(pairs[:3]):
+        check_cancel(cancel_event)
         res = run_stage_a(rgba, palette_size=ps, a0_result=a0,
                           grid_override=_grid_override(pair),
-                          orphan_max_delta_e=orphan_max_delta_e)
+                          orphan_max_delta_e=orphan_max_delta_e,
+                          cancel_event=cancel_event)
         candidates.append({
             "index": i,
             "pitch_x": float(pair["pitch_x"]), "pitch_y": float(pair["pitch_y"]),
@@ -351,8 +375,16 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
     # A-18: a new image invalidates the old protection mask (it belongs to the old grid)
     store.clear_mask(pid, MASK_FID)
     state["result"]["protected_keys"] = []
+    state["result"]["frame_id"] = "0"
+    state["result"]["revision"] = rev
     state["upload_mode"] = "snap"
-    store.save_stage_a(pid, state)
+    from . import compute as compute_mod
+
+    with compute_mod.commit_lock(pid):
+        check_cancel(cancel_event)
+        from . import frames as frames_mod
+
+        frames_mod.save_state(store, pid, "0", state)
     # v0.3.0 Step 3: the main upload is sheet frame "0"
     try:
         from . import sheet as sheet_mod
@@ -367,15 +399,22 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
 
 # --- preview -----------------------------------------------------------------
 
-def handle_preview(store, pid: str, body: dict[str, Any]) -> dict[str, Any]:
-    state = store.load_stage_a(pid)
-    src = store.source_image_path(pid)
+def handle_preview(store, pid: str, body: dict[str, Any], fid: str = "0",
+                   cancel_event=None) -> dict[str, Any]:
+    """v0.4.1: every state read/write is scoped to frame ``fid``."""
+    from . import frames as frames_mod
+    from ..cancel import snap_time_budget
+
+    if not frames_mod.valid_fid(fid):
+        raise InputError("E_BAD_FRAME_ID", "bad frame id")
+    state = frames_mod.load_state(store, pid, fid)
+    src = frames_mod.source_path(store, pid, fid)
     if state is None or src is None:
         # v0.2.5 Step 2: the legacy zero-grid preview (no image uploaded) was removed.
         raise InputError("E_NO_IMAGE", "no image uploaded")
 
     rgba = load_rgba_cached(store, pid, src)
-    a0 = get_a0(store, pid, rgba)
+    a0 = get_a0(store, pid, rgba, fid)
     rgba = a0.rgba  # v0.2.5 Step 3: A0 may have denoised the source
 
     cand = state.get("candidates") or []
@@ -434,7 +473,9 @@ def handle_preview(store, pid: str, body: dict[str, Any]) -> dict[str, Any]:
         mode = "snap"
     palette_lock = None
     if body.get("palette_lock"):
-        edited = store.load_palette(pid)
+        edited = frames_mod.edited_palette(store, pid, fid, state)
+        if edited is None:
+            edited = store.load_palette(pid) if fid == "0" else None
         if edited:
             palette_lock = [hex_to_rgb(h) for h in edited]
 
@@ -443,17 +484,20 @@ def handle_preview(store, pid: str, body: dict[str, Any]) -> dict[str, Any]:
     def _pg(step: str) -> None:
         progress_mod.set_progress(pid, step)
 
+    # v0.4.1: Snap high-res guard — only for max(w, h) > 1024 in snap mode
+    budget = snap_time_budget(rgba.shape[1], rgba.shape[0]) if mode == "snap" else None
+
     prot = None
     if mode == "pixelize":
         target = int(body.get("target_size", 32) or 32)
         target = max(2, min(target, 1024))
-        prot = load_protected(store, pid, target, target)
+        prot = load_protected(store, pid, target, target, fid)
         _pg("a2")
         res = run_stage_a(
             rgba, mode="pixelize", target_size=target, palette_size=ps,
             a0_result=a0, outline_mode=outline, dither=dither,
             orphan_max_delta_e=orph, palette_lock=palette_lock,
-            protected=prot, progress_cb=_pg,
+            protected=prot, progress_cb=_pg, cancel_event=cancel_event,
         )
     elif manual is not None and manual.get("kind") == "grid":
         try:
@@ -464,12 +508,13 @@ def handle_preview(store, pid: str, body: dict[str, Any]) -> dict[str, Any]:
             raise InputError("E_BAD_GRID_OVERRIDE",
                              f"grid must be 1..1024 (got {mcols}x{mrows})")
         cols, rows = mcols, mrows
-        prot = load_protected(store, pid, rows, cols)
+        prot = load_protected(store, pid, rows, cols, fid)
         res = run_stage_a(
             rgba, palette_size=ps, a0_result=a0,
             manual_grid=(cols, rows),
             outline_mode=outline, dither=dither, orphan_max_delta_e=orph,
             palette_lock=palette_lock, protected=prot, progress_cb=_pg,
+            cancel_event=cancel_event,
         )
     elif manual is not None and manual.get("kind") == "pitch":
         from ..grid_recover import recover_grid_manual
@@ -488,21 +533,23 @@ def handle_preview(store, pid: str, body: dict[str, Any]) -> dict[str, Any]:
         recover_grid_manual(rgba, a0.fg, pitch_x=mx, pitch_y=my,
                             w_e=DEFAULT_PARAMS["w_e"], w_w=DEFAULT_PARAMS["w_w"],
                             lambda_cell=DEFAULT_PARAMS["lambda_cell"])
-        prot = load_protected(store, pid, rows, cols)
+        prot = load_protected(store, pid, rows, cols, fid)
         res = run_stage_a(
             rgba, palette_size=ps, a0_result=a0,
             manual_pitch=(mx, my),
             outline_mode=outline, dither=dither, orphan_max_delta_e=orph,
             palette_lock=palette_lock, protected=prot, progress_cb=_pg,
+            cancel_event=cancel_event,
         )
     else:
-        prot = load_protected(store, pid, rows, cols)
+        prot = load_protected(store, pid, rows, cols, fid)
         res = run_stage_a(
             rgba, palette_size=ps, a0_result=a0,
             grid_override={"pitch_x": pitch_x, "pitch_y": pitch_y, "phase_x": phase_x,
                            "phase_y": phase_y, "cols": cols, "rows": rows},
             outline_mode=outline, dither=dither, orphan_max_delta_e=orph,
             palette_lock=palette_lock, protected=prot, progress_cb=_pg,
+            cancel_event=cancel_event, time_budget_s=budget,
         )
 
     g_ = res.grid
@@ -519,7 +566,8 @@ def handle_preview(store, pid: str, body: dict[str, Any]) -> dict[str, Any]:
                              ambiguous=bool(state.get("ambiguous")) and manual is None and mode == "snap",
                              params=params)
     payload["manual"] = manual if mode == "snap" else None
-    payload["protected_keys"] = mask_keys(store, pid, res.idx.shape[0], res.idx.shape[1])
+    payload["frame_id"] = fid
+    payload["protected_keys"] = mask_keys(store, pid, res.idx.shape[0], res.idx.shape[1], fid)
     state["result"] = payload
     state["manual"] = manual if mode == "snap" else None
     state["selected"] = {"index": ci, "grid": {
@@ -528,7 +576,18 @@ def handle_preview(store, pid: str, body: dict[str, Any]) -> dict[str, Any]:
         "cols": int(res.idx.shape[1]), "rows": int(res.idx.shape[0]),
         "score": pair.get("score", 0.0)}}
     state["params"] = params
-    store.save_stage_a(pid, state)
+    from . import compute as compute_mod
+
+    if cancel_event is not None and cancel_event.is_set():
+        from ..cancel import CancelledError
+
+        raise CancelledError("cancelled")
+    with compute_mod.commit_lock(pid):
+        if cancel_event is not None and cancel_event.is_set():
+            from ..cancel import CancelledError
+
+            raise CancelledError("cancelled")
+        frames_mod.save_state(store, pid, fid, state)
     progress_mod.set_progress(pid, "done")
     trim_heap()
     return payload
@@ -558,10 +617,14 @@ def _remap_indices(idx: np.ndarray, old_hex: list[str], new_hex: list[str]) -> n
     return np.where(idx == 0, 0, lut[np.clip(idx, 0, len(old_hex))]).astype(np.uint8)
 
 
-def effective_palette(store, pid: str, state: dict[str, Any]) -> list[str]:
-    """The palette to export: user-edited PATCH palette wins over the result palette."""
+def effective_palette(store, pid: str, state: dict[str, Any], fid: str = "0") -> list[str]:
+    """The palette to export: user-edited palette of THIS frame wins."""
+    from . import frames as frames_mod
+
     base = list(state["result"]["palette_hex"])
-    edited = store.load_palette(pid)
+    edited = frames_mod.edited_palette(store, pid, fid, state)
+    if edited is None and fid == "0":
+        edited = store.load_palette(pid)
     if edited and list(edited) != base:
         return list(edited)
     return base
@@ -574,17 +637,22 @@ def _nearest_upscale_bytes(idx: np.ndarray, k: int) -> np.ndarray:
     return np.repeat(np.repeat(idx, k, axis=0), k, axis=1)
 
 
-def export_bytes(store, pid: str, fmt: str, scale: int = 1) -> tuple[bytes, str, str]:
+def export_bytes(store, pid: str, fmt: str, scale: int = 1,
+                 fid: str = "0") -> tuple[bytes, str, str]:
+    from . import frames as frames_mod
+
     if scale not in (1, 4, 8):
         raise ValueError("bad_scale")
-    state = store.load_stage_a(pid)
+    if not frames_mod.valid_fid(fid):
+        raise ValueError("bad_frame_id")
+    state = frames_mod.load_state(store, pid, fid)
     if state is None or "result" not in state:
         raise ValueError("no_stage_a_result")
     res = state["result"]
     cols, rows = int(res["size"][0]), int(res["size"][1])
     idx = np.frombuffer(base64.b64decode(res["idx_b64"]), dtype=np.uint8).reshape(rows, cols).copy()
     base_hex = list(res["palette_hex"])
-    pal_hex = effective_palette(store, pid, state)
+    pal_hex = effective_palette(store, pid, state, fid)
     if len(pal_hex) != len(base_hex):
         idx = _remap_indices(idx, base_hex, pal_hex)
     pal_rgb = [hex_to_rgb(h) for h in pal_hex]
