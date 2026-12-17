@@ -1,0 +1,547 @@
+"""v0.3.0 Step 3: multi-frame sheet workflow for the studio.
+
+* Per-project sheet index (up to MAX_SHEET_FRAMES frames).
+* Frame 0 is the project's main image (the existing /image upload); extra
+  frames live under ``sheet/frames/{fid}/source.*`` + ``result.npz`` + ``meta.json``.
+* Atomic palette-lock job: every frame is recomputed into a staging dir with
+  the locked palette; only when all frames succeed is staging committed
+  (all-or-nothing). Cancel / failure discards staging.
+* Sheet export ZIP: sheet.png + sheet.json (Aseprite array) + palette.gpl with
+  every pixel coordinate multiplied by the same ``scale`` as sheet.png.
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import math
+import shutil
+import threading
+import time
+import uuid
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from ..memory_util import maybe_malloc_trim
+from ..pipeline import StageAResult, run_stage_a
+from ..png_io import encode_indexed_png
+from ..preprocess import InputError, load_rgba
+from ..schemas import DEFAULT_PARAMS
+from ..stage_b import pack_frames
+from .store import _atomic_write
+
+MAX_SHEET_FRAMES = 64
+FRAME_ID_RE = None  # validated by membership in the index only
+
+_JOBS: dict[str, dict[str, Any]] = {}
+_CANCEL: dict[str, threading.Event] = {}
+_THREADS: dict[str, threading.Thread] = {}
+
+
+# --- paths & index -----------------------------------------------------------
+
+def sheet_dir(store, pid: str) -> Path:
+    d = store.project_dir(pid) / "sheet"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _index_path(store, pid: str) -> Path:
+    return sheet_dir(store, pid) / "index.json"
+
+
+def load_index(store, pid: str) -> dict[str, Any]:
+    p = _index_path(store, pid)
+    if not p.exists():
+        return {"frames": []}
+    try:
+        idx = json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return {"frames": []}
+    idx.setdefault("frames", [])
+    return idx
+
+
+def save_index(store, pid: str, idx: dict[str, Any]) -> None:
+    _atomic_write(_index_path(store, pid), json.dumps(idx, ensure_ascii=False).encode())
+
+
+def _frame_dir(store, pid: str, fid: str) -> Path:
+    d = sheet_dir(store, pid) / "frames" / fid
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def register_main(store, pid: str, filename: str) -> None:
+    """Register the main uploaded image as sheet frame "0" (front of the order)."""
+    idx = load_index(store, pid)
+    frames = [f for f in idx["frames"] if f.get("fid") != "0"]
+    frames.insert(0, {"fid": "0", "filename": filename or "upload.png", "kind": "main"})
+    idx["frames"] = frames
+    save_index(store, pid, idx)
+
+
+def _next_fid(idx: dict[str, Any]) -> str:
+    used = {f.get("fid") for f in idx.get("frames", [])}
+    n = 1
+    while f"f{n}" in used:
+        n += 1
+    return f"f{n}"
+
+
+# --- frame computation -------------------------------------------------------
+
+def _thumb_png(idx: np.ndarray, pal_rgb: list[tuple[int, int, int]]) -> str:
+    rows, cols = int(idx.shape[0]), int(idx.shape[1])
+    return base64.b64encode(
+        encode_indexed_png(cols, rows, pal_rgb, idx.tobytes(), deterministic=True)
+    ).decode("ascii")
+
+
+def compute_frame_result(rgba: np.ndarray, *, palette_lock: list[tuple[int, int, int]] | None = None):
+    return run_stage_a(rgba, palette_lock=palette_lock)
+
+
+def _write_frame_result(dirpath: Path, res: StageAResult, filename: str) -> dict[str, Any]:
+    idx = np.ascontiguousarray(res.idx.astype(np.uint8))
+    pal_rgb = [(int(r), int(g), int(b)) for r, g, b in res.palette.rgb]
+    pal_hex = ["#%02X%02X%02X" % c for c in pal_rgb]
+    np.savez_compressed(dirpath / "result.npz", idx=idx)
+    meta = {
+        "filename": filename,
+        "cols": int(idx.shape[1]), "rows": int(idx.shape[0]),
+        "pitch_x": float(res.grid.pitch_x), "pitch_y": float(res.grid.pitch_y),
+        "phase_x": float(res.grid.phase_x), "phase_y": float(res.grid.phase_y),
+        "palette_hex": pal_hex,
+        "ambiguous": bool(res.grid.ambiguous),
+        "warnings": list(res.report.warnings),
+        "thumb_b64": _thumb_png(idx, pal_rgb),
+    }
+    _atomic_write(dirpath / "meta.json", json.dumps(meta, ensure_ascii=False).encode())
+    return meta
+
+
+def load_frame_meta(store, pid: str, fid: str) -> dict[str, Any] | None:
+    if fid == "0":
+        state = store.load_stage_a(pid)
+        if not state or "result" not in state:
+            return None
+        r = state["result"]
+        return {
+            "filename": state.get("image", {}).get("filename", "upload.png"),
+            "cols": int(r["size"][0]), "rows": int(r["size"][1]),
+            "pitch_x": float(r["grid"]["pitch_x"]), "pitch_y": float(r["grid"]["pitch_y"]),
+            "palette_hex": list(r["palette_hex"]),
+            "ambiguous": bool(r.get("ambiguous", False)),
+            "warnings": list(r.get("warnings", [])),
+            "thumb_b64": r.get("png_b64", ""),
+        }
+    p = sheet_dir(store, pid) / "frames" / fid / "meta.json"
+    if not p.exists():
+        return None
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def load_frame_idx(store, pid: str, fid: str) -> tuple[np.ndarray, list[str]] | None:
+    if fid == "0":
+        state = store.load_stage_a(pid)
+        if not state or "result" not in state:
+            return None
+        r = state["result"]
+        cols, rows = int(r["size"][0]), int(r["size"][1])
+        idx = np.frombuffer(base64.b64decode(r["idx_b64"]), dtype=np.uint8).reshape(rows, cols).copy()
+        return idx, list(r["palette_hex"])
+    p = sheet_dir(store, pid) / "frames" / fid / "result.npz"
+    mp = p.parent / "meta.json"
+    if not p.exists() or not mp.exists():
+        return None
+    meta = json.loads(mp.read_text(encoding="utf-8"))
+    with np.load(p) as z:
+        idx = np.array(z["idx"], dtype=np.uint8)
+    return idx, list(meta.get("palette_hex", []))
+
+
+def frame_payload(store, pid: str, fid: str) -> dict[str, Any] | None:
+    """Result payload for one frame (same shape the studio already understands)."""
+    meta = load_frame_meta(store, pid, fid)
+    got = load_frame_idx(store, pid, fid)
+    if meta is None or got is None:
+        return None
+    idx, pal_hex = got
+    rows, cols = int(idx.shape[0]), int(idx.shape[1])
+    pal_rgb = [tuple(int(h[i:i + 2], 16) for i in (1, 3, 5)) for h in pal_hex]
+    png = encode_indexed_png(cols, rows, pal_rgb, idx.tobytes(), deterministic=True)
+    rev = int(store.read_meta(pid).get("revision", 1))
+    return {
+        "revision": rev, "fid": fid, "filename": meta.get("filename", ""),
+        "image": {"filename": meta.get("filename", "")},
+        "size": [cols, rows],
+        "grid": {"pitch_x": meta.get("pitch_x", 1.0), "pitch_y": meta.get("pitch_y", 1.0),
+                 "phase_x": meta.get("phase_x", 0.0), "phase_y": meta.get("phase_y", 0.0),
+                 "cols": cols, "rows": rows},
+        "ambiguous": bool(meta.get("ambiguous", False)),
+        "warnings": list(meta.get("warnings", [])),
+        "palette_hex": pal_hex, "palette_size": len(pal_hex),
+        "idx0_ratio": round(float((idx == 0).mean()) if idx.size else 0.0, 4),
+        "png_b64": base64.b64encode(png).decode("ascii"),
+        "idx_b64": base64.b64encode(idx.tobytes()).decode("ascii"),
+        "params": {"candidate_index": 0},
+    }
+
+
+# --- adding frames -----------------------------------------------------------
+
+def add_frames(store, pid: str, files: list[tuple[bytes, str, str]]) -> dict[str, Any]:
+    """Add uploaded files as sheet frames (main frame "0" untouched)."""
+    idx = load_index(store, pid)
+    room = MAX_SHEET_FRAMES - len(idx["frames"])
+    if room <= 0:
+        raise ValueError("E_SHEET_FULL")
+    added = []
+    for data, filename, mime in files[:room]:
+        fid = _next_fid(idx)
+        d = _frame_dir(store, pid, fid)
+        ext = Path(filename or "").suffix.lower()
+        if ext not in (".png", ".jpg", ".jpeg", ".webp"):
+            ext = ".png"
+        src = d / f"source{ext}"
+        _atomic_write(src, data)
+        try:
+            rgba = load_rgba(src)
+            res = compute_frame_result(rgba)
+        except InputError:
+            shutil.rmtree(d, ignore_errors=True)
+            raise
+        meta = _write_frame_result(d, res, filename)
+        idx["frames"].append({"fid": fid, "filename": filename, "kind": "frame"})
+        added.append({"fid": fid, "filename": filename, "cols": meta["cols"], "rows": meta["rows"],
+                      "ambiguous": meta["ambiguous"], "thumb_b64": meta["thumb_b64"]})
+        del rgba, res
+        maybe_malloc_trim()
+    save_index(store, pid, idx)
+    return {"added": added, "frames": sheet_summary(store, pid)["frames"]}
+
+
+def sheet_summary(store, pid: str) -> dict[str, Any]:
+    idx = load_index(store, pid)
+    out = []
+    for f in idx["frames"]:
+        meta = load_frame_meta(store, pid, f["fid"])
+        if meta is None:
+            continue
+        out.append({
+            "fid": f["fid"], "filename": f.get("filename", ""),
+            "cols": meta["cols"], "rows": meta["rows"],
+            "ambiguous": bool(meta.get("ambiguous", False)),
+            "thumb_b64": meta.get("thumb_b64", ""),
+        })
+    return {"frames": out, "max_frames": MAX_SHEET_FRAMES}
+
+
+def delete_frame(store, pid: str, fid: str) -> bool:
+    if fid == "0":
+        raise ValueError("E_CANNOT_DELETE_MAIN")
+    idx = load_index(store, pid)
+    before = len(idx["frames"])
+    idx["frames"] = [f for f in idx["frames"] if f["fid"] != fid]
+    if len(idx["frames"]) == before:
+        return False
+    save_index(store, pid, idx)
+    shutil.rmtree(sheet_dir(store, pid) / "frames" / fid, ignore_errors=True)
+    return True
+
+
+def reorder_frames(store, pid: str, order: list[str]) -> list[str]:
+    idx = load_index(store, pid)
+    by_id = {f["fid"]: f for f in idx["frames"]}
+    new = [by_id[fid] for fid in order if fid in by_id]
+    for f in idx["frames"]:
+        if f["fid"] not in order:
+            new.append(f)
+    idx["frames"] = new
+    save_index(store, pid, idx)
+    return [f["fid"] for f in new]
+
+
+# --- palette-lock job (atomic staging commit) --------------------------------
+
+def start_apply_lock(store, pid: str, palette_hex: list[str] | None = None) -> dict[str, Any]:
+    """Start an all-or-nothing palette-lock job; returns the job record."""
+    idx = load_index(store, pid)
+    frames = [f["fid"] for f in idx["frames"]]
+    if not frames:
+        raise ValueError("E_NO_FRAMES")
+    if palette_hex is None:
+        edited = store.load_palette(pid)
+        if edited:
+            palette_hex = list(edited)
+        else:
+            main = load_frame_meta(store, pid, frames[0]) if frames[0] == "0" else None
+            if main is None:
+                main = load_frame_meta(store, pid, frames[0])
+            palette_hex = list(main["palette_hex"]) if main else []
+    if not palette_hex:
+        raise ValueError("E_NO_PALETTE")
+    palette_rgb = [tuple(int(h.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4)) for h in palette_hex]
+
+    job_id = uuid.uuid4().hex[:12]
+    job = {"job_id": job_id, "project_id": pid, "kind": "sheet-apply-lock",
+           "status": "running", "done": 0, "total": len(frames), "error_frame": None,
+           "error": None, "palette_hex": list(palette_hex),
+           "started_at": time.time(), "finished_at": None}
+    _JOBS[job_id] = job
+    ev = threading.Event()
+    _CANCEL[job_id] = ev
+
+    def run() -> None:
+        staging = sheet_dir(store, pid) / "staging" / job_id
+        staging.mkdir(parents=True, exist_ok=True)
+        try:
+            for i, fid in enumerate(frames):
+                if ev.is_set():
+                    job.update(status="cancelled", finished_at=time.time())
+                    shutil.rmtree(staging, ignore_errors=True)
+                    return
+                try:
+                    if fid == "0":
+                        src = store.source_image_path(pid)
+                        if src is None:
+                            raise RuntimeError("no_main_source")
+                        rgba = load_rgba(src)
+                    else:
+                        d = sheet_dir(store, pid) / "frames" / fid
+                        srcs = list(d.glob("source.*"))
+                        if not srcs:
+                            raise RuntimeError("no_frame_source")
+                        rgba = load_rgba(srcs[0])
+                    res = run_stage_a(rgba, palette_lock=palette_rgb)
+                    meta = load_frame_meta(store, pid, fid) or {}
+                    sd = staging / fid
+                    sd.mkdir(parents=True, exist_ok=True)
+                    _write_frame_result(sd, res, meta.get("filename", ""))
+                    job["done"] = i + 1
+                    del rgba, res
+                except Exception as e:  # noqa: BLE001
+                    job.update(status="failed", error_frame=fid, error=str(e)[:200],
+                               finished_at=time.time())
+                    shutil.rmtree(staging, ignore_errors=True)
+                    return
+                finally:
+                    maybe_malloc_trim()
+            if ev.is_set():
+                job.update(status="cancelled", finished_at=time.time())
+                shutil.rmtree(staging, ignore_errors=True)
+                return
+            # commit: every frame's staged result replaces the live one (atomic per file)
+            for fid in frames:
+                sd = staging / fid
+                if fid == "0":
+                    # main frame: update the stage_a state's result with the locked idx/palette
+                    _commit_main_frame(store, pid, sd)
+                else:
+                    dd = sheet_dir(store, pid) / "frames" / fid
+                    dd.mkdir(parents=True, exist_ok=True)
+                    for name in ("result.npz", "meta.json"):
+                        if (sd / name).exists():
+                            _atomic_write(dd / name, (sd / name).read_bytes())
+            shutil.rmtree(staging, ignore_errors=True)
+            meta = store.read_meta(pid)
+            meta["revision"] = int(meta.get("revision", 1)) + 1
+            store.write_meta(pid, meta)
+            store.append_event(pid, {"type": "sheet_lock", "revision": meta["revision"],
+                                     "at": time.time()})
+            job.update(status="done", finished_at=time.time())
+        except Exception as e:  # noqa: BLE001
+            job.update(status="failed", error=str(e)[:200], finished_at=time.time())
+            shutil.rmtree(staging, ignore_errors=True)
+
+    t = threading.Thread(target=run, name=f"sheet-lock-{job_id}", daemon=True)
+    _THREADS[job_id] = t
+    t.start()
+    return job
+
+
+def _commit_main_frame(store, pid: str, sd: Path) -> None:
+    """Fold a locked-palette result into the main stage_a state (keeps its layout)."""
+    meta_p = sd / "meta.json"
+    npz_p = sd / "result.npz"
+    if not meta_p.exists() or not npz_p.exists():
+        raise RuntimeError("staging_main_missing")
+    meta = json.loads(meta_p.read_text(encoding="utf-8"))
+    with np.load(npz_p) as z:
+        idx = np.array(z["idx"], dtype=np.uint8)
+    state = store.load_stage_a(pid)
+    if not state or "result" not in state:
+        return
+    r = state["result"]
+    rows, cols = int(idx.shape[0]), int(idx.shape[1])
+    pal_hex = list(meta["palette_hex"])
+    pal_rgb = [tuple(int(h[i:i + 2], 16) for i in (1, 3, 5)) for h in pal_hex]
+    png = encode_indexed_png(cols, rows, pal_rgb, idx.tobytes(), deterministic=True)
+    r["size"] = [cols, rows]
+    r["palette_hex"] = pal_hex
+    r["palette_size"] = len(pal_hex)
+    r["idx_b64"] = base64.b64encode(idx.tobytes()).decode("ascii")
+    r["png_b64"] = base64.b64encode(png).decode("ascii")
+    r["idx0_ratio"] = round(float((idx == 0).mean()) if idx.size else 0.0, 4)
+    r["ambiguous"] = False
+    r["manual"] = {"kind": "palette_lock"}
+    r.setdefault("warnings", [])
+    if "palette_lock" not in r["warnings"]:
+        r["warnings"] = list(r["warnings"]) + ["palette_lock"]
+    state["manual"] = {"kind": "palette_lock"}
+    store.save_stage_a(pid, state)
+    store.save_palette(pid, pal_hex)
+
+
+def get_job(job_id: str) -> dict[str, Any] | None:
+    j = _JOBS.get(job_id)
+    if j is None:
+        return None
+    return {k: j.get(k) for k in ("job_id", "kind", "status", "done", "total",
+                                  "error_frame", "error", "palette_hex",
+                                  "started_at", "finished_at")}
+
+
+def cancel_job(job_id: str) -> bool:
+    ev = _CANCEL.get(job_id)
+    j = _JOBS.get(job_id)
+    if ev is None or j is None:
+        return False
+    if j.get("status") != "running":
+        return False
+    ev.set()
+    return True
+
+
+def wait_job(job_id: str, timeout: float = 120.0) -> dict[str, Any] | None:
+    t = _THREADS.get(job_id)
+    if t is not None:
+        t.join(timeout=timeout)
+    return get_job(job_id)
+
+
+# --- sheet export (scale coordinate sync) ------------------------------------
+
+def _remap_to(idx: np.ndarray, old_hex: list[str], new_hex: list[str]) -> np.ndarray:
+    from ..color_arr import rgb8_to_oklab_arr
+
+    if list(old_hex) == list(new_hex):
+        return idx
+    old_rgb = np.array([tuple(int(h[i:i + 2], 16) for i in (1, 3, 5)) for h in old_hex], dtype=np.uint8)
+    new_rgb = np.array([tuple(int(h[i:i + 2], 16) for i in (1, 3, 5)) for h in new_hex], dtype=np.uint8)
+    old_lab = rgb8_to_oklab_arr(old_rgb)
+    new_lab = rgb8_to_oklab_arr(new_rgb)
+    lut = np.zeros(len(old_hex) + 1, dtype=np.uint8)
+    for i in range(len(old_hex)):
+        d = ((new_lab - old_lab[i]) ** 2).sum(axis=1)
+        lut[i + 1] = int(np.argmin(d)) + 1
+    return np.where(idx == 0, 0, lut[np.clip(idx, 0, len(old_hex))]).astype(np.uint8)
+
+
+def build_sheet_json(placements: list[dict[str, Any]], frame_w: int, frame_h: int,
+                     palette_hex: list[str], scale: int, sheet_w: int, sheet_h: int) -> dict[str, Any]:
+    """Aseprite array JSON whose every pixel coordinate is scaled by ``scale``."""
+    frames = []
+    for i, p in enumerate(placements):
+        x, y, w, h = p["x"] * scale, p["y"] * scale, p["w"] * scale, p["h"] * scale
+        frames.append({
+            "filename": f"frame_{i:02d}",
+            "frame": {"x": x, "y": y, "w": w, "h": h},
+            "rotated": False, "trimmed": False,
+            "spriteSourceSize": {"x": 0, "y": 0, "w": w, "h": h},
+            "sourceSize": {"w": w, "h": h},
+            "duration": 100,
+        })
+    return {
+        "frames": frames,
+        "meta": {
+            "app": "GridLock",
+            "version": "0.3.0",
+            "format": "I8",
+            "image": "sheet.png",
+            "scale": str(scale),
+            "size": {"w": sheet_w * scale, "h": sheet_h * scale},
+            "frameTags": [{"name": "sheet", "from": 0, "to": max(0, len(frames) - 1),
+                           "direction": "forward"}],
+            "layers": [{"name": "Layer 1", "opacity": 255, "blendMode": "normal"}],
+            "slices": [{"name": "pivot", "keys": [{
+                "frame": 0,
+                "bounds": {"x": 0, "y": 0, "w": frame_w * scale, "h": frame_h * scale},
+                "pivot": {"x": 0, "y": 0},
+            }]}],
+            "palette": list(palette_hex),
+        },
+    }
+
+
+def sheet_export_bytes(store, pid: str, scale: int = 1) -> tuple[bytes, str]:
+    """Build sheet.zip: sheet.png + sheet.json + palette.gpl (coords scaled)."""
+    from .studio import _gpl_text
+
+    if scale not in (1, 4, 8):
+        raise ValueError("bad_scale")
+    idx = load_index(store, pid)
+    fids = [f["fid"] for f in idx["frames"]]
+    if not fids:
+        raise ValueError("no_frames")
+    parts: list[tuple[np.ndarray, list[str]]] = []
+    for fid in fids:
+        got = load_frame_idx(store, pid, fid)
+        if got is None:
+            raise ValueError(f"frame_missing:{fid}")
+        parts.append(got)
+
+    edited = store.load_palette(pid)
+    target_hex = list(edited) if edited else list(parts[0][1])
+    frames_idx = []
+    for a, old in parts:
+        frames_idx.append(_remap_to(a, old, target_hex))
+    packed = pack_frames(frames_idx)
+    placements = packed["placements"]
+    sheet_w = max(int(packed.get("width") or 0),
+                  max(p["x"] + p["w"] for p in placements) + 1)
+    sheet_h = max(int(packed.get("height") or 0),
+                  max(p["y"] + p["h"] for p in placements) + 1)
+    canvas = np.zeros((sheet_h, sheet_w), dtype=np.uint8)
+    extrude = 1
+    for p, a in zip(placements, frames_idx):
+        x, y = p["x"], p["y"]
+        h, w = a.shape
+        # place frame
+        canvas[y:y + h, x:x + w] = a
+        # 1px extrude right/bottom (edge pixel repeated), within the canvas
+        if extrude:
+            if x + w < sheet_w:
+                canvas[y:y + h, x + w] = a[:, -1]
+            if y + h < sheet_h:
+                canvas[y + h, x:x + w] = a[-1, :]
+                if x + w < sheet_w:
+                    canvas[y + h, x + w] = a[-1, -1]
+
+    if scale != 1:
+        canvas = np.repeat(np.repeat(canvas, scale, axis=0), scale, axis=1)
+    pal_rgb = [tuple(int(h[i:i + 2], 16) for i in (1, 3, 5)) for h in target_hex]
+    png = encode_indexed_png(sheet_w * scale, sheet_h * scale, pal_rgb, canvas.tobytes(),
+                             deterministic=True)
+    js = build_sheet_json(placements, max(p["w"] for p in placements),
+                          max(p["h"] for p in placements), target_hex, scale, sheet_w, sheet_h)
+    js_bytes = (json.dumps(js, ensure_ascii=False, indent=1) + "\n").encode("utf-8")
+    gpl = _gpl_text(pid, ["#000000"] + target_hex).encode("utf-8")
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, content in (("sheet.png", png), ("sheet.json", js_bytes), ("palette.gpl", gpl)):
+            zi = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            zi.compress_type = zipfile.ZIP_DEFLATED
+            zi.external_attr = 0o644 << 16
+            zf.writestr(zi, content)
+    suffix = "" if scale == 1 else f"@{scale}x"
+    return buf.getvalue(), f"{pid}-sheet{suffix}.zip"

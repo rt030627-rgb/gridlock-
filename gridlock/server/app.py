@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse, FileResponse
 
 from .security import Security
 from .store import ProjectStore
+from . import sheet as sheet_mod
 from . import studio
 
 
@@ -204,6 +205,148 @@ def create_app(project_root: str | Path, security: Security | None = None,
         meta["revision"] = rev + 1
         store.write_meta(pid, meta)
         return JSONResponse({"revision": meta["revision"]}, headers={"ETag": sec.etag(meta["revision"])})
+
+    # --- v0.3.0 Step 3: multi-frame sheet workflow -----------------------------
+    @app.get("/api/projects/{pid}/sheet")
+    async def sheet_get(pid: str):
+        try:
+            store.read_meta(pid)
+        except (FileNotFoundError, ValueError):
+            raise HTTPException(status_code=404)
+        return JSONResponse(sheet_mod.sheet_summary(store, pid))
+
+    @app.post("/api/projects/{pid}/sheet/frames")
+    async def sheet_add_frames(pid: str, request: Request):
+        rev, err = _check_if_match(request, pid)
+        if err:
+            return err
+        from ..preprocess import InputError, MAX_FILE_BYTES
+
+        try:
+            form = await request.form()
+        except Exception as e:
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_REQUEST",
+                                                          "message": str(e)[:200]})
+        ups = form.getlist("files") or form.getlist("file")
+        if not ups:
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_REQUEST",
+                                                          "message": "files field required"})
+        files = []
+        for up in ups:
+            data = await up.read()
+            if len(data) > MAX_FILE_BYTES:
+                return JSONResponse(status_code=413, content=upload_error_body("E_INPUT_TOO_LARGE"))
+            if not data:
+                continue
+            files.append((data, getattr(up, "filename", None) or "frame.png",
+                          getattr(up, "content_type", None) or "image/png"))
+        try:
+            out = sheet_mod.add_frames(store, pid, files)
+        except InputError as e:
+            code = getattr(e, "code", "E_INPUT_FORMAT")
+            status = 413 if code == "E_INPUT_TOO_LARGE" else 400
+            return JSONResponse(status_code=status, content=upload_error_body(code, str(e)))
+        except ValueError as e:
+            return JSONResponse(status_code=400, content=upload_error_body(str(e), str(e)))
+        meta = store.read_meta(pid)
+        rev2 = int(meta.get("revision", 1)) + 1
+        meta["revision"] = rev2
+        store.write_meta(pid, meta)
+        store.append_event(pid, {"type": "sheet_frames", "revision": rev2, "at": time.time()})
+        return JSONResponse({**out, "revision": rev2}, headers={"ETag": sec.etag(rev2)})
+
+    @app.get("/api/projects/{pid}/sheet/frames/{fid}")
+    async def sheet_frame_get(pid: str, fid: str):
+        payload = sheet_mod.frame_payload(store, pid, fid)
+        if payload is None:
+            raise HTTPException(status_code=404)
+        return JSONResponse(payload)
+
+    @app.delete("/api/projects/{pid}/sheet/frames/{fid}")
+    async def sheet_frame_delete(pid: str, fid: str, request: Request):
+        rev, err = _check_if_match(request, pid)
+        if err:
+            return err
+        if fid == "0":
+            return JSONResponse(status_code=400, content={"error_code": "E_CANNOT_DELETE_MAIN"})
+        ok = sheet_mod.delete_frame(store, pid, fid)
+        if not ok:
+            raise HTTPException(status_code=404)
+        meta = store.read_meta(pid)
+        meta["revision"] = rev + 1
+        store.write_meta(pid, meta)
+        return JSONResponse({"revision": rev + 1, "frames": sheet_mod.sheet_summary(store, pid)["frames"]},
+                            headers={"ETag": sec.etag(rev + 1)})
+
+    @app.post("/api/projects/{pid}/sheet/order")
+    async def sheet_reorder(pid: str, request: Request):
+        rev, err = _check_if_match(request, pid)
+        if err:
+            return err
+        body = await request.json()
+        order = body.get("order", [])
+        if not isinstance(order, list):
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_REQUEST"})
+        new = sheet_mod.reorder_frames(store, pid, [str(x) for x in order])
+        meta = store.read_meta(pid)
+        meta["revision"] = rev + 1
+        store.write_meta(pid, meta)
+        return JSONResponse({"revision": rev + 1, "order": new},
+                            headers={"ETag": sec.etag(rev + 1)})
+
+    @app.post("/api/projects/{pid}/sheet/apply-lock")
+    async def sheet_apply_lock(pid: str, request: Request):
+        rev, err = _check_if_match(request, pid)
+        if err:
+            return err
+        try:
+            raw = await request.body()
+            body = json.loads(raw) if raw else {}
+        except Exception:
+            body = {}
+        pal = body.get("palette_hex") if isinstance(body, dict) else None
+        try:
+            job = sheet_mod.start_apply_lock(store, pid, pal)
+        except ValueError as e:
+            return JSONResponse(status_code=400, content={"error_code": str(e)[:60]})
+        return JSONResponse({"job_id": job["job_id"], "total": job["total"],
+                             "revision": rev}, headers={"ETag": sec.etag(rev)})
+
+    @app.get("/api/projects/{pid}/jobs/{job_id}")
+    async def sheet_job_get(pid: str, job_id: str):
+        j = sheet_mod.get_job(job_id)
+        if j is None:
+            raise HTTPException(status_code=404)
+        return JSONResponse(j)
+
+    @app.post("/api/projects/{pid}/jobs/{job_id}/cancel")
+    async def sheet_job_cancel(pid: str, job_id: str):
+        ok = sheet_mod.cancel_job(job_id)
+        j = sheet_mod.get_job(job_id)
+        if j is None:
+            raise HTTPException(status_code=404)
+        return JSONResponse({"cancel_requested": ok, **j})
+
+    @app.post("/api/projects/{pid}/sheet/export")
+    async def sheet_export(pid: str, request: Request):
+        rev, err = _check_if_match(request, pid)
+        if err:
+            return err
+        scale_raw = request.query_params.get("scale", "1")
+        try:
+            scale = int(scale_raw)
+        except (TypeError, ValueError):
+            scale = 1
+        try:
+            data, fname = sheet_mod.sheet_export_bytes(store, pid, scale)
+        except ValueError as e:
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_REQUEST",
+                                                          "message": str(e)[:200]})
+        store.save_exported(pid, fname, data)
+        store.append_event(pid, {"type": "sheet_export", "scale": scale, "at": time.time()})
+        return Response(content=data, media_type="application/zip", headers={
+            "Content-Disposition": f'attachment; filename="{fname}"',
+            "ETag": sec.etag(rev)})
 
     # --- A-17 studio: upload / preview / export / source ------------------------
     @app.post("/api/projects/{pid}/image")

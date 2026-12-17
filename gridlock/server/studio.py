@@ -298,6 +298,13 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
     store.clear_mask(pid, MASK_FID)
     state["result"]["protected_keys"] = []
     store.save_stage_a(pid, state)
+    # v0.3.0 Step 3: the main upload is sheet frame "0"
+    try:
+        from . import sheet as sheet_mod
+
+        sheet_mod.register_main(store, pid, filename)
+    except Exception:
+        pass
     trim_heap()
     return state["result"]
 

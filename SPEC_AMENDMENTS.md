@@ -187,3 +187,12 @@ v0.8/v0.9 스펙 문서는 개정하지 않는다. 아래는 구현·실측 근�
 - **리포트 JSON**: `total, processed, ok, skipped, ambiguous, failed, files[{rel_path, out_path, status, cols, rows, pitch, palette_size, warnings, elapsed_ms}]`. `--report` 생략 시 stdout.
 - **`gridlock/memory_util.py`** (신규): `maybe_malloc_trim()` — `sys.platform == "linux"` 가드 밖에서는 즉시 반환(Windows/macOS 안전). 스튜디오 `trim_heap()` 도 이 헬퍼로 위임.
 - 검증: `pytest -q` **172 passed**, 골든 다이제스트 불변.
+
+## v0.3.0 Step 3 · 스튜디오 다중 프레임 & 스프라이트시트 Export
+
+- **다중 프레임 저장 (`gridlock/server/sheet.py`, 신규)**: `sheet/index.json` (프레임 순서, 최대 `MAX_SHEET_FRAMES=64`), 추가 프레임은 `sheet/frames/{fid}/source.*` + `result.npz` + `meta.json`(썸네일·팔레트·격자·ambiguous). 첫 업로드 이미지가 시트 프레임 `"0"` (`/image` 가 자동 등록). RAM 상주는 현 프레임 1장 + 썸네일만.
+- **API**: `GET /sheet`, `POST /sheet/frames`(multipart `files`, If-Match), `GET/DELETE /sheet/frames/{fid}`, `POST /sheet/order`, `POST /sheet/apply-lock` → `job_id`, `GET /jobs/{job_id}`, `POST /jobs/{job_id}/cancel`, `POST /sheet/export?scale=1|4|8`.
+- **원자적 팔레트 락**: 모든 프레임을 `sheet/staging/{job_id}/` 에 먼저 계산 → **전 프레임 성공 시에만** 프레임별 파일 원자 교체 + 메인 프레임 stage_a 상태 갱신 + revision 증가. `error_frame` 발생 또는 `cancel` 시 스테이징 폐기(앞선 프레임 기존 결과 불변). 진행률 `done/total`, `status: running|done|cancelled|failed`.
+- **시트 Export ZIP**: `sheet.png`(pack_frames 배치 + 1px extrude, NEAREST `scale` 배 확대) + `sheet.json`(Aseprite 배열: `frames[].frame`, `spriteSourceSize`, `sourceSize`, `meta.size`, `meta.slices[].bounds` 모두 **동일 `scale` 배수**) + `palette.gpl`. `meta.scale` 기록. 팔레트 편집본이 있으면 우선 적용(nearest OKLab remap).
+- **UI**: 2장 이상일 때 하단 필름스트립(번호·썸네일·클릭 전환·삭제), 우측 `팔레트 락 (전 프레임 적용)` + 진행 바/취소, `Sheet ZIP` 버튼(현재 배율). 파일 선택·드롭 다중 지원, 단일 이미지 워크플로(1장)는 기존과 동일.
+- **검증**: `pytest -q` **183 passed**(신규 11+1), 골든 168 0 diff, 0 copyleft, 헤드리스 Chromium 으로 3장 드롭→필름스트립→프레임 전환→락 완료→시트 export@4x 200 확인. 12프레임 락 잡 RSS 증가 <20MB.

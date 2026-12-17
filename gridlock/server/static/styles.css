@@ -189,3 +189,19 @@ kbd { background: var(--panel-2); border: 1px solid var(--line); border-radius: 
 .manual-row .mini-select { background: #1a1e26; color: #e8edf3; border: 1px solid #2e3644; border-radius: 4px; padding: 3px 4px; font-size: 12px; }
 .banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 10px 0; padding: 8px 12px; background: #5a4416; color: #ffe9b0; border: 1px solid #8a6a22; border-radius: 6px; font-size: 13px; }
 .banner[hidden] { display: none; }
+
+/* v0.3.0 Step 3: filmstrip, sheet export, palette lock progress */
+.filmstrip { display: flex; gap: 8px; overflow-x: auto; padding: 8px 10px; background: #141821; border-top: 1px solid #262d3a; }
+.filmstrip[hidden] { display: none; }
+.filmstrip .fchip { flex: 0 0 auto; width: 64px; text-align: center; cursor: pointer; border: 2px solid transparent; border-radius: 6px; padding: 2px; background: #1c222d; position: relative; }
+.filmstrip .fchip.active { border-color: #5b9dd9; }
+.filmstrip .fchip img { width: 56px; height: 56px; object-fit: contain; image-rendering: pixelated; display: block; margin: 0 auto; }
+.filmstrip .fchip .fnum { position: absolute; top: 2px; left: 4px; font-size: 10px; color: #9fb1c6; }
+.filmstrip .fchip .fname { font-size: 10px; color: #c5d0dc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.filmstrip .fchip .fdel { position: absolute; top: 0; right: 2px; font-size: 11px; color: #e0766c; background: none; border: none; cursor: pointer; padding: 0 2px; }
+.lock-progress { margin-top: 8px; }
+.lock-progress[hidden] { display: none; }
+.lock-bar { height: 6px; background: #2a3242; border-radius: 3px; overflow: hidden; }
+.lock-bar-fill { height: 100%; width: 0%; background: #5b9dd9; transition: width .15s linear; }
+.lock-row { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; font-size: 12px; }
+button.danger { color: #ffb3ab; border-color: #7a3d38; }

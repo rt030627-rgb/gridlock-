@@ -44,6 +44,11 @@
     pendingPreview: false,
     uploading: false,
     loadingCount: 0,
+    // v0.3.0 Step 3: multi-frame sheet
+    sheetFrames: [],
+    activeFid: "0",
+    lockJobId: null,
+    lockTimer: null,
   };
 
   const $ = function (id) { return document.getElementById(id); };
@@ -566,7 +571,9 @@
       state.bannerDismissed = false;
       $("dropzone").hidden = true;
       $("workspace").hidden = false;
+      state.activeFid = "0";
       applyResult(payload);
+      await loadSheet();
       fitZoom();
       if (state.mode !== "snap") requestPreview();
     } catch (e) {
@@ -594,6 +601,237 @@
       img.onerror = function () { resolve(); };
       img.src = url;
     });
+  }
+
+  // ---- v0.3.0 Step 3: multi-frame sheet ---------------------------------
+  function sheetApi(path, opts) {
+    const o = Object.assign({ credentials: "same-origin" }, opts || {});
+    return fetch("/api/projects/" + state.pid + path, o);
+  }
+
+  async function loadSheet() {
+    if (!state.pid) return;
+    try {
+      const r = await fetch("/api/projects/" + state.pid + "/sheet", { credentials: "same-origin" });
+      if (!r.ok) return;
+      const j = await r.json();
+      state.sheetFrames = j.frames || [];
+      renderFilmstrip();
+    } catch (e) { /* ignore */ }
+  }
+
+  function renderFilmstrip() {
+    const el = $("filmstrip");
+    if (!el) return;
+    const multi = state.sheetFrames.length >= 2;
+    el.hidden = !multi;
+    const btn = $("btn-sheet-zip");
+    if (btn) btn.disabled = !multi;
+    const lock = $("sheet-lock");
+    if (lock) lock.disabled = !multi;
+    if (!multi) { el.innerHTML = ""; return; }
+    el.innerHTML = "";
+    state.sheetFrames.forEach(function (f, i) {
+      const d = document.createElement("div");
+      d.className = "fchip" + (f.fid === state.activeFid ? " active" : "");
+      d.title = f.filename || f.fid;
+      const n = document.createElement("span");
+      n.className = "fnum";
+      n.textContent = String(i + 1);
+      const img = document.createElement("img");
+      img.src = "data:image/png;base64," + (f.thumb_b64 || "");
+      img.alt = f.filename || f.fid;
+      const nm = document.createElement("div");
+      nm.className = "fname";
+      nm.textContent = f.filename || f.fid;
+      const del = document.createElement("button");
+      del.className = "fdel";
+      del.textContent = "✕";
+      del.title = "프레임 삭제";
+      if (f.fid === "0") { del.disabled = true; del.style.opacity = "0.25"; }
+      del.addEventListener("click", function (ev) { ev.stopPropagation(); deleteSheetFrame(f.fid); });
+      d.appendChild(n); d.appendChild(img); d.appendChild(nm); d.appendChild(del);
+      d.addEventListener("click", function () { selectSheetFrame(f.fid); });
+      el.appendChild(d);
+    });
+  }
+
+  async function selectSheetFrame(fid) {
+    if (!state.pid || fid === state.activeFid) return;
+    try {
+      const r = await fetch("/api/projects/" + state.pid + "/sheet/frames/" + encodeURIComponent(fid),
+        { credentials: "same-origin" });
+      if (!r.ok) { toast("프레임을 열지 못했어요", true); return; }
+      const j = await r.json();
+      state.activeFid = fid;
+      state.manual = null;
+      state.bannerDismissed = false;
+      state.phaseDx = 0; state.phaseDy = 0;
+      syncPhaseSliders();
+      applyResult(j);
+      await loadBeforeImage(j.image);
+      renderFilmstrip();
+      fitZoom();
+    } catch (e) { toast("프레임 전환 오류", true); }
+  }
+
+  async function deleteSheetFrame(fid) {
+    if (!state.pid || fid === "0") return;
+    try {
+      const r = await sheetApi("/sheet/frames/" + encodeURIComponent(fid), {
+        method: "DELETE",
+        headers: { "if-match": '"' + state.revision + '"' },
+      });
+      if (!r.ok) { toast("프레임 삭제 실패", true); return; }
+      const j = await r.json();
+      state.revision = j.revision || state.revision;
+      if (state.activeFid === fid) {
+        state.activeFid = "0";
+        await loadSheet();
+        await selectSheetFrame("0x");  // force reload via a different id
+        await selectSheetFrame("0");
+      } else {
+        await loadSheet();
+      }
+      renderFilmstrip();
+    } catch (e) { toast("프레임 삭제 오류", true); }
+  }
+
+  async function addSheetFiles(files) {
+    if (!state.pid || !files || !files.length) return;
+    const fd = new FormData();
+    for (let i = 0; i < files.length; i++) fd.append("files", files[i], files[i].name || ("frame" + i + ".png"));
+    setLoading(true);
+    try {
+      const r = await sheetApi("/sheet/frames", {
+        method: "POST", body: fd, headers: { "if-match": '"' + state.revision + '"' },
+      });
+      if (!r.ok) {
+        const j = await r.json().catch(function () { return {}; });
+        toast("프레임 추가 실패: " + (j.message || r.status), true);
+        return;
+      }
+      const j = await r.json();
+      if (j.revision) state.revision = j.revision;
+      state.sheetFrames = j.frames || [];
+      renderFilmstrip();
+      toast(files.length + "개 프레임을 추가했어요");
+    } catch (e) {
+      toast("프레임 추가 오류", true);
+    } finally { setLoading(false); }
+  }
+
+  async function doSheetExport() {
+    if (!state.pid || !state.result) return;
+    const scaleSel = $("export-scale");
+    const scale = scaleSel ? scaleSel.value : "1";
+    try {
+      const r = await sheetApi("/sheet/export" + (scale !== "1" ? "?scale=" + scale : ""), {
+        method: "POST", headers: { "if-match": '"' + state.revision + '"' },
+      });
+      if (!r.ok) {
+        const j = await r.json().catch(function () { return {}; });
+        toast("시트 내보내기 실패: " + (j.message || r.status), true);
+        return;
+      }
+      const blob = await r.blob();
+      const cd = r.headers.get("content-disposition") || "";
+      const m = cd.match(/filename="([^"]+)"/);
+      const name = m ? m[1] : "sheet.zip";
+      const bridge = window.pywebview && window.pywebview.api && window.pywebview.api.save_file;
+      if (typeof bridge === "function") {
+        const b64 = await blobToB64(blob);
+        const res = await bridge(name, b64);
+        if (res && res.status === "saved") toast("저장됨: " + (res.path || name));
+        else if (res && res.status !== "cancelled") toast("시트 내보내기 실패", true);
+        return;
+      }
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      toast("내보냄: " + name);
+    } catch (e) { toast("시트 내보내기 오류", true); }
+  }
+
+  function setLockProgress(done, total, label) {
+    const box = $("lock-progress"), fill = $("lock-bar-fill"), lb = $("lock-label");
+    if (!box) return;
+    box.hidden = false;
+    const pct = total ? Math.round((done / total) * 100) : 0;
+    if (fill) fill.style.width = pct + "%";
+    if (lb) lb.textContent = label || ("적용 중 " + done + " / " + total);
+  }
+  function hideLockProgress() {
+    const box = $("lock-progress");
+    if (box) box.hidden = true;
+  }
+
+  async function startSheetLock() {
+    if (!state.pid || state.sheetFrames.length < 2) return;
+    try {
+      const r = await sheetApi("/sheet/apply-lock", {
+        method: "POST",
+        headers: { "content-type": "application/json", "if-match": '"' + state.revision + '"' },
+        body: JSON.stringify({ palette_hex: state.palette }),
+      });
+      if (!r.ok) {
+        const j = await r.json().catch(function () { return {}; });
+        toast("팔레트 락 실패: " + (j.error_code || j.message || r.status), true);
+        return;
+      }
+      const j = await r.json();
+      state.lockJobId = j.job_id;
+      setLockProgress(0, j.total || state.sheetFrames.length);
+      pollSheetLock();
+    } catch (e) { toast("팔레트 락 오류", true); }
+  }
+
+  async function pollSheetLock() {
+    if (!state.lockJobId) return;
+    clearTimeout(state.lockTimer);
+    try {
+      const r = await sheetApi("/jobs/" + state.lockJobId);
+      if (!r.ok) { hideLockProgress(); state.lockJobId = null; return; }
+      const j = await r.json();
+      if (j.status === "running") {
+        setLockProgress(j.done || 0, j.total || 0);
+        state.lockTimer = setTimeout(pollSheetLock, 150);
+        return;
+      }
+      state.lockJobId = null;
+      if (j.status === "done") {
+        setLockProgress(j.total || 0, j.total || 0, "팔레트 락 완료");
+        toast("모든 프레임에 팔레트를 적용했어요");
+        await loadSheet();
+        await reloadActiveFrame();
+        $("lock-progress").hidden = true;
+      } else if (j.status === "cancelled") {
+        toast("팔레트 락을 취소했어요 — 변경 없음");
+        hideLockProgress();
+      } else {
+        toast("팔레트 락 실패: " + (j.error || j.error_frame || "error"), true);
+        hideLockProgress();
+      }
+    } catch (e) { hideLockProgress(); state.lockJobId = null; }
+  }
+
+  async function cancelSheetLock() {
+    if (!state.pid || !state.lockJobId) return;
+    try {
+      await sheetApi("/jobs/" + state.lockJobId + "/cancel", { method: "POST" });
+    } catch (e) { /* poll will settle */ }
+  }
+
+  async function reloadActiveFrame() {
+    if (!state.pid) return;
+    try {
+      const r = await fetch("/api/projects/" + state.pid + "/sheet/frames/" + encodeURIComponent(state.activeFid),
+        { credentials: "same-origin" });
+      if (r.ok) applyResult(await r.json());
+    } catch (e) { /* ignore */ }
   }
 
   // ---- export -----------------------------------------------------------
@@ -696,8 +934,12 @@
     // open file
     $("btn-open").addEventListener("click", function () { $("file-input").click(); });
     $("file-input").addEventListener("change", function (e) {
-      const f = e.target.files && e.target.files[0];
-      if (f) uploadBlob(f, f.name);
+      const fl = e.target.files ? Array.prototype.slice.call(e.target.files) : [];
+      if (fl.length === 1) { uploadBlob(fl[0], fl[0].name); }
+      else if (fl.length > 1) {
+        if (!state.result) uploadBlob(fl[0], fl[0].name).then(function () { addSheetFiles(fl.slice(1)); });
+        else addSheetFiles(fl);
+      }
       e.target.value = "";
     });
 
@@ -719,8 +961,12 @@
       });
     });
     stage.addEventListener("drop", function (e) {
-      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-      if (f) uploadBlob(f, f.name);
+      const fl = e.dataTransfer && e.dataTransfer.files ? Array.prototype.slice.call(e.dataTransfer.files) : [];
+      if (fl.length === 1) { uploadBlob(fl[0], fl[0].name); }
+      else if (fl.length > 1) {
+        if (!state.result) uploadBlob(fl[0], fl[0].name).then(function () { addSheetFiles(fl.slice(1)); });
+        else addSheetFiles(fl);
+      }
     });
 
     // paste (Ctrl+V)
@@ -863,6 +1109,11 @@
       updateBanner();
     });
 
+    // v0.3.0 Step 3: sheet controls
+    $("btn-sheet-zip").addEventListener("click", doSheetExport);
+    $("sheet-lock").addEventListener("click", startSheetLock);
+    $("lock-cancel").addEventListener("click", cancelSheetLock);
+
     // exports
     $("btn-export-png").addEventListener("click", function () { doExport("png"); });
     $("btn-export-gpl").addEventListener("click", function () { doExport("gpl"); });
@@ -945,6 +1196,7 @@
           $("workspace").hidden = false;
           state.candidates = j.candidates || [];
           applyResult(j);
+          await loadSheet();
           fitZoom();
         }
       }

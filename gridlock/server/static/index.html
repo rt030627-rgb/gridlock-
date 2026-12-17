@@ -12,7 +12,7 @@
     <div class="brand"><span class="logo">◧</span><h1>GridLock</h1><span class="tag">Studio</span></div>
     <div class="tb-group">
       <button id="btn-open" class="primary">파일 열기</button>
-      <input id="file-input" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+      <input id="file-input" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
     </div>
     <div class="tb-group seg-group" id="mode-group">
       <button class="seg active" data-mode="snap">Snap</button>
@@ -46,6 +46,7 @@
       <button id="btn-export-png" class="export" disabled>PNG</button>
       <button id="btn-export-gpl" class="export" disabled>.gpl</button>
       <button id="btn-export-zip" class="export" disabled>ZIP</button>
+      <button id="btn-sheet-zip" class="export" disabled title="모든 프레임을 한 장의 스프라이트시트로 내보내기">Sheet ZIP</button>
     </div>
   </header>
 
@@ -127,6 +128,7 @@
         <div id="split-handle" class="split-handle" title="드래그하여 비교"></div>
         <div id="loading" class="loading" aria-hidden="true"><span class="spinner"></span>처리 중…</div>
       </div>
+      <div id="filmstrip" class="filmstrip" hidden></div>
     </div>
   </main>
 
@@ -135,6 +137,14 @@
       <h2>팔레트 <span id="pal-count" class="muted"></span></h2>
       <div id="palette" class="palette"></div>
       <p class="hint">스와치를 클릭하면 색을 바꿀 수 있어요 (0번은 투명)</p>
+      <button id="sheet-lock" class="mini" disabled title="현재 팔레트를 모든 프레임에 적용">팔레트 락 (전 프레임 적용)</button>
+      <div id="lock-progress" class="lock-progress" hidden>
+        <div class="lock-bar"><div id="lock-bar-fill" class="lock-bar-fill"></div></div>
+        <div class="lock-row">
+          <span id="lock-label">적용 중 0 / 0</span>
+          <button id="lock-cancel" class="mini danger">취소</button>
+        </div>
+      </div>
     </section>
     <section>
       <h2>도구</h2>
