@@ -21,7 +21,7 @@ from ..color_arr import rgb8_to_oklab_arr
 from ..grid_recover import recover_grid
 from ..pipeline import StageAResult, run_stage_a
 from ..png_io import encode_indexed_png
-from ..preprocess import A0Result, InputError, load_rgba, step_a0
+from ..preprocess import A0Result, InputError, denoise_if_noisy, load_rgba, step_a0
 from ..schemas import DEFAULT_PARAMS
 from ..stage_b import aseprite_json
 
@@ -94,6 +94,7 @@ def get_a0(store, pid: str, rgba: np.ndarray) -> A0Result:
         if meta.get("w") == w and meta.get("h") == h:
             bits = np.unpackbits(np.frombuffer(bp.read_bytes(), dtype=np.uint8))[: w * h]
             fg = bits.reshape(h, w).astype(bool)
+            rgba, _ = denoise_if_noisy(rgba)  # v0.2.5 Step 3: same input A0 judged
             return A0Result(rgba, fg, meta.get("bg_mode", "unknown"),
                             float(meta.get("bg_confidence", 0.0)), None,
                             list(meta.get("warnings", [])))
@@ -220,6 +221,7 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
         raise
     invalidate_a0(store, pid)
     a0 = get_a0(store, pid, rgba)
+    rgba = a0.rgba  # v0.2.5 Step 3: A0 may have denoised the source
     t1 = time.perf_counter()
     grid = recover_grid(rgba, a0.fg, w_alpha=DEFAULT_PARAMS["w_alpha"],
                         w_e=DEFAULT_PARAMS["w_e"], w_w=DEFAULT_PARAMS["w_w"],
@@ -285,6 +287,7 @@ def handle_preview(store, pid: str, body: dict[str, Any]) -> dict[str, Any]:
 
     rgba = load_rgba_cached(store, pid, src)
     a0 = get_a0(store, pid, rgba)
+    rgba = a0.rgba  # v0.2.5 Step 3: A0 may have denoised the source
 
     cand = state.get("candidates") or []
     ci = int(body.get("candidate_index", state.get("selected", {}).get("index", 0)))

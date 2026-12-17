@@ -147,3 +147,14 @@ v0.8/v0.9 스펙 문서는 개정하지 않는다. 아래는 구현·실측 근�
 - **라이선스 감사 강화:** `check_licenses.py` `ROOT_DEPS`에 pywebview·python-multipart 추가, 루트 의존성이 하나라도 미설치면 즉시 실패.
 - **버전:** `pyproject.toml`·`gridlock/__init__.py` 0.2.0.
 - **검증:** 로컬 `pytest -q` 및 `check_licenses.py`, `check_version.py`, `entrypoint --smoke-test` 로컬 통과. 실제 Windows/macOS 빌드는 태그 푸시 후 CI에서 수행(실기 검증은 사용자 몫).
+
+## v0.2.5 Step 3 · A0 조건부 3×3 메디안 디노이즈 (Gate A2 정확도)
+
+- **무엇이 바뀌나:** `preprocess.step_a0`이 입력의 노이즈 프로브(`noise_level`)를 재고, 임계를 넘을 때만 `PIL.ImageFilter.MedianFilter(3)`를 RGBA 전체에 적용한 배열을 A0 결과로 돌려준다. `pipeline.run_stage_a`는 `a0.rgba`를 A1~A4의 입력으로 쓴다(스튜디오 `get_a0`·`handle_upload`·`handle_preview`도 같은 규칙). 프로브는 최대 64개 행 샘플의 내부(4-이웃) 픽셀에서 두 값을 잰다: ① **isolated** — 네 이웃 모두와 한 채널이라도 8 이상 다른 픽셀 비율(`NOISE_ISOLATED_THRESHOLD=0.15`) ② **impulse** — 흑/백(≤8 또는 ≥247)이면서 네 이웃 모두와 40 이상 다른 픽셀 비율(`NOISE_IMPULSE_THRESHOLD=0.0015`). 알파는 메디안 필터가 건드리지 않는다.
+- **왜:** §10.3 Gate A2 `grid_exact`의 잔여 약점인 gaussian_noise/salt_pepper가 후보 recall은 16/16인데 점수 선택이 틀리던 것(3px·2.79px이 6px을 앞섬)을 해소하기 위해. 캘리브레이션 split 전용 실험에서 채택.
+- **프로브 분리도(캘리브레이션 최대 / 평가 최대):** gaussian_noise isolated 0.47~0.80, salt_pepper impulse 0.0028~0.0049, 그 밖의 14개 카테고리 isolated ≤0.051(평가 ≤0.042)·impulse ≤0.0005. 16MP 합성 벤치마크는 isolated 0.0 → 필터가 절대 켜지지 않는다(초기 버전이 1px 세로 줄무늬에서 오발동해 a0 3.2s·VmHWM Δ 145MB로 예산 초과 → 4-이웃 기준으로 교체).
+- **캘리브레이션(8장, k=6) 결과:** gaussian_noise 0.875→1.000, salt_pepper 0.750→1.000. 필터가 걸린 것은 이 2개 카테고리(8/8)뿐이며 나머지 14개 카테고리는 0/8 필터·점수 불변(clean_nearest 1.000 유지). `grid_exact_mean` 0.875→0.898, `aligned` 0.730→0.752.
+- **평가 세트 1회 실측:** `grid_exact_mean` 0.8359→0.875, salt_pepper 0.75→1.000, gaussian_noise 0.625→0.875, 그 밖의 카테고리 변화 없음(`aligned` 평균 0.7326). Gate A1 100% 유지.
+- **기각한 실험(같은 캘리브레이션):** ① float 피크 약수 보강(bicubic 0.375→0.125, salt_pepper 0.750→0.625) ② k/2·k·2k 분산 비율 재판정(k/2로 수렴 — clean_nearest 1.000→0.125) ③ A-15 서브빈 포물선 보간 Hann 스무딩(scale_odd 0.5→0.25) ④ 무조건 메디안(bilinear 4/8→2/8).
+- **골든 영향:** `reports/golden_digests.json` 168케이스 중 16케이스 변경 — `corrupt/gaussian_noise/*` 8건, `corrupt/salt_pepper/*` 8건뿐(나머지 152건 동일). `reports/golden_digests_v020.json` 8케이스 중 `gaussian_noise_k8` 1건(digest·palette_hex) 변경. 두 스냅샷 모두 갱신.
+- **검증:** `pytest -q` 141 passed, `check_golden.py --check` 0 diff, `golden_digests.py --check` 8 cases OK, `check_licenses.py` 0 copyleft, `calib_eval` → `reports/calib_eval_step3.json`.

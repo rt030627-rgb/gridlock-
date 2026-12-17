@@ -91,24 +91,24 @@
       }
     },
     "gaussian_noise_k8": {
-      "semantic_digest": "722580939f76959e4705a47eb6769b23a751da03d3cd038a13ea48618f0d7ba4",
+      "semantic_digest": "048de82c03906f899ab4bf112ededf32bd70526ba56c4214c7c5dd350d5c4026",
       "idx_shape": [
         16,
         16
       ],
       "palette_hex": [
-        "#500F8B",
-        "#8C46C7",
-        "#DB7CDB",
-        "#00A356",
-        "#3DDC5A",
-        "#43FFDB",
-        "#901900",
-        "#DC3D3C",
-        "#FF914F",
-        "#829A23",
-        "#DCC83C",
-        "#E9FFA2"
+        "#143994",
+        "#3F6ED7",
+        "#A39DFF",
+        "#7F9624",
+        "#D8C43F",
+        "#E9FFA5",
+        "#8C1C00",
+        "#D8403E",
+        "#FF9153",
+        "#00A055",
+        "#41D85B",
+        "#4BFFD9"
       ],
       "grid_chosen": {
         "pitch_x": 8.0,

@@ -1,0 +1,89 @@
+{
+  "clean_nearest": {
+    "n": 8,
+    "grid_exact_rate": 1.0,
+    "aligned_accuracy_mean": 1.0
+  },
+  "phase_offset": {
+    "n": 8,
+    "grid_exact_rate": 1.0,
+    "aligned_accuracy_mean": 1.0
+  },
+  "scale_odd": {
+    "n": 8,
+    "grid_exact_rate": 0.5,
+    "aligned_accuracy_mean": 0.3783
+  },
+  "bilinear": {
+    "n": 8,
+    "grid_exact_rate": 0.5,
+    "aligned_accuracy_mean": 0.3895
+  },
+  "bicubic": {
+    "n": 8,
+    "grid_exact_rate": 0.375,
+    "aligned_accuracy_mean": 0.2905
+  },
+  "jpeg_q90": {
+    "n": 8,
+    "grid_exact_rate": 1.0,
+    "aligned_accuracy_mean": 0.5802
+  },
+  "jpeg_q60": {
+    "n": 8,
+    "grid_exact_rate": 1.0,
+    "aligned_accuracy_mean": 0.4838
+  },
+  "gaussian_blur": {
+    "n": 8,
+    "grid_exact_rate": 1.0,
+    "aligned_accuracy_mean": 0.7485
+  },
+  "gaussian_noise": {
+    "n": 8,
+    "grid_exact_rate": 0.875,
+    "aligned_accuracy_mean": 0.6565
+  },
+  "salt_pepper": {
+    "n": 8,
+    "grid_exact_rate": 0.75,
+    "aligned_accuracy_mean": 0.5818
+  },
+  "palette_reduce": {
+    "n": 8,
+    "grid_exact_rate": 1.0,
+    "aligned_accuracy_mean": 0.9935
+  },
+  "contrast_saturation": {
+    "n": 8,
+    "grid_exact_rate": 1.0,
+    "aligned_accuracy_mean": 0.59
+  },
+  "alpha_blend_checker": {
+    "n": 8,
+    "grid_exact_rate": 1.0,
+    "aligned_accuracy_mean": 0.9935
+  },
+  "alpha_blend_solid": {
+    "n": 8,
+    "grid_exact_rate": 1.0,
+    "aligned_accuracy_mean": 0.9935
+  },
+  "mixed_alpha_edge": {
+    "n": 8,
+    "grid_exact_rate": 1.0,
+    "aligned_accuracy_mean": 1.0
+  },
+  "pixel_jitter": {
+    "n": 8,
+    "grid_exact_rate": 1.0,
+    "aligned_accuracy_mean": 1.0
+  },
+  "_summary": {
+    "split": "calibration",
+    "n_originals": 8,
+    "grid_exact_mean": 0.875,
+    "grid_exact_min": 0.375,
+    "aligned_accuracy_mean": 0.73
+  }
+}

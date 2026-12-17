@@ -12,7 +12,7 @@
   "scale_odd": {
     "n": 8,
     "grid_exact_rate": 0.375,
-    "aligned_accuracy_mean": 0.3121
+    "aligned_accuracy_mean": 0.3127
   },
   "bilinear": {
     "n": 8,
@@ -41,13 +41,13 @@
   },
   "gaussian_noise": {
     "n": 8,
-    "grid_exact_rate": 0.625,
-    "aligned_accuracy_mean": 0.4485
+    "grid_exact_rate": 0.875,
+    "aligned_accuracy_mean": 0.66
   },
   "salt_pepper": {
     "n": 8,
-    "grid_exact_rate": 0.625,
-    "aligned_accuracy_mean": 0.4866
+    "grid_exact_rate": 1.0,
+    "aligned_accuracy_mean": 0.8634
   },
   "palette_reduce": {
     "n": 8,
@@ -82,9 +82,9 @@
   "_summary": {
     "metric": "grid_exact (v0.8 §10.3); aligned_accuracy is secondary",
     "n_categories": 16,
-    "grid_exact_mean": 0.8359,
+    "grid_exact_mean": 0.875,
     "grid_exact_min": 0.25,
-    "aligned_accuracy_mean": 0.6958
+    "aligned_accuracy_mean": 0.7326
   },
   "_note": "split=evaluation, logical_w<=32 originals (8), k=6, seed=7; grid_exact allows one extra row/col per §2 partial-cell rule; aligned allows ±1 align"
 }

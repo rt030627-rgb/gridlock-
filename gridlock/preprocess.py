@@ -14,7 +14,7 @@ import warnings
 from dataclasses import dataclass, field
 
 import numpy as np
-from PIL import Image, ImageFile
+from PIL import Image, ImageFile, ImageFilter
 
 Image.MAX_IMAGE_PIXELS = 16_000_000
 warnings.simplefilter("error", Image.DecompressionBombWarning)
@@ -298,11 +298,67 @@ def _strip_blend_ring(rgba: np.ndarray, fg: np.ndarray, tau_bg: float = 0.06) ->
     return out
 
 
+def noise_level(rgba: np.ndarray, max_rows: int = 64) -> tuple[float, float]:
+    """Cheap noise probe on sampled rows (v0.2.5 Step 3).
+
+    Returns (isolated_fraction, impulse_fraction) measured on up to 64 evenly
+    spaced rows, 4-neighbour (interior) pixels only:
+      * isolated_fraction — share of pixels differing from all four neighbours by
+        more than 8 in some channel (gaussian_noise 0.47-0.80; every other
+        calibration category <= 0.05; 1px pixel-art stripes 0.0)
+      * impulse_fraction — near-black/near-white pixels (>40 from all four
+        neighbours) (salt_pepper 0.0028-0.0049; others <= 0.0005)
+    Calibrated on split=calibration (k=6, 8 originals) — see SPEC_AMENDMENTS
+    v0.2.5 Step 3.
+    """
+    h = rgba.shape[0]
+    if h < 3 or rgba.shape[1] < 3:
+        return 0.0, 0.0
+    step = max(1, h // max_rows)
+    sub = rgba[::step, :, :3].astype(np.int16)
+    if sub.shape[0] < 3:
+        return 0.0, 0.0
+    c = sub[1:-1, 1:-1]
+    l = sub[1:-1, :-2]
+    r = sub[1:-1, 2:]
+    u = sub[:-2, 1:-1]
+    d = sub[2:, 1:-1]
+    dl = np.abs(c - l).max(axis=-1)
+    dr = np.abs(c - r).max(axis=-1)
+    du = np.abs(c - u).max(axis=-1)
+    dd = np.abs(c - d).max(axis=-1)
+    isolated = float(((dl > 8) & (dr > 8) & (du > 8) & (dd > 8)).mean())
+    isimp = (c.max(axis=-1) <= 8) | (c.min(axis=-1) >= 247)
+    diff = (dl > 40) & (dr > 40) & (du > 40) & (dd > 40)
+    impulse = float((isimp & diff).mean())
+    return isolated, impulse
+
+
+# thresholds from the calibration sweep (SPEC_AMENDMENTS v0.2.5 Step 3)
+NOISE_ISOLATED_THRESHOLD = 0.15
+NOISE_IMPULSE_THRESHOLD = 0.0015
+
+
+def denoise_if_noisy(rgba: np.ndarray) -> tuple[np.ndarray, bool]:
+    """Conditional 3x3 median (v0.2.5 Step 3): only when the probe fires.
+
+    Calibration: gaussian_noise 7/8 -> 8/8 and salt_pepper 6/8 -> 8/8, while the
+    other 14 categories stay byte-identical. On the 16MP benchmark the probe
+    returns 0 and the input is untouched.
+    """
+    isolated, impulse = noise_level(rgba)
+    if isolated > NOISE_ISOLATED_THRESHOLD or impulse > NOISE_IMPULSE_THRESHOLD:
+        out = np.asarray(Image.fromarray(rgba, "RGBA").filter(ImageFilter.MedianFilter(3))).copy()
+        return out, True
+    return rgba, False
+
+
 def step_a0(rgba: np.ndarray, tau_bg: float = 0.06, alpha_threshold: int = ALPHA_TRANSPARENT,
             warnings_out: list[str] | None = None) -> A0Result:
     """Compute foreground mask and background mode from an RGBA array."""
     h, w = rgba.shape[:2]
     warns = warnings_out if warnings_out is not None else []
+    rgba, _denoised = denoise_if_noisy(rgba)
     a = rgba[:, :, 3].astype(np.int32)
     transparent = a < alpha_threshold
     has_any_transparency = bool(transparent.any())

@@ -77,6 +77,9 @@ def run_stage_a(
     else:
         a0 = step_a0(rgba, tau_bg=p["tau_bg"], alpha_threshold=p["alpha_threshold"], warnings_out=warnings)
     timings["a0_ms"] = (time.perf_counter() - t0) * 1000
+    # v0.2.5 Step 3: A0 may have denoised the input (conditional median); everything
+    # downstream (A1..A4) must use the same array A0 judged.
+    rgba = a0.rgba
 
     if a0.bg_mode == "needs_hitl" and mode == "snap":
         warnings.append("bg_needs_hitl")

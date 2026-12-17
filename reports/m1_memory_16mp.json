@@ -8,20 +8,20 @@
     80,
     80
   ],
-  "elapsed_s": 14.42,
+  "elapsed_s": 12.9,
   "tracemalloc_peak_mb": 137.5,
   "vmhwm_before_mb": 158.4,
   "vmhwm_after_load_mb": 158.4,
-  "vmhwm_after_stage_a_mb": 236.2,
-  "vmhwm_delta_stage_a_mb": 77.8,
+  "vmhwm_after_stage_a_mb": 236.3,
+  "vmhwm_delta_stage_a_mb": 78.0,
   "budget_mb": 150,
   "os_peak_budget_mb": 79.5,
   "timings": {
-    "a0_ms": 471.14,
-    "a1_ms": 10423.36,
-    "a2_ms": 1483.49,
-    "a3_ms": 101.37,
-    "a4_ms": 1936.15,
+    "a0_ms": 517.77,
+    "a1_ms": 10617.61,
+    "a2_ms": 773.24,
+    "a3_ms": 42.25,
+    "a4_ms": 947.31,
     "a5_ms": 0.0
   },
   "status": "PASS"
