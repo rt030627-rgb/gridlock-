@@ -232,27 +232,78 @@ def load_protected(store, pid: str, rows: int, cols: int) -> np.ndarray | None:
 # --- upload ------------------------------------------------------------------
 
 def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
-                  palette_size: int | None = None, orphan_max_delta_e: float = 0.15) -> dict[str, Any]:
-    """Save the source image, run A0+A1 once and render the top-3 candidates."""
+                  palette_size: int | None = None, orphan_max_delta_e: float = 0.15,
+                  mode: str = "snap", target_size: int | None = None) -> dict[str, Any]:
+    """Save the source image, run A0+A1 once and render the top-3 candidates.
+
+    v0.4.0: ``mode="pixelize"`` skips the heavy Snap A1 recovery entirely and
+    runs the pixelize pipeline straight away (fast path for large illustrations).
+    """
     from ..filename_safety import sanitize_filename
+    from . import progress as progress_mod
 
     filename = sanitize_filename(filename, "upload.png")
     path = store.save_source_image(pid, data, filename, mime)
+    progress_mod.set_progress(pid, "upload")
     try:
         rgba = load_rgba(path)
     except InputError as e:
         # remove the bad upload so the project stays empty
         for f in (path, path.parent / "source.json"):
             f.unlink(missing_ok=True)
+        progress_mod.clear_progress(pid)
         raise
     invalidate_a0(store, pid)
+    progress_mod.set_progress(pid, "a0")
     a0 = get_a0(store, pid, rgba)
     rgba = a0.rgba  # v0.2.5 Step 3: A0 may have denoised the source
+
+    if str(mode) == "pixelize":
+        pz_size = max(2, min(int(target_size or 32), 1024))
+        progress_mod.set_progress(pid, "a2")
+        res = run_stage_a(
+            rgba, mode="pixelize", target_size=pz_size, palette_size=palette_size,
+            a0_result=a0, orphan_max_delta_e=orphan_max_delta_e,
+            progress_cb=lambda st: progress_mod.set_progress(pid, st),
+        )
+        thumb = _thumb_b64(res)
+        cols, rows = int(res.idx.shape[1]), int(res.idx.shape[0])
+        image = {"w": int(rgba.shape[1]), "h": int(rgba.shape[0]),
+                 "filename": filename, "url": f"/api/projects/{pid}/source"}
+        params = {"candidate_index": 0, "palette_size": palette_size, "outline": "none",
+                  "dither": False, "phase_dx": 0.0, "phase_dy": 0.0,
+                  "orphan_max_delta_e": float(orphan_max_delta_e),
+                  "mode": "pixelize", "target_size": pz_size}
+        cand = [{"index": 0, "pitch_x": float(res.grid.pitch_x), "pitch_y": float(res.grid.pitch_y),
+                 "phase_x": float(res.grid.phase_x), "phase_y": float(res.grid.phase_y),
+                 "cols": cols, "rows": rows, "score": float(res.grid.score_dp),
+                 "thumb_b64": thumb}]
+        state = {"image": image, "ambiguous": False, "candidates": cand,
+                 "selected": {"index": 0, "grid": _grid_dict(res)},
+                 "params": params, "manual": None, "upload_mode": "pixelize"}
+        rev = int(store.read_meta(pid).get("revision", 1))
+        state["result"] = result_payload(res, revision=rev, image=image,
+                                         candidates=cand, ambiguous=False, params=params)
+        store.clear_mask(pid, MASK_FID)
+        state["result"]["protected_keys"] = []
+        store.save_stage_a(pid, state)
+        try:
+            from . import sheet as sheet_mod
+
+            sheet_mod.register_main(store, pid, filename)
+        except Exception:
+            pass
+        progress_mod.set_progress(pid, "done")
+        trim_heap()
+        return state["result"]
+
+    progress_mod.set_progress(pid, "a1")
     t1 = time.perf_counter()
     grid = recover_grid(rgba, a0.fg, w_alpha=DEFAULT_PARAMS["w_alpha"],
                         w_e=DEFAULT_PARAMS["w_e"], w_w=DEFAULT_PARAMS["w_w"],
                         lambda_cell=DEFAULT_PARAMS["lambda_cell"])
     a1_ms = (time.perf_counter() - t1) * 1000
+    progress_mod.set_progress(pid, "candidates")
     pairs = list(grid.top_pairs) or [{
         "score": float(grid.score_dp), "pitch_x": float(grid.pitch_x),
         "pitch_y": float(grid.pitch_y), "phase_x": float(grid.phase_x),
@@ -300,6 +351,7 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
     # A-18: a new image invalidates the old protection mask (it belongs to the old grid)
     store.clear_mask(pid, MASK_FID)
     state["result"]["protected_keys"] = []
+    state["upload_mode"] = "snap"
     store.save_stage_a(pid, state)
     # v0.3.0 Step 3: the main upload is sheet frame "0"
     try:
@@ -308,6 +360,7 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
         sheet_mod.register_main(store, pid, filename)
     except Exception:
         pass
+    progress_mod.set_progress(pid, "done")
     trim_heap()
     return state["result"]
 
@@ -385,16 +438,22 @@ def handle_preview(store, pid: str, body: dict[str, Any]) -> dict[str, Any]:
         if edited:
             palette_lock = [hex_to_rgb(h) for h in edited]
 
+    from . import progress as progress_mod
+
+    def _pg(step: str) -> None:
+        progress_mod.set_progress(pid, step)
+
     prot = None
     if mode == "pixelize":
         target = int(body.get("target_size", 32) or 32)
         target = max(2, min(target, 1024))
         prot = load_protected(store, pid, target, target)
+        _pg("a2")
         res = run_stage_a(
             rgba, mode="pixelize", target_size=target, palette_size=ps,
             a0_result=a0, outline_mode=outline, dither=dither,
             orphan_max_delta_e=orph, palette_lock=palette_lock,
-            protected=prot,
+            protected=prot, progress_cb=_pg,
         )
     elif manual is not None and manual.get("kind") == "grid":
         try:
@@ -410,7 +469,7 @@ def handle_preview(store, pid: str, body: dict[str, Any]) -> dict[str, Any]:
             rgba, palette_size=ps, a0_result=a0,
             manual_grid=(cols, rows),
             outline_mode=outline, dither=dither, orphan_max_delta_e=orph,
-            palette_lock=palette_lock, protected=prot,
+            palette_lock=palette_lock, protected=prot, progress_cb=_pg,
         )
     elif manual is not None and manual.get("kind") == "pitch":
         from ..grid_recover import recover_grid_manual
@@ -434,7 +493,7 @@ def handle_preview(store, pid: str, body: dict[str, Any]) -> dict[str, Any]:
             rgba, palette_size=ps, a0_result=a0,
             manual_pitch=(mx, my),
             outline_mode=outline, dither=dither, orphan_max_delta_e=orph,
-            palette_lock=palette_lock, protected=prot,
+            palette_lock=palette_lock, protected=prot, progress_cb=_pg,
         )
     else:
         prot = load_protected(store, pid, rows, cols)
@@ -443,7 +502,7 @@ def handle_preview(store, pid: str, body: dict[str, Any]) -> dict[str, Any]:
             grid_override={"pitch_x": pitch_x, "pitch_y": pitch_y, "phase_x": phase_x,
                            "phase_y": phase_y, "cols": cols, "rows": rows},
             outline_mode=outline, dither=dither, orphan_max_delta_e=orph,
-            palette_lock=palette_lock, protected=prot,
+            palette_lock=palette_lock, protected=prot, progress_cb=_pg,
         )
 
     g_ = res.grid
@@ -470,6 +529,7 @@ def handle_preview(store, pid: str, body: dict[str, Any]) -> dict[str, Any]:
         "score": pair.get("score", 0.0)}}
     state["params"] = params
     store.save_stage_a(pid, state)
+    progress_mod.set_progress(pid, "done")
     trim_heap()
     return payload
 

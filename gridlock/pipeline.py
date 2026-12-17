@@ -52,6 +52,7 @@ def run_stage_a(
     protected: np.ndarray | None = None,
     manual_grid: tuple[int, int] | None = None,
     manual_pitch: tuple[float, float] | None = None,
+    progress_cb=None,
 ) -> StageAResult:
     """Run Stage A.
 
@@ -75,6 +76,15 @@ def run_stage_a(
     warnings: list[str] = []
     t0 = time.perf_counter()
 
+    def _tick(step: str) -> None:
+        # v0.4.0: optional progress callback (studio % overlay); no-op by default
+        if progress_cb is not None:
+            try:
+                progress_cb(step)
+            except Exception:  # noqa: BLE001 - progress never breaks a run
+                pass
+
+    _tick("a0")
     # A0
     if a0_result is not None:
         a0 = a0_result
@@ -91,6 +101,7 @@ def run_stage_a(
     # A-16: the old "fg.mean() > 0.6 -> needs_hitl" hard cut was removed. A0 now
     # judges a solid key by corner consistency + 1px border band (preprocess.step_a0).
 
+    _tick("a1")
     # A1
     t1 = time.perf_counter()
     if manual_grid is not None or manual_pitch is not None:
@@ -129,15 +140,20 @@ def run_stage_a(
     timings["a1_ms"] = (time.perf_counter() - t1) * 1000
 
     if mode == "pixelize" and target_size:
-        # uniform grid of target_size over the bbox
-        ys, xs = np.nonzero(a0.fg)
-        h, w = rgba.shape[:2]
-        k = max(w, h) / float(target_size)
-        grid.pitch_x = grid.pitch_y = k
-        grid.cols = target_size
-        grid.rows = target_size
+        # v0.4.0: a target larger than the source gave pitch < 1.0 and zero-width
+        # edge cells (transparent cross-lines).  Clamp each axis to the image size
+        # so pitch is always >= 1.0.
+        h_im, w_im = rgba.shape[:2]
+        ts = max(1, int(target_size))
+        cols_pz = max(1, min(ts, w_im))
+        rows_pz = max(1, min(ts, h_im))
+        grid.pitch_x = w_im / float(cols_pz)
+        grid.pitch_y = h_im / float(rows_pz)
+        grid.cols = cols_pz
+        grid.rows = rows_pz
         grid.phase_x = grid.phase_y = 0.0
 
+    _tick("a2")
     edges_x = cell_edges(grid.phase_x, grid.pitch_x, grid.cols, rgba.shape[1])
     edges_y = cell_edges(grid.phase_y, grid.pitch_y, grid.rows, rgba.shape[0])
 
@@ -150,6 +166,7 @@ def run_stage_a(
     timings["a2_ms"] = (time.perf_counter() - t2) * 1000
 
     # A3
+    _tick("a3")
     t3 = time.perf_counter()
     weights = np.where(sample.opaque, sample.alpha_ratio, 0.0)
     if palette_lock:
@@ -172,6 +189,7 @@ def run_stage_a(
         warnings.append("palette_over_limit")
 
     # A4
+    _tick("a4")
     t4 = time.perf_counter()
     fixes: list = []
     prot = protected

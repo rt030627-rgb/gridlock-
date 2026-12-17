@@ -46,6 +46,7 @@
       <button id="btn-export-png" class="export" disabled>PNG</button>
       <button id="btn-export-gpl" class="export" disabled>.gpl</button>
       <button id="btn-export-zip" class="export" disabled>ZIP</button>
+      <button id="btn-copy-png" class="export" disabled title="현재 결과를 클립보드로 복사 (Ctrl+C)">복사</button>
       <button id="btn-sheet-zip" class="export" disabled title="모든 프레임을 한 장의 스프라이트시트로 내보내기">Sheet ZIP</button>
     </div>
   </header>
@@ -129,6 +130,13 @@
         <div id="loading" class="loading" aria-hidden="true"><span class="spinner"></span>처리 중…</div>
       </div>
       <div id="filmstrip" class="filmstrip" hidden></div>
+    </div>
+    <div id="load-overlay" class="load-overlay" hidden>
+      <div class="load-card">
+        <div class="load-head"><span class="spinner"></span><span id="load-step">준비 중…</span><span id="load-pct" class="load-pct">0%</span></div>
+        <div class="load-bar"><div id="load-bar-fill" class="load-bar-fill"></div></div>
+        <div class="load-foot"><span class="hint" id="load-hint">처리하는 동안 잠시만 기다려 주세요</span><button id="load-cancel" class="mini danger">취소</button></div>
+      </div>
     </div>
   </main>
 

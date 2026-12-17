@@ -205,3 +205,20 @@ kbd { background: var(--panel-2); border: 1px solid var(--line); border-radius: 
 .lock-bar-fill { height: 100%; width: 0%; background: #5b9dd9; transition: width .15s linear; }
 .lock-row { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; font-size: 12px; }
 button.danger { color: #ffb3ab; border-color: #7a3d38; }
+
+/* v0.4.0: top-level % loading overlay (direct child of #stage, above dropzone) */
+.load-overlay {
+  position: absolute; inset: 0; z-index: 30; display: flex;
+  align-items: center; justify-content: center;
+  background: rgba(11, 13, 16, .72); backdrop-filter: blur(2px);
+}
+.load-overlay[hidden] { display: none !important; }
+.load-card {
+  width: min(380px, 82%); background: #161a21; border: 1px solid var(--line);
+  border-radius: 12px; padding: 16px 18px; box-shadow: 0 12px 40px #000a;
+}
+.load-head { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; }
+.load-pct { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--accent-2); }
+.load-bar { height: 8px; border-radius: 999px; background: #262c37; margin: 12px 0 10px; overflow: hidden; }
+.load-bar-fill { height: 100%; width: 0%; background: var(--accent); transition: width .18s ease; }
+.load-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

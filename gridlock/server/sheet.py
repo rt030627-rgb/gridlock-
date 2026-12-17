@@ -189,6 +189,17 @@ def load_frame_idx(store, pid: str, fid: str) -> tuple[np.ndarray, list[str]] | 
     return idx, list(meta.get("palette_hex", []))
 
 
+def frame_source_path(store, pid: str, fid: str) -> Path | None:
+    """v0.4.0: the stored source file of one sheet frame (fid != "0")."""
+    if not valid_fid(fid) or fid == "0":
+        return None
+    d = sheet_dir(store, pid) / "frames" / fid
+    if not d.exists():
+        return None
+    srcs = sorted(d.glob("source.*"))
+    return srcs[0] if srcs else None
+
+
 def frame_payload(store, pid: str, fid: str) -> dict[str, Any] | None:
     """Result payload for one frame (same shape the studio already understands)."""
     meta = load_frame_meta(store, pid, fid)
@@ -202,7 +213,8 @@ def frame_payload(store, pid: str, fid: str) -> dict[str, Any] | None:
     rev = int(store.read_meta(pid).get("revision", 1))
     return {
         "revision": rev, "fid": fid, "filename": meta.get("filename", ""),
-        "image": {"filename": meta.get("filename", "")},
+        "image": {"filename": meta.get("filename", ""),
+                  "url": f"/api/projects/{pid}/frames/{fid}/source"},
         "size": [cols, rows],
         "grid": {"pitch_x": meta.get("pitch_x", 1.0), "pitch_y": meta.get("pitch_y", 1.0),
                  "phase_x": meta.get("phase_x", 0.0), "phase_y": meta.get("phase_y", 0.0),

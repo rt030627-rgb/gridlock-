@@ -395,9 +395,17 @@ def create_app(project_root: str | Path, security: Security | None = None,
             orph = float(qs.get("orphan_max_delta_e", 0.15))
         except ValueError:
             orph = 0.15
+        up_mode = qs.get("mode", "snap")
+        if up_mode not in ("snap", "pixelize"):
+            up_mode = "snap"
+        try:
+            up_ts = int(qs["target_size"]) if qs.get("target_size") else None
+        except ValueError:
+            up_ts = None
         try:
             result = studio.handle_upload(store, pid, data, filename, mime,
-                                          palette_size=ps, orphan_max_delta_e=orph)
+                                          palette_size=ps, orphan_max_delta_e=orph,
+                                          mode=up_mode, target_size=up_ts)
         except InputError as e:
             code = getattr(e, "code", "E_INPUT_FORMAT")
             status = 413 if code == "E_INPUT_TOO_LARGE" else 400
@@ -418,6 +426,29 @@ def create_app(project_root: str | Path, security: Security | None = None,
             return JSONResponse(status_code=404, content={"error_code": "E_NOT_FOUND"})
         return JSONResponse({"revision": int(store.read_meta(pid).get("revision", 1)),
                              **studio.state_summary(state)})
+
+    @app.get("/api/projects/{pid}/progress")
+    async def stage_a_progress(pid: str):
+        """v0.4.0: live Stage A step/% for the studio loading overlay (cheap poll)."""
+        from . import progress as progress_mod
+
+        return JSONResponse(progress_mod.get_progress(pid))
+
+    @app.get("/api/projects/{pid}/frames/{fid}/source")
+    async def frame_source(pid: str, fid: str):
+        """v0.4.0: the original image of a sheet frame (fid 0 = main source)."""
+        from . import sheet as sheet_mod
+
+        if not sheet_mod.valid_fid(fid):
+            raise HTTPException(status_code=404)
+        if fid == "0":
+            p = store.source_image_path(pid)
+        else:
+            p = sheet_mod.frame_source_path(store, pid, fid)
+        if p is None or not p.exists():
+            raise HTTPException(status_code=404)
+        mime = "image/png" if p.suffix.lower() == ".png" else "image/jpeg" if p.suffix.lower() in (".jpg", ".jpeg") else "image/webp"
+        return FileResponse(p, media_type=mime, headers={"Cache-Control": "no-store"})
 
     @app.get("/api/projects/{pid}/source")
     async def source_image(pid: str):

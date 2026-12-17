@@ -229,3 +229,14 @@ v0.8/v0.9 스펙 문서는 개정하지 않는다. 아래는 구현·실측 근�
 ### 2) 리소스 / 테스트
 - `tests/test_v030_step5.py` (19 tests): CLI bounds, batch nested output / symlink loop / reserved names / case collision / empty folder, sheet frame cap, filename sanitise + traversal ids, concurrent lock 409, cancel at commit boundary, scale validation (both export routes), `sheet.json` version, UI static guards, 16-frame success→cancel→export→delete cycle (staging empty, fd delta ≤ 2, RSS delta < 20 MB).
 - 검증: `pytest -q` **209 passed**, `check_golden.py --check` 168 0 diff, `check_licenses.py` 0 copyleft, `check_version.py` 0.3.5.
+
+## v0.4.0 · 실기 버그 6건 (Windows 10/11 x64 실기 테스트에서 재현)
+
+1. **필름스트립 프레임 전환 (Critical)** — `selectSheetFrame` 이 `state.candidates` 를 비우지 않고 `applyResult` 만 불러 후보·캔버스가 이전 프레임에 머물렀다. 이제 `state.candidates/selectedCandidate/ambiguous/paletteEdited/undo/redo` 를 새 프레임 기준으로 교체하고 `loadBeforeImage(j.image)`(프레임별 `/api/projects/{pid}/frames/{fid}/source`, `Cache-Control: no-store`) → `applyResult` → `renderFilmstrip` → `fitZoom` → `draw` 를 강제한다. `state.frameSeq` 로 늦게 도착한 이전 클릭 응답을 버린다. 새 라우트 `GET /api/projects/{pid}/frames/{fid}/source`(fid 0 = 메인 원본), `frame_payload.image.url` 추가. E2E: 3프레임 → 2/3번 클릭 → 캔버스 해시 변화 → 0번 복귀 시 원래 해시.
+2. **최상단 % 로딩 오버레이 + 취소** — `#load-overlay` 를 `#workspace` 밖, `#stage` 직속으로 두어 빈 화면 첫 업로드에서도 즉시(같은 프레임) 뜬다. 단계명·%·진행바·취소 버튼. 서버 `gridlock/server/progress.py`(인메모리) + `GET /api/projects/{pid}/progress` 를 140ms 폴링, `pipeline.run_stage_a(progress_cb=...)` 가 a0/a1/a2/a3/a4 경계에서 콜백. 취소는 `AbortController` 로 진행 중 요청을 끊는다. 업로드/프레임 추가/붙여넣기 모두 같은 오버레이.
+3. **고해상도 속도** — `POST /api/projects/{pid}/image?mode=pixelize&target_size=N` 이면 `handle_upload` 이 `recover_grid`(Snap A1)를 아예 부르지 않고 `run_stage_a(mode="pixelize")` 만 실행한다. UI 는 Pixelize 모드에서 그 쿼리를 붙이고, 결과가 돌아오면 `requestPreview` 를 다시 부르지 않는다. Snap 모드에서 `max(w,h) > 1024` 이면 "고해상도 일러스트는 Pixelize 모드가 훨씬 빠릅니다" 토스트 안내. (프리패스 알고리즘 변경 없음 → 골든 0 diff)
+4. **Pixelize 분단** — `pipeline.run_stage_a` 의 pixelize 격자를 `cols = min(target, w)`, `rows = min(target, h)` 로 클램프해 `pitch >= 1.0` 을 보장(60×60 + 64 → 60×60, pitch 1.0). 빈 셀 투명 십자 줄 0건 테스트.
+5. **직접 입력 W×H↔pitch** — 드롭다운 전환 시 현재 결과의 `cols/rows` 또는 `grid.pitch_x/pitch_y`(2자리 반올림, 최소 1.00)로 입력칸을 채우고, pitch 모드에서 `step="0.01"`, 적용 시 `parseFloat` 로 검사(1 이상·유한·≤1024).
+6. **클립보드 왕복** — Ctrl+V 는 붙여넣기 즉시 오버레이를 띄우고, 다중 프레임(2장 이상)이면 프레임 추가, 아니면 교체. `copyResultPng()`(버튼 `#btn-copy-png` + Ctrl+C, 입력칸 포커스 중 제외)가 현재 배율의 결과 PNG 를 `ClipboardItem` 으로 복사하고 "결과 PNG를 클립보드에 복사했어요" 토스트. pywebview 에서는 `api.copy_png` 폴백.
+
+검증: `tests/test_v040.py` 9건 + `tests/test_v040_e2e.py` 1건(헤드리스 Chromium), **219 passed**, 골든 168 0 diff, 0 copyleft, 버전 0.4.0.

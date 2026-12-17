@@ -50,6 +50,10 @@
     lockJobId: null,
     lockTimer: null,
     lockBusy: false,
+    // v0.4.0: loading overlay + frame-switch sequence guard
+    loadJob: null,
+    loadPoll: null,
+    frameSeq: 0,
   };
 
   const $ = function (id) { return document.getElementById(id); };
@@ -69,6 +73,58 @@
     if (!el) return;
     state.loadingCount = Math.max(0, state.loadingCount + (on ? 1 : -1));
     el.classList.toggle("show", state.loadingCount > 0);
+  }
+
+  // ---- v0.4.0: top-level % loading overlay (direct child of #stage) -------
+  function showLoadOverlay(label) {
+    const el = $("load-overlay");
+    if (!el) return;
+    el.hidden = false;
+    updateLoadOverlay(label || "준비 중…", 0);
+  }
+  function updateLoadOverlay(step, pct) {
+    const st = $("load-step"), pc = $("load-pct"), bar = $("load-bar-fill");
+    if (st && step) st.textContent = step;
+    if (pc) pc.textContent = Math.round(pct || 0) + "%";
+    if (bar) bar.style.width = Math.max(0, Math.min(100, pct || 0)) + "%";
+  }
+  function hideLoadOverlay() {
+    const el = $("load-overlay");
+    if (el) el.hidden = true;
+    if (state.loadPoll) { clearInterval(state.loadPoll); state.loadPoll = null; }
+    state.loadJob = null;
+  }
+  function startLoadPoll() {
+    if (state.loadPoll) clearInterval(state.loadPoll);
+    state.loadPoll = setInterval(async function () {
+      if (!state.pid || !state.loadJob) return;
+      try {
+        const r = await fetch("/api/projects/" + state.pid + "/progress", { credentials: "same-origin" });
+        if (!r.ok) return;
+        const j = await r.json();
+        if (!state.loadJob) return;
+        if (j.active || j.step === "done") {
+          updateLoadOverlay(j.label || "처리 중…", j.pct || 0);
+        }
+      } catch (e) { /* ignore */ }
+    }, 140);
+  }
+  // one overlay job at a time; cancel aborts the HTTP request it belongs to
+  function beginLoadJob(kind) {
+    const ctrl = new AbortController();
+    state.loadJob = { kind: kind, ctrl: ctrl, cancelled: false };
+    showLoadOverlay("준비 중…");
+    startLoadPoll();
+    return state.loadJob;
+  }
+  function cancelLoadJob() {
+    const j = state.loadJob;
+    if (!j) return;
+    j.cancelled = true;
+    try { j.ctrl.abort(); } catch (e) { /* ignore */ }
+    hideLoadOverlay();
+    toast("작업을 취소했어요");
+    setBadge("취소됨", "muted");
   }
 
   function setBadge(text, cls) {
@@ -552,11 +608,16 @@
     state.rows = 0; state.cols = 0;
     setBadge("분석 중…", "");
     setLoading(true);
+    const job = beginLoadJob("upload");
+    updateLoadOverlay("업로드", 5);
+    // v0.4.0: pixelize mode skips the heavy Snap A1 entirely on the server
     let q = "";
     if (state.paletteSize !== "auto") q += "&palette_size=" + state.paletteSize;
     q += "&orphan_max_delta_e=" + state.orphanDe;
+    if (state.mode === "pixelize") q += "&mode=pixelize&target_size=" + state.targetSize;
     try {
-      const r = await api("/api/projects/" + state.pid + "/image?x=1" + q, { method: "POST", body: fd });
+      const r = await api("/api/projects/" + state.pid + "/image?x=1" + q,
+        { method: "POST", body: fd, signal: job.ctrl.signal });
       if (!r.ok) {
         const j = await r.json().catch(function () { return {}; });
         toast("업로드 실패: " + (j.message || j.error_code || r.status), true);
@@ -564,6 +625,7 @@
         return;
       }
       const payload = await r.json();
+      if (job.cancelled) return;
       await loadBeforeImage(payload.image);
       state.candidates = payload.candidates || [];
       state.selectedCandidate = 0;
@@ -578,13 +640,22 @@
       applyResult(payload);
       await loadSheet();
       fitZoom();
-      if (state.mode !== "snap") requestPreview();
+      if (state.mode === "pixelize") updateLoadOverlay("완료", 100);
+      // v0.4.0: a big non-pixel-art illustration in Snap mode is slow — say so
+      const im = payload.image || {};
+      if (state.mode === "snap" && Math.max(im.w || 0, im.h || 0) > 1024) {
+        toast("고해상도 일러스트는 Pixelize 모드가 훨씬 빠릅니다");
+      }
+      // snap: a mode switch re-previews; pixelize already ran in the upload
+      if (state.mode !== "snap" && state.mode !== "pixelize") requestPreview();
     } catch (e) {
+      if (e && e.name === "AbortError") return;
       toast("업로드 오류: " + e.message, true);
       setBadge("업로드 오류", "warn");
     } finally {
       setLoading(false);
       state.uploading = false;
+      hideLoadOverlay();
       if (state.pendingPreview) { state.pendingPreview = false; requestPreview(); }
     }
   }
@@ -592,7 +663,8 @@
   function loadBeforeImage(imageMeta) {
     return new Promise(function (resolve) {
       if (state.beforeURL && state.beforeURL.indexOf("blob:") === 0) URL.revokeObjectURL(state.beforeURL);
-      const url = "/api/projects/" + state.pid + "/source?t=" + Date.now();
+      const base = (imageMeta && imageMeta.url) ? imageMeta.url : ("/api/projects/" + state.pid + "/source");
+      const url = base + (base.indexOf("?") >= 0 ? "&" : "?") + "t=" + Date.now();
       state.beforeURL = url;
       const img = new Image();
       img.onload = function () {
@@ -664,20 +736,37 @@
   async function selectSheetFrame(fid) {
     if (!state.pid || fid === state.activeFid) return;
     if (state.lockBusy) { toast("팔레트 락이 끝날 때까지 기다려 주세요"); return; }
+    // v0.4.0: sequence guard — a late answer for an older click must not win
+    const seq = ++state.frameSeq;
+    if (state.previewAbort) { state.previewAbort.abort(); state.previewAbort = null; }
+    clearTimeout(state.previewTimer);
     try {
       const r = await fetch("/api/projects/" + state.pid + "/sheet/frames/" + encodeURIComponent(fid),
         { credentials: "same-origin" });
+      if (seq !== state.frameSeq) return;
       if (!r.ok) { toast("프레임을 열지 못했어요", true); return; }
       const j = await r.json();
+      if (seq !== state.frameSeq) return;
       state.activeFid = fid;
       state.manual = null;
       state.bannerDismissed = false;
       state.phaseDx = 0; state.phaseDy = 0;
+      state.paletteEdited = false;
+      state.undo = []; state.redo = [];
+      // v0.4.0 Critical fix: every per-frame piece of state follows the click —
+      // candidates (absent from a frame payload → must be cleared), the source
+      // image, the grid, the palette and the ambiguous banner.
+      state.candidates = j.candidates || [];
+      state.selectedCandidate = 0;
+      state.ambiguous = !!j.ambiguous;
       syncPhaseSliders();
-      applyResult(j);
       await loadBeforeImage(j.image);
+      if (seq !== state.frameSeq) return;
+      applyResult(j);
       renderFilmstrip();
       fitZoom();
+      draw();
+      updateBanner();
     } catch (e) { toast("프레임 전환 오류", true); }
   }
 
@@ -710,6 +799,8 @@
   async function addSheetFiles(files) {
     if (!state.pid || !files || !files.length) return;
     if (state.lockBusy) { toast("팔레트 락이 끝날 때까지 기다려 주세요", true); return; }
+    const jb = beginLoadJob("frames");
+    updateLoadOverlay("프레임 추가", 20);
     const fd = new FormData();
     for (let i = 0; i < files.length; i++) fd.append("files", files[i], files[i].name || ("frame" + i + ".png"));
     setLoading(true);
@@ -728,8 +819,9 @@
       renderFilmstrip();
       toast(files.length + "개 프레임을 추가했어요");
     } catch (e) {
+      if (e && e.name === "AbortError") return;
       toast("프레임 추가 오류", true);
-    } finally { setLoading(false); }
+    } finally { setLoading(false); hideLoadOverlay(); }
   }
 
   async function doSheetExport() {
@@ -856,7 +948,7 @@
 
   // ---- export -----------------------------------------------------------
   function enableExport(on) {
-    ["btn-export-png", "btn-export-gpl", "btn-export-zip"].forEach(function (id) {
+    ["btn-export-png", "btn-export-gpl", "btn-export-zip", "btn-copy-png"].forEach(function (id) {
       const b = $(id); if (b) b.disabled = !on;
     });
   }
@@ -917,6 +1009,36 @@
       fr.onerror = function () { reject(fr.error || new Error("read failed")); };
       fr.readAsDataURL(blob);
     });
+  }
+
+  // ---- v0.4.0: copy result PNG to clipboard (Ctrl+C / button) ------------
+  async function copyResultPng() {
+    if (!state.pid || !state.result) return;
+    const scaleSel = $("export-scale");
+    const scale = scaleSel ? scaleSel.value : "1";
+    try {
+      const r = await api("/api/projects/" + state.pid + "/export?format=png"
+        + (scale && scale !== "1" ? "&scale=" + scale : ""), {
+        method: "POST",
+        headers: { "if-match": '"' + state.revision + '"' },
+      });
+      if (!r.ok) { toast("복사 실패: 결과를 만들지 못했어요", true); return; }
+      const blob = await r.blob();
+      if (navigator.clipboard && window.ClipboardItem) {
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+        toast("결과 PNG를 클립보드에 복사했어요");
+        return;
+      }
+      // pywebview / older browser fallback: hand the bytes to the host
+      const bridge = window.pywebview && window.pywebview.api && window.pywebview.api.copy_png;
+      if (typeof bridge === "function") {
+        const res = await bridge(await blobToB64(blob));
+        if (res && res.status === "ok") { toast("결과 PNG를 클립보드에 복사했어요"); return; }
+      }
+      toast("이 환경에서는 클립보드 복사를 지원하지 않아요", true);
+    } catch (e) {
+      toast("클립보드 복사 실패", true);
+    }
   }
 
   // ---- info -------------------------------------------------------------
@@ -989,14 +1111,19 @@
       }
     });
 
-    // paste (Ctrl+V)
+    // paste (Ctrl+V) — v0.4.0: overlay at once; multi-frame sheets take the
+    // image as an extra frame, a single/no image replaces the current one.
     window.addEventListener("paste", function (e) {
       const items = e.clipboardData && e.clipboardData.items;
       if (!items) return;
       for (let i = 0; i < items.length; i++) {
         if (items[i].type.indexOf("image") === 0) {
           const f = items[i].getAsFile();
-          if (f) uploadBlob(f, "clipboard.png");
+          if (f) {
+            showLoadOverlay("업로드");   // immediate feedback before any await
+            if (state.result && state.sheetFrames.length >= 2) addSheetFiles([f]);
+            else uploadBlob(f, "clipboard.png");
+          }
           break;
         }
       }
@@ -1105,8 +1232,19 @@
     // v0.3.0: manual grid input + ambiguous banner
     $("manual-kind").addEventListener("change", function () {
       const k = $("manual-kind").value;
-      if (k === "grid") { $("manual-a").value = state.cols || 16; $("manual-b").value = state.rows || 16; $("manual-x").textContent = "×"; }
-      else { $("manual-a").value = 4; $("manual-b").value = 4; $("manual-x").textContent = ","; }
+      const g = state.result && state.result.grid;
+      if (k === "grid") {
+        $("manual-a").step = "1"; $("manual-b").step = "1";
+        $("manual-a").value = state.cols || 16; $("manual-b").value = state.rows || 16;
+        $("manual-x").textContent = "×";
+      } else {
+        // v0.4.0: pitch inputs get the current grid's real pitch (2 decimals, >= 1.00)
+        const px = Math.max(1, Math.round((g ? Number(g.pitch_x) : 4) * 100) / 100);
+        const py = Math.max(1, Math.round((g ? Number(g.pitch_y) : 4) * 100) / 100);
+        $("manual-a").step = "0.01"; $("manual-b").step = "0.01";
+        $("manual-a").value = px.toFixed(2); $("manual-b").value = py.toFixed(2);
+        $("manual-x").textContent = ",";
+      }
     });
     $("manual-apply").addEventListener("click", async function () {
       if (!state.result) return;
@@ -1115,9 +1253,14 @@
       const b = parseInt($("manual-b").value, 10);
       if (!(a >= 1) || !(b >= 1)) { toast("1 이상의 숫자를 입력해 주세요", true); return; }
       if (a > 1024 || b > 1024) { toast("1~1024 사이의 숫자를 입력해 주세요", true); return; }
-      state.manual = kind === "grid"
-        ? { kind: "grid", cols: a, rows: b }
-        : { kind: "pitch", pitch_x: a, pitch_y: b };
+      if (kind === "grid") {
+        state.manual = { kind: "grid", cols: a, rows: b };
+      } else {
+        const pa = parseFloat($("manual-a").value), pb = parseFloat($("manual-b").value);
+        if (!(pa >= 1) || !(pb >= 1)) { toast("pitch는 1 이상의 숫자여야 해요", true); return; }
+        if (!isFinite(pa) || !isFinite(pb) || pa > 1024 || pb > 1024) { toast("pitch는 1~1024 사이여야 해요", true); return; }
+        state.manual = { kind: "pitch", pitch_x: pa, pitch_y: pb };
+      }
       updateManualUi(); updateBanner();
       await requestPreview();
     });
@@ -1137,6 +1280,8 @@
     $("lock-cancel").addEventListener("click", cancelSheetLock);
 
     // exports
+    $("btn-copy-png").addEventListener("click", copyResultPng);
+    $("load-cancel").addEventListener("click", cancelLoadJob);
     $("btn-export-png").addEventListener("click", function () { doExport("png"); });
     $("btn-export-gpl").addEventListener("click", function () { doExport("gpl"); });
     $("btn-export-zip").addEventListener("click", function () { doExport("zip"); });
@@ -1156,6 +1301,7 @@
       if (typing) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); undoPalette(); }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); redoPalette(); }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" && state.result) { e.preventDefault(); copyResultPng(); }
       if (e.key === "1") fitZoom();
       if (e.key === "0") { state.zoom = 1; applyTransform(); updateSplitHandle(); }
     });
