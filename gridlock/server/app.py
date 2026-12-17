@@ -6,25 +6,51 @@ import io
 import json
 import time
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect, HTTPException
 from fastapi.responses import JSONResponse, FileResponse
-from fastapi.middleware.cors import CORSMiddleware
 
 from .security import Security
 from .store import ProjectStore
 from . import studio
 
-STATE_CHANGING = {
-    ("PATCH", "/palette"),
-    ("PUT", "/mask"),
-    ("POST", "/blueprint/lock"),
-    ("POST", "/blueprint/unlock"),
-    ("POST", "/stage-b/generate"),
-    ("POST", "/export"),
+
+def default_static_dir() -> Path:
+    """Locate the bundled static shell, including a PyInstaller one-file build.
+
+    A-18: in a ``--onefile`` bundle ``gridlock/server/static`` lives under
+    ``sys._MEIPASS``; check that first so v0.2.0 standalone builds find the UI.
+    """
+    import sys
+
+    candidates: list[Path] = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "gridlock" / "server" / "static")
+        candidates.append(Path(meipass) / "static")
+    candidates.append(Path(__file__).resolve().parent / "static")
+    for c in candidates:
+        if (c / "index.html").exists():
+            return c
+    return candidates[-1]
+
+
+# A-18: user-facing upload error messages (plain text for the studio toast)
+UPLOAD_ERRORS = {
+    "E_INPUT_TOO_LARGE": "파일이 너무 커요 (최대 32MB · 1600만 픽셀).",
+    "E_INPUT_ANIMATED": "움직이는 이미지는 아직 지원하지 않아요 — 정지 프레임으로 저장해 주세요.",
+    "E_INPUT_FORMAT": "지원하지 않는 이미지 형식이에요 (PNG · JPEG · WebP만 됩니다).",
+    "E_INPUT_CMYK": "CMYK 이미지는 지원하지 않아요 — RGB로 변환해 주세요.",
+    "E_BAD_REQUEST": "이미지를 읽지 못했어요. 파일이 깨졌거나 이미지가 아닐 수 있어요.",
 }
+
+
+def upload_error_body(code: str, detail: str = "") -> dict:
+    msg = UPLOAD_ERRORS.get(code, UPLOAD_ERRORS["E_BAD_REQUEST"])
+    if detail and code not in UPLOAD_ERRORS:
+        msg = f"{msg} ({detail[:120]})"
+    return {"error_code": code, "message": msg}
 
 
 def create_app(project_root: str | Path, security: Security | None = None,
@@ -71,11 +97,6 @@ def create_app(project_root: str | Path, security: Security | None = None,
             if not _authed(request):
                 return Response(status_code=401)
         return await call_next(request)
-
-    @app.get("/api/session/bootstrap")
-    async def bootstrap(request: Request):
-        # the shell reads #token= itself; this endpoint is unused by design
-        raise HTTPException(status_code=404)
 
     @app.post("/api/session/exchange")
     async def exchange(request: Request):
@@ -208,11 +229,10 @@ def create_app(project_root: str | Path, security: Security | None = None,
             return JSONResponse(status_code=400, content={"error_code": "E_BAD_REQUEST",
                                                           "message": str(e)[:200]})
         if len(data) > MAX_FILE_BYTES:
-            return JSONResponse(status_code=413, content={"error_code": "E_INPUT_TOO_LARGE",
-                                                          "message": "file exceeds 32 MB"})
+            return JSONResponse(status_code=413, content=upload_error_body("E_INPUT_TOO_LARGE"))
         if not data:
             return JSONResponse(status_code=400, content={"error_code": "E_BAD_REQUEST",
-                                                          "message": "empty body"})
+                                                          "message": "빈 파일이에요."})
         try:
             ps = int(qs["palette_size"]) if qs.get("palette_size") else None
         except ValueError:
@@ -226,11 +246,12 @@ def create_app(project_root: str | Path, security: Security | None = None,
                                           palette_size=ps, orphan_max_delta_e=orph)
         except InputError as e:
             code = getattr(e, "code", "E_INPUT_FORMAT")
-            return JSONResponse(status_code=400, content={"error_code": code,
-                                                          "message": str(e)[:200]})
+            status = 413 if code == "E_INPUT_TOO_LARGE" else 400
+            return JSONResponse(status_code=status,
+                                content=upload_error_body(code, str(e)))
         except Exception as e:
-            return JSONResponse(status_code=400, content={"error_code": "E_BAD_REQUEST",
-                                                          "message": str(e)[:200]})
+            return JSONResponse(status_code=400,
+                                content=upload_error_body("E_BAD_REQUEST", str(e)))
         return JSONResponse(result)
 
     @app.get("/api/projects/{pid}/stage-a")
@@ -259,8 +280,8 @@ def create_app(project_root: str | Path, security: Security | None = None,
         try:
             return JSONResponse(studio.handle_preview(store, pid, body or {}))
         except Exception as e:
-            return JSONResponse(status_code=400, content={"error_code": "E_BAD_REQUEST",
-                                                          "message": str(e)[:200]})
+            return JSONResponse(status_code=400,
+                                content=upload_error_body("E_BAD_REQUEST", str(e)))
 
     @app.post("/api/projects/{pid}/stage-b/generate")
     async def stage_b_generate(pid: str, request: Request):
@@ -349,7 +370,7 @@ def serve(port: int = 0, no_browser: bool = True, project_dir: str | None = None
     from pathlib import Path as P
 
     root = P(project_dir or (P.home() / ".gridlock" / "projects"))
-    static = static_dir or (P(__file__).parent / "static")
+    static = static_dir or default_static_dir()
     sec = Security(port=0)
     app = create_app(root, sec, static)
     host = "127.0.0.1"

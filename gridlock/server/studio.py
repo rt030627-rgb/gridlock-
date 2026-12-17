@@ -17,7 +17,7 @@ from typing import Any
 
 import numpy as np
 
-from ..color_arr import oklab_to_rgb8_arr, rgb8_to_oklab_arr
+from ..color_arr import rgb8_to_oklab_arr
 from ..grid_recover import recover_grid
 from ..pipeline import StageAResult, run_stage_a
 from ..png_io import encode_indexed_png
@@ -124,6 +124,15 @@ def result_payload(res: StageAResult, *, revision: int, image: dict[str, Any] | 
     return out
 
 
+def mask_keys(store, pid: str, rows: int, cols: int) -> list[str]:
+    """The saved protection mask as "r:c" keys for the studio UI."""
+    prot = load_protected(store, pid, rows, cols)
+    if prot is None:
+        return []
+    ys, xs = np.nonzero(prot)
+    return [f"{int(y)}:{int(x)}" for y, x in zip(ys, xs)]
+
+
 def _thumb_b64(res: StageAResult) -> str:
     rows, cols = int(res.idx.shape[0]), int(res.idx.shape[1])
     pal_rgb = [(int(r), int(g), int(b)) for r, g, b in res.palette.rgb]
@@ -138,6 +147,35 @@ def _grid_override(pair: dict[str, Any]) -> dict[str, Any]:
         "cols": pair["cols"], "rows": pair["rows"],
         "score": pair.get("score", 0.0),
     }
+
+
+
+# --- protection mask (A-18) ---------------------------------------------------
+
+MASK_FID = "0"
+
+
+def load_protected(store, pid: str, rows: int, cols: int) -> np.ndarray | None:
+    """Load the saved studio protection mask (frames/0/mask) as a bool grid.
+
+    The mask is stored in logical cell space (cols x rows). If the requested
+    grid differs (e.g. pixelize target size), it is nearest-resampled.
+    """
+    m = store.load_mask(pid, MASK_FID)
+    if m is None:
+        return None
+    raw, meta = m
+    w, h = int(meta.get("w", 0)), int(meta.get("h", 0))
+    if w <= 0 or h <= 0 or len(raw) != w * h:
+        return None
+    arr = np.frombuffer(raw, dtype=np.uint8).reshape(h, w).astype(bool)
+    if not arr.any():
+        return None
+    if arr.shape == (rows, cols):
+        return arr
+    ry = np.clip((np.arange(rows) * h) // max(1, rows), 0, h - 1)
+    rx = np.clip((np.arange(cols) * w) // max(1, cols), 0, w - 1)
+    return arr[np.ix_(ry, rx)]
 
 
 # --- upload ------------------------------------------------------------------
@@ -202,6 +240,9 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
     state["result"] = result_payload(chosen_res, revision=rev, image=image,
                                      candidates=candidates, ambiguous=bool(grid.ambiguous),
                                      params=params)
+    # A-18: a new image invalidates the old protection mask (it belongs to the old grid)
+    store.clear_mask(pid, MASK_FID)
+    state["result"]["protected_keys"] = []
     store.save_stage_a(pid, state)
     return state["result"]
 
@@ -262,32 +303,38 @@ def handle_preview(store, pid: str, body: dict[str, Any]) -> dict[str, Any]:
         if edited:
             palette_lock = [hex_to_rgb(h) for h in edited]
 
+    prot = None
     if mode == "pixelize":
         target = int(body.get("target_size", 32) or 32)
         target = max(2, min(target, 1024))
+        prot = load_protected(store, pid, target, target)
         res = run_stage_a(
             rgba, mode="pixelize", target_size=target, palette_size=ps,
             a0_result=a0, outline_mode=outline, dither=dither,
             orphan_max_delta_e=orph, palette_lock=palette_lock,
+            protected=prot,
         )
     else:
+        prot = load_protected(store, pid, rows, cols)
         res = run_stage_a(
             rgba, palette_size=ps, a0_result=a0,
             grid_override={"pitch_x": pitch_x, "pitch_y": pitch_y, "phase_x": phase_x,
                            "phase_y": phase_y, "cols": cols, "rows": rows},
             outline_mode=outline, dither=dither, orphan_max_delta_e=orph,
-            palette_lock=palette_lock,
+            palette_lock=palette_lock, protected=prot,
         )
 
     params = {"candidate_index": ci, "palette_size": ps, "outline": outline,
               "dither": dither, "phase_dx": float(body.get("phase_dx", 0.0)),
               "phase_dy": float(body.get("phase_dy", 0.0)),
               "orphan_max_delta_e": orph, "mode": mode,
-              "target_size": int(body.get("target_size", 32) or 32)}
+              "target_size": int(body.get("target_size", 32) or 32),
+              "protected_cells": int(prot.sum()) if prot is not None else 0}
     rev = int(store.read_meta(pid).get("revision", 1))
     payload = result_payload(res, revision=rev, image=state.get("image"),
                              candidates=cand, ambiguous=bool(state.get("ambiguous")),
                              params=params)
+    payload["protected_keys"] = mask_keys(store, pid, res.idx.shape[0], res.idx.shape[1])
     state["result"] = payload
     state["selected"] = {"index": ci, "grid": {
         "pitch_x": pitch_x, "pitch_y": pitch_y, "phase_x": phase_x, "phase_y": phase_y,
@@ -375,10 +422,15 @@ def export_bytes(store, pid: str, fmt: str) -> tuple[bytes, str, str]:
 
 
 def state_summary(state: dict[str, Any]) -> dict[str, Any]:
-    """Compact state for GET /stage-a (no idx_b64)."""
+    """State for GET /stage-a so a reloaded studio can restore the last image.
+
+    A-18: keeps ``idx_b64`` / ``png_b64`` so the frontend can redraw after a
+    reload (previously the stripped payload made applyResult throw and the
+    restored image never appeared).
+    """
     out = dict(state.get("result", {}))
-    out.pop("idx_b64", None)
     out["candidates"] = state.get("candidates", [])
     out["image"] = state.get("image", {})
     out["ambiguous"] = state.get("ambiguous", False)
+    out.setdefault("protected_keys", [])
     return out

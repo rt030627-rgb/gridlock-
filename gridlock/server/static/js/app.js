@@ -33,10 +33,15 @@
     paletteSize: "auto",
     maskOn: false,
     mask: new Set(),
+    maskTimer: null,
     undo: [],
     redo: [],
     busy: false,
     previewTimer: null,
+    previewAbort: null,
+    pendingPreview: false,
+    uploading: false,
+    loadingCount: 0,
   };
 
   const $ = function (id) { return document.getElementById(id); };
@@ -49,6 +54,13 @@
     el.className = "toast" + (isErr ? " err" : "");
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { el.className = "toast hidden"; }, 2600);
+  }
+
+  function setLoading(on) {
+    const el = $("loading");
+    if (!el) return;
+    state.loadingCount = Math.max(0, state.loadingCount + (on ? 1 : -1));
+    el.classList.toggle("show", state.loadingCount > 0);
   }
 
   function setBadge(text, cls) {
@@ -124,6 +136,9 @@
     if (payload.params) {
       state.selectedCandidate = payload.params.candidate_index || 0;
       state.outline = payload.params.outline || "none";
+    }
+    if (Array.isArray(payload.protected_keys)) {
+      state.mask = new Set(payload.protected_keys);
     }
     renderPalette();
     renderCandidates();
@@ -406,25 +421,34 @@
 
   async function requestPreview() {
     if (!state.pid || !state.result) return;
-    if (state.busy) { schedulePreview(); return; }
-    state.busy = true;
+    if (state.uploading) { state.pendingPreview = true; return; }
+    // A-18: abort the in-flight request and always render the latest slider value.
+    if (state.previewAbort) state.previewAbort.abort();
+    const ctrl = new AbortController();
+    state.previewAbort = ctrl;
+    state.pendingPreview = false;
+    setLoading(true);
     try {
       const r = await api("/api/projects/" + state.pid + "/stage-a/preview", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(previewPayload()),
+        signal: ctrl.signal,
       });
+      if (ctrl.signal.aborted) return;
       if (r.ok) {
         const j = await r.json();
         if (j.size) applyResult(j);
       } else {
         const j = await r.json().catch(function () { return {}; });
-        toast("프리뷰 실패: " + (j.message || r.status), true);
+        toast("프리뷰 실패: " + (j.message || j.error_code || r.status), true);
       }
     } catch (e) {
+      if (e && e.name === "AbortError") return;
       toast("프리뷰 오류", true);
     } finally {
-      state.busy = false;
+      setLoading(false);
+      if (state.previewAbort === ctrl) state.previewAbort = null;
     }
   }
 
@@ -433,13 +457,61 @@
     state.previewTimer = setTimeout(requestPreview, 250);
   }
 
+  // ---- protection mask (A-18) -------------------------------------------
+  async function pushMask() {
+    if (!state.pid || !state.result) return;
+    const rows = state.rows, cols = state.cols;
+    const arr = new Array(rows * cols);
+    for (let i = 0; i < arr.length; i++) arr[i] = 0;
+    state.mask.forEach(function (k) {
+      const p = k.split(":"); const r = +p[0], c = +p[1];
+      if (r >= 0 && r < rows && c >= 0 && c < cols) arr[r * cols + c] = 1;
+    });
+    try {
+      const r = await api("/api/projects/" + state.pid + "/frames/0/mask", {
+        method: "PUT",
+        headers: { "content-type": "application/json", "if-match": '"' + state.revision + '"' },
+        body: JSON.stringify({ mask: arr, w: cols, h: rows }),
+      });
+      if (r.ok) parseRevision(r);
+      else if (r.status === 409) {
+        const j = await r.json().catch(function () { return {}; });
+        if (j.revision) state.revision = j.revision;
+      }
+    } catch (e) { /* local only */ }
+  }
+
+  function scheduleMaskSave() {
+    clearTimeout(state.maskTimer);
+    state.maskTimer = setTimeout(async function () {
+      await pushMask();
+      if (state.result) requestPreview();
+    }, 220);
+  }
+
+  function resetImageState() {
+    state.mask = new Set();
+    state.undo = [];
+    state.redo = [];
+    state.paletteEdited = false;
+    state.phaseDx = 0; state.phaseDy = 0;
+    if (state.previewAbort) { state.previewAbort.abort(); state.previewAbort = null; }
+    clearTimeout(state.previewTimer);
+    clearTimeout(state.maskTimer);
+  }
+
   // ---- upload -----------------------------------------------------------
   async function uploadBlob(blob, filename) {
+    if (state.uploading) return;
+    state.uploading = true;
     if (!state.pid) await ensureProject();
-    if (!state.pid) { toast("프로젝트를 만들지 못했어요", true); return; }
+    if (!state.pid) { state.uploading = false; toast("프로젝트를 만들지 못했어요", true); return; }
     const fd = new FormData();
     fd.append("file", blob, filename || "upload.png");
+    resetImageState();
+    state.rows = 0; state.cols = 0;
     setBadge("분석 중…", "");
+    setLoading(true);
     let q = "";
     if (state.paletteSize !== "auto") q += "&palette_size=" + state.paletteSize;
     q += "&orphan_max_delta_e=" + state.orphanDe;
@@ -466,12 +538,16 @@
     } catch (e) {
       toast("업로드 오류: " + e.message, true);
       setBadge("업로드 오류", "warn");
+    } finally {
+      setLoading(false);
+      state.uploading = false;
+      if (state.pendingPreview) { state.pendingPreview = false; requestPreview(); }
     }
   }
 
   function loadBeforeImage(imageMeta) {
     return new Promise(function (resolve) {
-      if (state.beforeURL) URL.revokeObjectURL(state.beforeURL);
+      if (state.beforeURL && state.beforeURL.indexOf("blob:") === 0) URL.revokeObjectURL(state.beforeURL);
       const url = "/api/projects/" + state.pid + "/source?t=" + Date.now();
       state.beforeURL = url;
       const img = new Image();
@@ -565,10 +641,18 @@
     const dz = $("dropzone");
     const stage = $("stage");
     ["dragenter", "dragover"].forEach(function (ev) {
-      stage.addEventListener(ev, function (e) { e.preventDefault(); dz.classList.add("drag"); });
+      stage.addEventListener(ev, function (e) {
+        e.preventDefault();
+        stage.classList.add("dragging-file");
+        if (dz && !dz.hidden) dz.classList.add("drag");
+      });
     });
     ["dragleave", "drop"].forEach(function (ev) {
-      stage.addEventListener(ev, function (e) { e.preventDefault(); dz.classList.remove("drag"); });
+      stage.addEventListener(ev, function (e) {
+        e.preventDefault();
+        stage.classList.remove("dragging-file");
+        if (dz) dz.classList.remove("drag");
+      });
     });
     stage.addEventListener("drop", function (e) {
       const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
@@ -623,7 +707,7 @@
     $("btn-zoom-in").addEventListener("click", function () { zoomAt(1.25); });
     $("btn-zoom-out").addEventListener("click", function () { zoomAt(0.8); });
     $("btn-fit").addEventListener("click", fitZoom);
-    $("btn-1to1").addEventListener("click", function () { state.zoom = 1; applyTransform(); });
+    $("btn-1to1").addEventListener("click", function () { state.zoom = 1; applyTransform(); updateSplitHandle(); });
 
     const vp = $("viewport");
     vp.addEventListener("wheel", function (e) {
@@ -703,10 +787,13 @@
     $("redo-btn").addEventListener("click", redoPalette);
 
     window.addEventListener("keydown", function (e) {
+      const tag = (e.target && e.target.tagName) || "";
+      const typing = tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || (e.target && e.target.isContentEditable);
+      if (typing) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); undoPalette(); }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); redoPalette(); }
       if (e.key === "1") fitZoom();
-      if (e.key === "0") { state.zoom = 1; applyTransform(); }
+      if (e.key === "0") { state.zoom = 1; applyTransform(); updateSplitHandle(); }
     });
   }
 
@@ -734,6 +821,7 @@
     const key = r + ":" + c;
     if (state.mask.has(key)) state.mask.delete(key); else state.mask.add(key);
     draw();
+    scheduleMaskSave();
   }
 
   function undoPalette() {

@@ -135,6 +135,11 @@ class ProjectStore:
             return None
         return p.read_bytes(), json.loads((d / f"{fid}.mask.json").read_text())
 
+    def clear_mask(self, pid: str, fid: str) -> None:
+        d = self.project_dir(pid) / "masks"
+        (d / f"{fid}.mask").unlink(missing_ok=True)
+        (d / f"{fid}.mask.json").unlink(missing_ok=True)
+
     # --- uploaded source image (A-17 studio) ----------------------------------
     def save_source_image(self, pid: str, data: bytes, filename: str, mime: str) -> Path:
         d = self.project_dir(pid)

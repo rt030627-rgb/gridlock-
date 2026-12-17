@@ -9,7 +9,6 @@ from typing import Any
 
 import numpy as np
 
-from .color_space import delta_e_ok, srgb8_to_oklab
 
 
 # ---------------------------------------------------------------------------

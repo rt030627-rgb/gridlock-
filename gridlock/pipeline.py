@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import time
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -49,6 +49,7 @@ def run_stage_a(
     orphan_max_delta_e: float = 0.15,
     grid_override: dict[str, Any] | None = None,
     a0_result: A0Result | None = None,
+    protected: np.ndarray | None = None,
 ) -> StageAResult:
     """Run Stage A.
 
@@ -57,6 +58,8 @@ def run_stage_a(
     * ``grid_override`` — {"pitch_x","pitch_y","phase_x","phase_y","cols","rows"} to
       skip A1's chosen grid and render another candidate.
     * ``a0_result`` — a cached A0Result (A0 is skipped).
+    * ``protected`` — boolean cell mask (rows x cols); protected cells are kept
+      untouched by ``clean_topology`` (studio protection brush, A-18).
     """
     p = dict(DEFAULT_PARAMS)
     if params:
@@ -150,7 +153,10 @@ def run_stage_a(
     # A4
     t4 = time.perf_counter()
     fixes: list = []
-    idx = clean_topology(idx, pal.oklab, max_rounds=3, fixes_log=fixes,
+    prot = protected
+    if prot is not None and (prot.shape != idx.shape or not prot.any()):
+        prot = None
+    idx = clean_topology(idx, pal.oklab, protected=prot, max_rounds=3, fixes_log=fixes,
                          orphan_max_delta_e=orphan_max_delta_e)
     timings["a4_ms"] = (time.perf_counter() - t4) * 1000
 

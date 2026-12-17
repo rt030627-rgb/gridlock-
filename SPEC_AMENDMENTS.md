@@ -120,3 +120,15 @@ v0.8/v0.9 스펙 문서는 개정하지 않는다. 아래는 구현·실측 근�
 - **증상 1:** `.dropzone`·`.workspace`의 `display: flex`가 HTML `hidden` 속성을 덮어써 빈 화면에서 드롭존·상단 viewbar가 가려졌다. → `styles.css`에 `[hidden] { display: none !important; }` 추가.
 - **증상 2:** `draw()`가 `before`를 전체 캔버스에 먼저 깔고 split의 오른쪽에 `after`만 덮어, After 영역의 투명 셀이 원본 배경색으로 보이고 체커보드가 안 보였다. → `before` 모드는 before만, `after`/`overlay`는 `chk + after`, `split`은 `[0, splitX]`에 before, `[splitX, W]`에 `chk + after` 클립 그리기로 변경.
 - **검증:** `test_m2_studio`+`test_m2_server` 28 passed, 헤드리스 Chromium 스크린샷(빈 화면 드롭존 노출, 고양이 37×25·SD 180×125 Split의 오른쪽 체커보드) 확인.
+
+## A-18 · v0.1.5 스튜디오 안정화 + 레거시 정리 + 앱 패키징 사전 정비
+
+- **증상 1 (보호 마스크 미반영):** 스튜디오의 `maskClick`이 `state.mask`에만 셀을 더하고 서버에 저장하지 않았으며, `stage-a/preview`도 마스크를 쓰지 않아 보호한 셀이 `clean_topology`에서 그대로 지워졌다.
+  → `pipeline.run_stage_a(..., protected=None)` 추가: `clean_topology(..., protected=...)`로 전달. `studio.load_protected()`가 `frames/0/mask`(논리 셀 격자)를 읽어 snap은 (rows×cols), pixelize는 target×target으로 최근접 리샘플해 넘긴다. preview payload `params.protected_cells`, 응답 `protected_keys`("r:c" 목록)로 UI가 마스크 상태를 복원한다. 새 이미지 업로드 시 `store.clear_mask(pid,"0")`로 이전 마스크를 버린다.
+- **증상 2 (업로드 시 이전 상태 잔존):** 새 이미지를 열어도 `state.mask`/`undo`/`redo`가 남고, 미리보기 중 새 슬라이더 값이 이전 응답에 덮였다. → `uploadBlob`에서 `resetImageState()`(mask·undo·redo·paletteEdited·phase·진행 중 preview abort) 실행, `loadBeforeImage`는 `blob:` URL만 `revokeObjectURL`. `requestPreview`는 `AbortController`로 직전 요청을 끊고 마지막 값만 반영(`pendingPreview`로 업로드 중 요청 보류). 로딩 중 `#loading` 인디케이터(비차단), 드래그 중 `.stage.dragging-file` 테두리 안내(열린 워크스페이스 위에서도 교체 드롭 가능).
+- **증상 3 (단축키·분할 핸들):** `0` 키/`btn-1to1`이 `updateSplitHandle()`을 부르지 않아 분할선이 어긋났고, 입력칸 포커스 중에도 `0`/`1`이 먹혔다. → 둘 다 `updateSplitHandle()` 호출, keydown에서 INPUT/SELECT/TEXTAREA/contentEditable 무시.
+- **증상 4 (재로드 시 결과 유실):** `GET /stage-a`의 `state_summary`가 `idx_b64`를 지워 새로고침하면 `applyResult`가 그리지 못했다. → `state_summary`가 결과 payload를 그대로 싣는다(`protected_keys`는 결과에 저장된 값이 이미 있다).
+- **증상 5 (PyInstaller 번들):** `serve()`가 `Path(__file__).parent/"static"`만 봐 onefile 번들(`sys._MEIPASS`)에서 정적 셸을 못 찾는다. → `app.default_static_dir()`가 `_MEIPASS/gridlock/server/static` → `_MEIPASS/static` → 패키지 경로 순으로 `index.html`이 있는 곳을 찾는다.
+- **증상 6 (에러 안내):** 업로드 오류가 영문 `str(e)`만 반환. → `app.UPLOAD_ERRORS` 한글 `message` + `error_code`(413/400 구분), `E_BAD_REQUEST`로 깨진 파일·빈 본문 안내. 스튜디오 토스트는 `j.message` 우선 표시.
+- **정리:** 미사용 `CORSMiddleware` import·`STATE_CHANGING` 상수·`/api/session/bootstrap` 404 스텁 제거, `styles.css`의 `.swatch.dead`·`.viewport.checker-none` 제거, `stage_b.py` 미사용 `color_space` import·`pipeline.py` `field/asdict`·`studio.py` `oklab_to_rgb8_arr` 제거. `pyproject.toml`/`__init__.py` 0.1.5.
+- **신규 테스트 (`tests/test_v015_studio.py`, 6):** 마스크 저장→프리뷰 반영·되돌리기, 새 업로드가 마스크를 비움, Pixelize 프리뷰+PNG/.gpl/ZIP export, `_MEIPASS` 정적 경로 해석·서빙, 깨진/미지원/빈/과대(413) 업로드 에러.
