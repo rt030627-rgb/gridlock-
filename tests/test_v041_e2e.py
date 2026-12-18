@@ -73,7 +73,7 @@ def test_e2e_frame_isolation_and_append(tmp_path):
         with pw.sync_playwright() as p:
             br = p.chromium.launch(executable_path=str(CHROME),
                                    args=["--use-gl=swiftshader", "--enable-unsafe-swiftshader", "--no-sandbox"])
-            pg = br.new_page(viewport={"width": 1400, "height": 900})
+            pg = br.new_context(locale="ko-KR", viewport={"width": 1400, "height": 900}).new_page()
             errs = []
             pg.on("pageerror", lambda e: errs.append(str(e)))
             pg.goto(f"http://127.0.0.1:{port}/#token={sec.boot_token}")

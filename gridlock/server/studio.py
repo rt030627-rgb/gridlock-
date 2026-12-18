@@ -555,7 +555,10 @@ def handle_preview(store, pid: str, body: dict[str, Any], fid: str = "0",
     if mode == "pixelize":
         target = int(body.get("target_size", 32) or 32)
         target = max(2, min(target, 1024))
-        prot = load_protected(store, pid, target, target, fid)
+        from ..pipeline import pixelize_dims
+
+        pz_cols, pz_rows = pixelize_dims(rgba.shape[1], rgba.shape[0], target)
+        prot = load_protected(store, pid, pz_rows, pz_cols, fid)
         _pg("a2")
         res = run_stage_a(
             rgba, mode="pixelize", target_size=target, palette_size=ps,

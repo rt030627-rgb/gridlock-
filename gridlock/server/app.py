@@ -266,9 +266,19 @@ def create_app(project_root: str | Path, security: Security | None = None,
 
         from . import compute as compute_mod
 
+        # v0.4.5: mode=pixelize&target_size=N → frames added by the one-click
+        # Pixelize retry run the aspect-kept Pixelize pipeline instead of Snap
+        add_mode = request.query_params.get("mode", "snap")
+        if add_mode not in ("snap", "pixelize"):
+            add_mode = "snap"
+        try:
+            add_ts = int(request.query_params["target_size"]) if request.query_params.get("target_size") else None
+        except ValueError:
+            add_ts = None
         job = await asyncio.to_thread(
             compute_mod.run, pid, "add-frames",
-            lambda ev: sheet_mod.add_frames(store, pid, files, cancel_event=ev),
+            lambda ev: sheet_mod.add_frames(store, pid, files, cancel_event=ev,
+                                            mode=add_mode, target_size=add_ts),
             job_id=request.query_params.get("job_id"))
         if job["status"] == "cancelled":
             return JSONResponse(status_code=409, content={

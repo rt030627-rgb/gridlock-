@@ -84,7 +84,8 @@ def test_upload_mode_pixelize_runs_pixelize_only(tmp_path):
     j = r.json()
     assert calls["recover"] == 0, "pixelize upload must skip the snap A1 recovery"
     assert j["params"]["mode"] == "pixelize"
-    assert j["size"] == [8, 8]
+    # v0.4.5: aspect kept (32x24 source, target 8 → 8x6)
+    assert j["size"] == [8, 6]
     st = c.get("/api/projects/pzu/stage-a").json()
     assert st["params"]["mode"] == "pixelize"
 
@@ -194,8 +195,11 @@ def test_static_ui_v040_hooks():
         assert needle in js, needle
     assert 'mode=pixelize&target_size=' in js
     assert 'manual-a").step' in js
-    assert "고해상도 일러스트는 Pixelize 모드가 훨씬 빠릅니다" in js
-    assert "결과 PNG를 클립보드에 복사했어요" in js
+    # v0.4.5: UI strings live in js/i18n.js (EN/KO/JA/ZH dictionaries)
+    i18n = (STATIC / "js" / "i18n.js").read_text(encoding="utf-8")
+    assert "고해상도 일러스트는 Pixelize 모드가 훨씬 빠릅니다" in i18n
+    assert "결과 PNG를 클립보드에 복사했어요" in i18n
+    assert "toast.highResHint" in js and "toast.copied" in js
     assert '"0x"' not in js
 
 

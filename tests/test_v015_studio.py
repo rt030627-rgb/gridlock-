@@ -139,7 +139,8 @@ def test_pixelize_preview_and_export(client):
                     headers=ORIGIN)
     assert p.status_code == 200
     pj = p.json()
-    assert pj["size"] == [16, 16]
+    # v0.4.5: aspect kept — the 40x32 test source gives 16x13 at target 16
+    assert pj["size"] == [16, 13]
     assert pj["params"]["mode"] == "pixelize"
     assert pj["params"]["target_size"] == 16
     assert pj["palette_size"] <= 8
@@ -156,7 +157,8 @@ def test_pixelize_preview_and_export(client):
     from PIL import Image
 
     im = Image.open(io.BytesIO(r.content))
-    assert im.size == (16, 16)
+    # v0.4.5: Pixelize keeps the source aspect ratio (40x32 → 16x13)
+    assert im.size == (16, 13)
     assert im.mode == "P"
 
 

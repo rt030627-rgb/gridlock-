@@ -147,7 +147,7 @@ kbd { background: var(--panel-2); border: 1px solid var(--line); border-radius: 
 
 /* A-18: dropping a new image over an open workspace shows a drop feedback frame */
 .stage.dragging-file::after {
-  content: "여기에 놓으면 새 이미지로 교체됩니다";
+  content: attr(data-dropmsg);
   position: absolute; inset: 10px; z-index: 20; pointer-events: none;
   display: flex; align-items: center; justify-content: center;
   border: 2px dashed var(--accent); border-radius: 12px;
@@ -230,3 +230,9 @@ button.danger { color: #ffb3ab; border-color: #7a3d38; }
 .toast { display: flex; align-items: center; gap: 10px; }
 .toast.hidden { display: none; }
 .toast .toast-action { white-space: nowrap; }
+
+/* v0.4.5: header language selector + screen-reader-only label */
+.lang-field select { font-size: 11px; padding: 2px 4px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* v0.4.5: the toast always sits above the loading overlay and any workspace layer */
+.toast { z-index: 100; }

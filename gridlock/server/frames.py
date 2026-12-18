@@ -102,6 +102,10 @@ def build_state_from_meta(store, pid: str, fid: str) -> dict[str, Any] | None:
              "url": f"/api/projects/{pid}/frames/{fid}/source"}
     rev = int(store.read_meta(pid).get("revision", 1))
     params = _default_params()
+    # v0.4.5: a frame added in Pixelize mode restores its mode/target in the UI
+    if meta.get("mode") == "pixelize":
+        params["mode"] = "pixelize"
+        params["target_size"] = int(meta.get("target_size") or 32)
     payload = _payload_from_idx(idx, pal_hex, meta, fid, rev, image, params)
     # v0.4.2: the candidate cards, bg mode and timings saved with the frame
     payload["bg_mode"] = meta.get("bg_mode") or "—"

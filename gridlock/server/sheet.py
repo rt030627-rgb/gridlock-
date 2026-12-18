@@ -121,7 +121,14 @@ def _thumb_png(idx: np.ndarray, pal_rgb: list[tuple[int, int, int]]) -> str:
 
 
 def compute_frame_result(rgba: np.ndarray, *, palette_lock: list[tuple[int, int, int]] | None = None,
-                         cancel_event=None):
+                         cancel_event=None, mode: str = "snap", target_size: int | None = None):
+    """v0.4.5: ``mode="pixelize"`` runs the Pixelize pipeline (aspect-kept,
+    long edge = target_size) for a frame added through the one-click retry;
+    the default Snap path is unchanged."""
+    if str(mode) == "pixelize":
+        ts = max(2, min(int(target_size or 32), 1024))
+        return run_stage_a(rgba, mode="pixelize", target_size=ts,
+                           palette_lock=palette_lock, cancel_event=cancel_event)
     from ..cancel import snap_time_budget
 
     budget = snap_time_budget(rgba.shape[1], rgba.shape[0])
@@ -130,7 +137,8 @@ def compute_frame_result(rgba: np.ndarray, *, palette_lock: list[tuple[int, int,
 
 
 def _write_frame_result(dirpath: Path, res: StageAResult, filename: str,
-                        candidates: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+                        candidates: list[dict[str, Any]] | None = None,
+                        mode: str | None = None, target_size: int | None = None) -> dict[str, Any]:
     idx = np.ascontiguousarray(res.idx.astype(np.uint8))
     pal_rgb = [(int(r), int(g), int(b)) for r, g, b in res.palette.rgb]
     pal_hex = ["#%02X%02X%02X" % c for c in pal_rgb]
@@ -152,6 +160,9 @@ def _write_frame_result(dirpath: Path, res: StageAResult, filename: str,
         "bg_confidence": float(rep.bg_confidence),
         "timings_ms": dict(rep.timings_ms),
         "candidates": list(candidates or []),
+        # v0.4.5: a frame added in Pixelize mode remembers its mode/target
+        "mode": mode or "snap",
+        "target_size": int(target_size) if target_size else None,
     }
     _atomic_write(dirpath / "meta.json", json.dumps(meta, ensure_ascii=False).encode())
     return meta
@@ -274,7 +285,8 @@ def frame_payload(store, pid: str, fid: str) -> dict[str, Any] | None:
 # --- adding frames -----------------------------------------------------------
 
 def add_frames(store, pid: str, files: list[tuple[bytes, str, str]],
-               cancel_event=None) -> dict[str, Any]:
+               cancel_event=None, mode: str = "snap",
+               target_size: int | None = None) -> dict[str, Any]:
     """Add uploaded files as sheet frames (main frame "0" untouched).
 
     v0.4.1: cooperative cancel between files and inside each frame's A1 search
@@ -305,12 +317,26 @@ def add_frames(store, pid: str, files: list[tuple[bytes, str, str]],
         _atomic_write(src, data)
         try:
             rgba = load_rgba(src)
-            res = compute_frame_result(rgba, cancel_event=cancel_event)
-            cands = build_frame_candidates(rgba, res, cancel_event=cancel_event)
+            res = compute_frame_result(rgba, cancel_event=cancel_event,
+                                       mode=mode, target_size=target_size)
+            if str(mode) == "pixelize":
+                # one candidate card: the pixelized result itself
+                cands = [{
+                    "index": 0,
+                    "pitch_x": float(res.grid.pitch_x), "pitch_y": float(res.grid.pitch_y),
+                    "phase_x": float(res.grid.phase_x), "phase_y": float(res.grid.phase_y),
+                    "cols": int(res.idx.shape[1]), "rows": int(res.idx.shape[0]),
+                    "score": float(res.grid.score_dp),
+                    "thumb_b64": _thumb_png(np.ascontiguousarray(res.idx.astype(np.uint8)),
+                                            [(int(a), int(b), int(c)) for a, b, c in res.palette.rgb]),
+                }]
+            else:
+                cands = build_frame_candidates(rgba, res, cancel_event=cancel_event)
         except Exception:
             shutil.rmtree(d, ignore_errors=True)
             raise
-        meta = _write_frame_result(d, res, filename, candidates=cands)
+        meta = _write_frame_result(d, res, filename, candidates=cands,
+                                   mode=mode, target_size=target_size)
         try:
             from . import cache as cache_mod
             from . import studio as studio_mod

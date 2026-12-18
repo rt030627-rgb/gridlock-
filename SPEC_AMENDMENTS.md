@@ -261,3 +261,12 @@ v0.8/v0.9 스펙 문서는 개정하지 않는다. 아래는 구현·실측 근�
 성능(256 px 스프라이트, `pitch 1`): A4 1460 ms → 295 ms, Stage A 합계 2053 ms → 1002 ms; 400 px A4 4008 ms → 1377 ms(합계 5834 → 3555 ms).
 
 검증: `tests/test_v042.py` 8건(단위 + 헤드리스 Chromium E2E 2건), **239 passed**, 골든 168 0 diff, 0 copyleft, 버전 0.4.2.
+
+## v0.4.5 · Pixelize 종횡비 · 고해상도 토스트 통일 · Studio i18n
+
+1. **Pixelize 종횡비 유지** (`gridlock/pipeline.py` `pixelize_dims(w_im, h_im, target_size)`) — 장변 `long_out = min(target_size, max(w,h))`, 단변 `short_out = max(1, round(short_in * long_out / long_in))`. `cols/rows`를 이 결과에서 가져와 pitch_x·pitch_y가 같고 1.0 이상이 되게 한다(16:9 1600×900, target 64 → 64×36; 9:16 900×1600 → 36×64). 정사각형 입력은 전과 비트 동일(60×60, target 64 → 60×60, 골든 `d2374b3d…` 불변). `studio.py`의 Pixelize preview도 같은 함수로 보호 마스크 크기를 맞춘다. **골든·게이트 기준 변경 없음.**
+2. **`E_HIGH_RES_SNAP` 토스트 통일** — 첫 업로드(`POST /image`)와 프레임 추가(`POST /sheet/frames`) 양쪽에서 같은 전용 토스트(`toast.highResSnap`) + 원클릭 버튼(`toast.pixelizeOpen` / `toast.pixelizeAdd`)을 띄운다. `app.js`는 `isHighResSnap`, `showHighResSnapToast`, `pixelizePendingAdd`로 보관한 `File` 배열을 `?mode=pixelize&target_size=N`으로 재전송하고, 재시도 시작·완료·토스트 닫힘·다른 업로드에서 참조를 해제한다. `.toast`는 `z-index: 100`으로 `#workspace` 숨김 상태에서도 보인다. 서버 `compute_frame_result(mode, target_size)`·`add_frames(..., mode, target_size)`·`/sheet/frames` 쿼리 파싱, `frames.build_state_from_meta`가 pixelize 프레임 params(`mode`, `target_size`)를 복원한다.
+3. **Studio 4개 국어 i18n** (`gridlock/server/static/js/i18n.js`) — `GL_I18N = {LANGS, NAMES, DICTS, detectLang, format}`. 139키 × EN/KO/JA/ZH, 키·빈값·`{placeholder}` 집합 패리티 테스트(`tests/test_v045.py`). 헤더 `#lang-select`(새로고침 없이 `setLang`, `localStorage` `gl_lang`, 초기값 `navigator.language`), 정적 문구는 `data-i18n*` 속성, 동적 문구는 `t(key, params)`. 서버 에러 코드는 `err.<CODE>` 키로 매핑한다. 새 언어는 `DICTS` 항목 하나 + `LANGS`/`NAMES` 한 줄로 추가한다.
+4. **문서** — `README.md`·`README.ko.md`·`README.ja.md`·`README.zh-CN.md` 4개 국어를 v0.4.x 기준으로 현행화(공통 언어 전환 바, Windows 압축 해제 전 차단 해제, 벤치마크 248 passed · 골든 168건).
+
+검증: `tests/test_v045.py` 11건(Pixelize 종횡비 단위·API, i18n 패리티·정적 훅·서빙, 프레임 추가 pixelize, 헤드리스 Chromium E2E 언어 전환·저장 2건, E2E 고해상도 토스트 2경로), **248 passed**, 골든 168 0 diff, 0 copyleft, 버전 0.4.5.

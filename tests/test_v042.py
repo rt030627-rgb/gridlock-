@@ -84,10 +84,11 @@ def test_high_res_snap_error_body_has_dedicated_message():
 
 def test_ui_has_high_res_pixelize_button_and_file_release():
     js = (STATIC / "js" / "app.js").read_text(encoding="utf-8")
+    i18n = (STATIC / "js" / "i18n.js").read_text(encoding="utf-8")
+    assert "\"Pixelize로 바로 열기\"" in i18n          # v0.4.5: strings in i18n.js
     for needle in ("E_HIGH_RES_SNAP", "snap_a1_budget_exceeded",
-                   "\"Pixelize로 바로 열기\"", "pixelizePending",
-                   "clearPendingFile", "state.pendingFile = blob",
-                   "toast-action"):
+                   "pixelizePending", "clearPendingFile", "state.pendingFile = ",
+                   "toast-action", "showHighResSnapToast", "toast.pixelizeOpen"):
         assert needle in js, needle
     # the held File is released on: success, a new upload, add-frames, a new project
     assert js.count("clearPendingFile();") >= 5
@@ -295,7 +296,7 @@ def test_e2e_frame_candidates_and_auto_sync(tmp_path):
             br = p.chromium.launch(executable_path=str(CHROME),
                                    args=["--use-gl=swiftshader", "--enable-unsafe-swiftshader",
                                          "--no-sandbox"])
-            pg = br.new_page(viewport={"width": 1400, "height": 900})
+            pg = br.new_context(locale="ko-KR", viewport={"width": 1400, "height": 900}).new_page()
             errs = []
             pg.on("pageerror", lambda e: errs.append(str(e)))
             pg.goto(f"http://127.0.0.1:{port}/#token={sec.boot_token}")
@@ -390,7 +391,7 @@ def test_e2e_high_res_snap_toast_pixelize_and_file_release(monkeypatch, tmp_path
             br = p.chromium.launch(executable_path=str(CHROME),
                                    args=["--use-gl=swiftshader", "--enable-unsafe-swiftshader",
                                          "--no-sandbox"])
-            pg = br.new_page(viewport={"width": 1400, "height": 900})
+            pg = br.new_context(locale="ko-KR", viewport={"width": 1400, "height": 900}).new_page()
             pg.goto(f"http://127.0.0.1:{port}/#token={sec.boot_token}")
             pg.wait_for_selector("#btn-open")
             pg.set_input_files("#file-input", str(p0))

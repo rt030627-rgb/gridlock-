@@ -66,7 +66,7 @@ def test_e2e_frame_switch_updates_canvas_and_candidates(tmp_path):
         br = p.chromium.launch(
             executable_path=str(Path.home() / ".cache/ms-playwright/chromium-1259/chrome-linux64/chrome"),
             args=["--use-gl=swiftshader", "--enable-unsafe-swiftshader", "--no-sandbox"])
-        pg = br.new_page(viewport={"width": 1400, "height": 900})
+        pg = br.new_context(locale="ko-KR", viewport={"width": 1400, "height": 900}).new_page()
         pg.goto(f"http://127.0.0.1:{port}/#token={sec.boot_token}")
         pg.wait_for_selector("#btn-open")
         pg.set_input_files("#file-input", files)

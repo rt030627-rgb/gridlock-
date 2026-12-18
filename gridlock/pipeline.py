@@ -20,6 +20,27 @@ from .schemas import DEFAULT_PARAMS, DiagnosticReport
 from .topology import apply_outline, apply_outline_to_grid, clean_topology
 
 
+def pixelize_dims(w_im: int, h_im: int, target_size: int) -> tuple[int, int]:
+    """v0.4.5: Pixelize output size that keeps the source aspect ratio.
+
+    The long edge is ``min(target_size, long_in)`` and the short edge follows
+    the source ratio (``max(1, round(short_in * long_out / long_in))``), so the
+    cells stay square (pitch_x ~= pitch_y) for non-square inputs.  Square
+    inputs (w == h) give the same square grid as before (bit-identical golden).
+    Each side is clamped to the source size so pitch is always >= 1.0.
+    """
+    w_im, h_im = max(1, int(w_im)), max(1, int(h_im))
+    ts = max(1, int(target_size))
+    long_in, short_in = (w_im, h_im) if w_im >= h_im else (h_im, w_im)
+    long_out = min(ts, long_in)
+    short_out = max(1, int(round(short_in * long_out / float(long_in))))
+    if w_im >= h_im:
+        cols_pz, rows_pz = long_out, short_out
+    else:
+        cols_pz, rows_pz = short_out, long_out
+    return max(1, min(cols_pz, w_im)), max(1, min(rows_pz, h_im))
+
+
 @dataclass
 class StageAResult:
     idx: np.ndarray              # (rows, cols) uint8, 0 = transparent
@@ -149,10 +170,10 @@ def run_stage_a(
         # v0.4.0: a target larger than the source gave pitch < 1.0 and zero-width
         # edge cells (transparent cross-lines).  Clamp each axis to the image size
         # so pitch is always >= 1.0.
+        # v0.4.5: keep the source aspect ratio (long edge = target, short edge
+        # scaled) so 16:9 inputs are no longer squashed into a square grid.
         h_im, w_im = rgba.shape[:2]
-        ts = max(1, int(target_size))
-        cols_pz = max(1, min(ts, w_im))
-        rows_pz = max(1, min(ts, h_im))
+        cols_pz, rows_pz = pixelize_dims(w_im, h_im, target_size)
         grid.pitch_x = w_im / float(cols_pz)
         grid.pitch_y = h_im / float(rows_pz)
         grid.cols = cols_pz

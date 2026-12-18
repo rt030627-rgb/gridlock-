@@ -1,0 +1,152 @@
+# GridLock
+
+[English](README.md) | [한국어](README.ko.md) | **日本語** | [简体中文](README.zh-CN.md)
+
+[![CI](https://github.com/rt030627-rgb/gridlock-/actions/workflows/ci.yml/badge.svg)](https://github.com/rt030627-rgb/gridlock-/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](https://www.python.org/)
+
+**ゼロトークンの決定論的ピクセルアート正規化ツール + ローカルスタジオ。** ぼやけた・拡大された・JPEGで潰れた画像からきれいなピクセルグリッドを復元し、トポロジーを整え、背景を消して、ゲームにそのまま使える Indexed PNG・`.gpl` パレット・Aseprite JSON として書き出します。AIモデルは使わず、すべてオフラインで動作します。
+
+![GridLock スタジオ — 猫 Before/After Split](docs/assets/studio-cat-split.png)
+
+![GridLock スタジオ — ちびキャラ Before/After Split](docs/assets/studio-chibi-split.png)
+
+## クイックスタート
+
+```bash
+pip install -e ".[web,app]"   # スタジオ + ネイティブウィンドウ
+gridlock app                  # ローカルデスクトップスタジオを起動
+gridlock snap input.jpg -o output.png   # ゼロトークン CLI
+```
+
+### 単体デスクトップアプリ（Python不要）
+
+ビルド済みバンドルは各 [GitHub Release](https://github.com/rt030627-rgb/gridlock-/releases) に添付されます。
+
+| プラットフォーム | バンドル | 要件 |
+| :--- | :--- | :--- |
+| Windows 10 / 11 x64 | `GridLock-v*-windows-x64.zip` | WebView2 ランタイム（Windows 11 は標準搭載、Windows 10 は Microsoft からインストール） |
+| macOS Apple Silicon | `GridLock-v*-macos-arm64.zip` | macOS 12+ |
+
+展開して `GridLock.exe`（Windows）または `GridLock.app`（macOS）を実行してください。
+
+**Windows — 展開前にブロックを解除。** ダウンロードした zip には Mark-of-the-Web が付きます。ZIP のプロパティで **ブロックの解除** にチェック（または `Unblock-File`）してから展開してください。初回実行で「Windows により PC が保護されました」と出たら **詳細情報** → **実行**。展開後に Python.Runtime.dll がブロックされていた場合は PowerShell で
+`Get-ChildItem -Path "<展開先フォルダ>" -Recurse | Unblock-File` を実行してください。
+（署名されていないビルドです。）
+
+**macOS — 初回起動。** ad-hoc 署名のみで公証（notarization）はありません（Gatekeeper）。
+- **macOS 15（Sequoia）以降：** 一度起動するとブロックされます → *システム設定 › プライバシーとセキュリティ* → **このまま開く** → パスワードで確認。
+- **macOS 14 以前：** アプリを右クリック → **開く** → **開く**。
+- 上級者向け：`xattr -dr com.apple.quarantine /Applications/GridLock.app`。
+
+**アップデート。** GridLock を終了し、アプリフォルダを新しいバンドルに置き換えてください（プロジェクトは `~/.gridlock` に残ります）。
+**アンインストール。** アプリフォルダと `~/.gridlock`（プロジェクト・設定・ログ）を削除してください。
+
+**その他のプラットフォーム。** Intel Mac・Linux：ソースから `pip install -e ".[web,app]"` の後に `gridlock app`。
+
+### ダウンロードの検証
+
+各リリースに `SHA256SUMS.txt` が添付されます。`sha256sum -c SHA256SUMS.txt`（Linux/macOS）または PowerShell で `Get-FileHash .\GridLock-*.zip -Algorithm SHA256` を実行して確認してください。
+
+## 主な機能
+
+### Stage A — 決定論的ピクセル正規化（0トークン）
+
+- **A0 背景キー → A1 グリッド復元 → A2 セルサンプリング → A3 パレット → A4 トポロジー整理 → A5 セルアウト**、バイト単位で同一に再現できます。
+- **Snap — 自動グリッド復元** — FFT サブビン放物線補間で小数ピッチ（例：1024/48 = 21.333）を見つけ、MDL セルペナルティ付きの整数境界 DP がグリッドを選び、高コントラストの orphan（1×1 の目・頬・ハイライト）は OKLab ΔE ガードで保持します。単色・チェッカーボード背景キーと 1px JPEG リンギング帯の除去により index 0 を透明にします。
+- **Pixelize — 高解像度直行ルート** — 大きなイラストでは重い Snap 探索を完全にスキップします。長辺は `min(target_size, 元の長辺)`、短辺は元の縦横比を保ち（16:9 → 64×36、正方形に潰れません）、pitch ≥ 1.0 を保証します。1024px を超える画像で Snap 探索が 6 秒の予算を超えると、専用の案内とワンクリックの **Pixelize** 再試行ボタンが表示されます。
+- **グリッド直接入力** — `gridlock snap --pitch K|KX,KY` または `--grid WxH`（スタジオの W×H / pitch 入力フォームを含む）で候補探索をスキップし、位相探索だけを実行します。グリッドが不確実なときは `ambiguous` バナーが表示されます。スタジオの `自動に戻す` は自動グリッドに戻し、入力欄を合わせます。
+- **保護マスク** — スタジオで保護したいセルを塗ると、トポロジー整理（clean_topology）がそのセルに手を触れません。
+- **ゲーム用エクスポート** — Indexed PNG（`IHDR` カラータイプ 3 + `tRNS`、mode `P`、index 0 透明）、GIMP/Aseprite `.gpl`、Aseprite JSON、または3つをまとめた `.zip`。スタジオのエクスポートは 1× / 4× / 8× 拡大（NEAREST）に対応します（既定の 1× は Indexed PNG そのまま）。
+
+### Stage B — マルチフレームシート
+
+- **マルチフレームフィルムストリップ** — 画像を2枚以上ドロップするとフィルムストリップが表示され、`+ フレーム追加` で追加、切り替え・削除・並べ替えができます。フレームごとにグリッド・パレット・undo/redo・手動グリッド・モード・保護マスクが独立です。
+- **パレットロック（全フレーム）** — 現在のパレットを全フレームに一括（全部か無しか）で適用し、進捗とキャンセルを提供します。
+- **Aseprite 互換 `Sheet ZIP`** — `sheet.png` + `sheet.json`（フレーム座標が 1×/4×/8× の倍率に合わせて拡大）+ `palette.gpl`。
+
+### 便利な機能
+
+- **スタジオ4言語（EN / KO / JA / ZH）** — ヘッダーの言語セレクターで即時（リロードなし）に切り替わり保存されます。初回は `navigator.language` で自動判定します。
+- **クリップボード往復** — `Ctrl+C` は結果 PNG（Indexed、選択した倍率）をコピーし、`Ctrl+V` は画像をスタジオに貼り付けます（マルチフレームシートではフレーム追加）。
+- **`gridlock batch` CLI** — フォルダ一括処理：1枚ずつストリーミング、`--recursive` で相対サブパスを保持、既存の出力は既定でスキップ（`--overwrite` で上書き）、`--palette-lock` / `--palette-file`、`--scale 1|4|8`、JSON レポート。
+- **ローカル専用デスクトップスタジオ** — `127.0.0.1` でのみ公開される3ペインのバニラ JS スタジオ。使い捨て `#token=` セッション交換、`If-Match` リビジョン、Origin 許可リスト。
+- **コピーレフト依存ゼロ** — コア依存は Pillow・numpy のみ（MIT/BSD/Apache のみ）。`check_licenses.py` が全依存クロージャを監査します。
+
+## ベンチマーク
+
+| 指標 | 結果 |
+| :--- | :--- |
+| Gate A1 (clean nearest) | **100%** |
+| Gate A2 (`grid_exact`, 16 カテゴリ平均) | **87.5%**（≥ 80% で合格） |
+| 16MP ピークメモリ | **137.5 MB**（< 150 MB、VmHWM 増分 78 MB） |
+| 16MP 処理時間 | **12.9 s** |
+| phase_preview p95 | **29.43 ms**（予算 50 ms） |
+| Stage A 1024px | **942.2 ms**（予算 2000 ms） |
+| ゴールデンダイジェスト | **168件、0 diff** |
+| テスト | **248 passed** |
+| 依存ライセンス監査 | **0 copyleft** |
+| パッケージアプリのスモークテスト | `--smoke-test`（静的 → セッション交換 → Stage A → PNG エクスポート） |
+
+残る弱点（評価セットのチューニングなしで記録）：bicubic 37.5%、scale_odd 50%、bilinear 50%。ノイズ2種（gaussian_noise 87.5%、salt_pepper 100%）は v0.2.5 の A0 条件付き 3×3 メディアンで改善しました。
+
+## 構成
+
+| モジュール | 役割 |
+| :--- | :--- |
+| `gridlock/preprocess.py` | A0: ヘッダ上限、アルファ/チェッカー/単色背景判定、ブレンドリング除去 |
+| `gridlock/grid_recover.py` | A1: プロファイル、収縮正規化、FFT + 自己相関 + ラン長候補、整数境界 DP + MDL λ_cell、ペア評価 |
+| `gridlock/sampler.py` | A2: 面積加重サンプリング、アルファヒステリシス、リーダクラスタリング、加重中央値 |
+| `gridlock/palette.py` | A3: K-Means++、完全連結マージ、OKLCH ランプ、プリセットパーサ、ベイヤーディザ |
+| `gridlock/topology.py` | A4 整理（orphan・double-pixel・stray）、A5 セルアウト |
+| `gridlock/pipeline.py` | Stage A オーケストレーション、Pixelize 縦横比維持のサイズ計算、診断レポート（`GLSD1` ダイジェスト） |
+| `gridlock/stage_b.py` | Mode A-Sheet、ゲート8種、伸長補正、パッカー、Aseprite JSON |
+| `gridlock/server/` | FastAPI ローカルスタジオ：アップロード、ライブプレビュー、エクスポート、セキュリティ（許可リスト・`#token` 交換・If-Match・Origin）、ネイティブ保存ブリッジ（`bridge.py`）、パッケージスモークテスト（`smoke.py`） |
+| `gridlock/server/static/` | スタジオシェル（`index.html`, `styles.css`）、`js/app.js`、`js/i18n.js`（EN/KO/JA/ZH 辞書） |
+| `packaging/` | デスクトップアプリのエントリポイント、PyInstaller スペック、アイコン生成器、リリース制約ファイル |
+| `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `serve` / `app`、終了コード 0/2/3/4/5 |
+| `gridlock/batch.py` | フォルダ一括：相対パス保持、skip/overwrite、パレットロック、ファイル別エラー分離 |
+| `gridlock/server/sheet.py` | マルチフレームシート：フレームインデックス、原子的パレットロックジョブ、倍率同期シート ZIP |
+| `scripts/eval_real.py` | Gate A3 観測ハーネス（`split=real`、観測専用） |
+| `gridlock/filename_safety.py` | ファイル名安全化：Windows 予約デバイス名・末尾の点/空白・パス要素の除去 |
+| `gridlock/server/progress.py` | % ローディングオーバーレイ用の Stage A ステップ別進捗（インメモリ） |
+| `gridlock/server/frames.py` | フレーム別状態（グリッド・パレット・マスク・params・A0 キャッシュ） |
+| `gridlock/server/compute.py` | 協調的キャンセルのジョブレジストリ（進捗・キャンセル・コミットロック） |
+| `gridlock/server/cache.py` | フレーム別ステージキャッシュキー（`source_hash` + `mask_version`） |
+| `gridlock/cancel.py` | キャンセル信号・1024px 高解像度 Snap の時間予算 |
+
+## 開発
+
+```bash
+python3 -m pytest tests/ -q
+python3 scripts/check_licenses.py
+python3 scripts/gate_a2_eval.py
+python3 scripts/perf_budget.py
+```
+
+実装中に判明したスペック補正は [`SPEC_AMENDMENTS.md`](SPEC_AMENDMENTS.md) に記録しています（A-01 … A-19）。
+
+### デスクトップアプリのビルド
+
+```bash
+pip install -e ".[web,app]" pyinstaller
+python packaging/make_icons.py
+pyinstaller packaging/gridlock.spec --noconfirm
+dist/GridLock/GridLock --smoke-test smoke.json    # ヘッドレス確認
+```
+
+`v*` タグをプッシュすると `.github/workflows/release.yml` がバージョン単一ソース検査 → テスト → ライセンス監査 → Windows/macOS ビルド → ビルド済みアプリのスモークテスト → zip と `SHA256SUMS.txt` を添付した GitHub Release を実行します。macOS arm64 zip は GitHub の `macos-15`（Apple Silicon）ランナーでベストエフォートでビルドします。
+
+## ロードマップとサポート
+
+- **v0.4.5 — Pixelize 縦横比 · 高解像度トースト統一 · スタジオ i18n** — Pixelize が元の縦横比を維持（長辺 = 目標、短辺は比例。16:9 → 64×36、正方形入力はビット同一）/ `E_HIGH_RES_SNAP` が初回アップロードと `+ フレーム追加` の **両方** で同じ専用トースト + ワンクリック Pixelize ボタンを表示（トーストは常に最前面）/ スタジオ EN · KO · JA · ZH — ヘッダー言語セレクター（即時反映・保存・自動判定）、`t(key, params)` プレースホルダー、139キー4言語パリティテスト / 4言語 README。
+- **v0.4.2 — プレビュー高速化 · UX 修正** — `E_HIGH_RES_SNAP` 専用案内 + ワンクリック Pixelize 再試行（保持した `File` は再試行・トースト閉じ・新アップロードで解放）/ 追加・切り替えたフレームに候補カード3枚・`bg`・時間を表示 / `自動に戻す` がグリッド入力欄を自動結果に同期 / フレーム別 A0 + A1 ステージキャッシュ（`source_hash` + `mask_version` キー）/ 新しいプレビューは同じフレームの進行中プレビューのみ先取りキャンセル / A4 トポロジーベクトル化（256px スプライト 1460 → ~295ms、ゴールデン 168件 0 diff）。
+- **v0.4.1 — ホットフィックス：フレーム分離 · キャンセル** — preview/palette/mask/export が要求した `frame_id` のフレーム状態を読み書き（フレーム別状態・undo/redo スタック・手動グリッド・モード）/ `+ フレーム追加` とフィルムストリップへのドロップは常に追加、`ファイルを開く` は新しいプロジェクト / 協調的キャンセル（`threading.Event`、`POST /jobs/{id}/cancel`、A0〜A4 と A1 探索ループ内で確認、コミットロック内で再確認）/ Snap 高解像度（`max(w,h)>1024`）A1 時間予算 6秒 — 1024 以下の経路は 1ビットも変わらない / Pixelize サイズスライダー最大値 `min(256, 元の長辺)`、Pixelize でグリッド適用時は Snap に自動切り替え。
+- **v0.4.0 — 実機バグ6件修正** — フィルムストリップのフレーム切替でキャンバス・候補・元画像を交換（シーケンスガード）/ 最前面の `%` ステップ別ローディングオーバーレイ・キャンセル / Pixelize 直行アップロード（`mode=pixelize`、Snap A1 を省略）・1024 超の案内 / Pixelize `target_size > 元のサイズ` をクランプ / 手動 W×H↔pitch 切替時に現在値を自動入力・小数入力 / Ctrl+V オーバーレイ即時表示・マルチフレーム追加、Ctrl+C で結果 PNG をクリップボードへ。
+- **v0.3.5 — 総点検 · ハードニング** — 入力境界（CLI `--pitch/--grid`、スタジオ手動グリッド）/ `batch` が自分の出力を再探索しない・シンボリックリンク安全・Windows 予約語・大文字小文字衝突 `~2` / サーバー同時ロックジョブ `409`・コミット直前キャンセル再確認・フレーム ID 検証・`scale` 厳格検証・ZIP 64MB 上限 / スタジオ UI ロック中の編集ロック・削除後のフィルムストリップ復帰・バナー更新 / ステージング・fd・RSS ストレステスト再検証。
+- **完了：** M0 ベースライン · M1 Stage A（Gate A1 100%、Gate A2 87.5%）· M2 ローカルサーバーセキュリティ + パフォーマンス予算 · M3 Stage B + エクスポーター · Desktop Studio (A-17) · v0.1.5 スタジオ安定化 · v0.2.0 単体 `.exe` / `.app` パッケージング + 自動リリースパイプライン (A-19) · v0.2.5 A1/A0 ベクトル化・条件付きノイズ除去・スタジオストレステスト · v0.3.0 グリッド直接入力、フォルダ一括 CLI、マルチフレームシートスタジオ + 原子的パレットロック、Gate A3 観測ハーネス · v0.3.5 総点検ハードニング · v0.4.0 実機バグ6件修正 · v0.4.1 フレーム分離 + 協調的キャンセル · v0.4.2 プレビューキャッシュ · 先取りキャンセル · A4 加速 · v0.4.5 Pixelize 縦横比 · 高解像度トースト統一 · スタジオ i18n.
+- **不採用（v0.3.0 Stretch）：** 2次微分境界補助信号 — `bilinear` は 0.5→0.75 に上がったが `bicubic` が 0.375→0.25 に下がったため「他カテゴリの低下なし」の規則により却下（キャリブレーション専用の実験）。
+- **予定：** ComfyUI カスタムノード。
+
+*気になったら Star か sponsor を押してください。*

@@ -61,6 +61,10 @@
     pendingFile: null,
     pendingName: null,
     pendingToast: null,
+    // v0.4.5: held files for the "+ Add frame" E_HIGH_RES_SNAP → Pixelize retry
+    pendingAddFiles: null,
+    pendingAddNames: null,
+    lang: "en",
   };
 
   function newJobId() {
@@ -71,11 +75,73 @@
   // read-only view of the studio state for headless E2E checks
   window.__gl = state;
 
+  // ---- v0.4.5: i18n (EN / KO / JA / ZH, see js/i18n.js) -------------------
+  const I18N = window.GL_I18N;
+  const LANG_KEY = "gl_lang";
+  function initialLang() {
+    let saved = null;
+    try { saved = localStorage.getItem(LANG_KEY); } catch (e) { /* ignore */ }
+    if (saved && I18N.DICTS[saved]) return saved;
+    const nav = (navigator.languages && navigator.languages[0]) || navigator.language || "en";
+    return I18N.detectLang(nav);
+  }
+  state.lang = initialLang();
+  function t(key, params) {
+    const d = I18N.DICTS[state.lang] || I18N.DICTS.en;
+    let str = d[key];
+    if (str === undefined) str = I18N.DICTS.en[key];
+    if (str === undefined) return key;
+    return I18N.format(str, params);
+  }
+  function errText(j, status) {
+    const code = (j && j.error_code) || "";
+    if (code && I18N.DICTS.en["err." + code] !== undefined) return t("err." + code);
+    return (j && j.message) || (status !== undefined && status !== null ? String(status) : "error");
+  }
+  function stepLabel(step) {
+    return I18N.DICTS.en["step." + step] !== undefined ? t("step." + step) : step;
+  }
+  function applyStaticI18n() {
+    document.documentElement.lang = state.lang;
+    document.querySelectorAll("[data-i18n]").forEach(function (el) {
+      el.textContent = t(el.getAttribute("data-i18n"));
+    });
+    document.querySelectorAll("[data-i18n-title]").forEach(function (el) {
+      el.title = t(el.getAttribute("data-i18n-title"));
+    });
+    document.querySelectorAll("[data-i18n-aria]").forEach(function (el) {
+      el.setAttribute("aria-label", t(el.getAttribute("data-i18n-aria")));
+    });
+    const sel = $("lang-select");
+    if (sel) sel.value = state.lang;
+    const stg = $("stage");
+    if (stg) stg.setAttribute("data-dropmsg", t("drop.replace"));
+  }
+  // v0.4.5: the overlay stores its step key so a language switch re-labels it
+  let loadStepSpec = null;
+  function setLang(lang) {
+    if (!I18N.DICTS[lang]) return;
+    state.lang = lang;
+    try { localStorage.setItem(LANG_KEY, lang); } catch (e) { /* ignore */ }
+    applyStaticI18n();
+    if (loadStepSpec) {
+      const el = $("load-step");
+      if (el) el.textContent = stepLabel(loadStepSpec);
+    }
+    if (state.result) { updateStatusBadge(); renderCandidates(); renderPalette(); renderInfo(); }
+    else setBadge(t("badge.idle"), "muted");
+    updateManualUi();
+    updateTargetSizeMax();
+    renderFilmstrip();
+  }
+
   let toastTimer = null;
   // v0.4.2: release the held File as soon as the toast goes away
   function clearPendingFile() {
     state.pendingFile = null;
     state.pendingName = null;
+    state.pendingAddFiles = null;
+    state.pendingAddNames = null;
   }
   function hideToast() {
     const el = $("toast");
@@ -121,15 +187,16 @@
   }
 
   // ---- v0.4.0: top-level % loading overlay (direct child of #stage) -------
-  function showLoadOverlay(label) {
+  function showLoadOverlay(labelKey) {
     const el = $("load-overlay");
     if (!el) return;
     el.hidden = false;
-    updateLoadOverlay(label || "준비 중…", 0);
+    updateLoadOverlay(labelKey || "load.preparing", 0);
   }
-  function updateLoadOverlay(step, pct) {
+  function updateLoadOverlay(stepKey, pct) {
     const st = $("load-step"), pc = $("load-pct"), bar = $("load-bar-fill");
-    if (st && step) st.textContent = step;
+    loadStepSpec = stepKey || null;
+    if (st && stepKey) st.textContent = stepLabel(stepKey);
     if (pc) pc.textContent = Math.round(pct || 0) + "%";
     if (bar) bar.style.width = Math.max(0, Math.min(100, pct || 0)) + "%";
   }
@@ -149,7 +216,7 @@
         const j = await r.json();
         if (!state.loadJob) return;
         if (j.active || j.step === "done") {
-          updateLoadOverlay(j.label || "처리 중…", j.pct || 0);
+          updateLoadOverlay(stepLabel(j.step) === j.step ? "load.preparing" : j.step, j.pct || 0);
         }
       } catch (e) { /* ignore */ }
     }, 140);
@@ -159,7 +226,7 @@
   function beginLoadJob(kind) {
     const ctrl = new AbortController();
     state.loadJob = { kind: kind, ctrl: ctrl, cancelled: false, jobId: newJobId() };
-    showLoadOverlay("준비 중…");
+    showLoadOverlay("load.preparing");
     startLoadPoll();
     return state.loadJob;
   }
@@ -177,8 +244,8 @@
     try { j.ctrl.abort(); } catch (e) { /* ignore */ }
     cancelServerJob(j.jobId);
     hideLoadOverlay();
-    toast("작업을 취소했어요");
-    setBadge("취소됨", "muted");
+    toast(t("toast.cancelled"));
+    setBadge(t("badge.cancelled"), "muted");
   }
 
   function setBadge(text, cls) {
@@ -274,11 +341,11 @@
   function updateStatusBadge() {
     if (!state.result) return;
     const g = state.result.grid;
-    let txt = state.cols + "×" + state.rows +
-      " · pitch " + Number(g.pitch_x).toFixed(2) +
-      " · 투명 " + Math.round((state.result.idx0_ratio || 0) * 100) + "%";
+    let txt = t("badge.statusFmt", {cols: state.cols, rows: state.rows,
+      pitch: Number(g.pitch_x).toFixed(2),
+      pct: Math.round((state.result.idx0_ratio || 0) * 100)});
     if (state.ambiguous) {
-      txt += " · Ambiguous — 후보 선택 필요";
+      txt += t("badge.ambiguousTag");
       setBadge(txt, "warn");
     } else {
       setBadge(txt, "ok");
@@ -290,13 +357,13 @@
     const st = $("manual-status"), auto = $("manual-auto");
     if (!st) return;
     if (state.manual && state.manual.kind === "grid") {
-      st.textContent = "직접 입력 " + state.manual.cols + "×" + state.manual.rows;
+      st.textContent = t("manual.statusGrid", {cols: state.manual.cols, rows: state.manual.rows});
       if (auto) auto.disabled = false;
     } else if (state.manual && state.manual.kind === "pitch") {
-      st.textContent = "직접 입력 pitch " + state.manual.pitch_x + " / " + state.manual.pitch_y;
+      st.textContent = t("manual.statusPitch", {px: state.manual.pitch_x, py: state.manual.pitch_y});
       if (auto) auto.disabled = false;
     } else {
-      st.textContent = "자동 모드";
+      st.textContent = t("manual.statusAuto");
       if (auto) auto.disabled = true;
     }
   }
@@ -460,17 +527,17 @@
     el.innerHTML = "";
     const total = state.palette.length + 1;
     const pc = $("pal-count");
-    if (pc) pc.textContent = total + "색";
+    if (pc) pc.textContent = t("palette.count", {n: total});
     // index 0 = transparent
-    const t = document.createElement("div");
-    t.className = "swatch transparent";
-    t.title = "0 · 투명";
-    el.appendChild(t);
+    const tsw = document.createElement("div");
+    tsw.className = "swatch transparent";
+    tsw.title = t("palette.transparent");
+    el.appendChild(tsw);
     state.palette.forEach(function (hex, i) {
       const d = document.createElement("div");
       d.className = "swatch";
       d.style.background = hex;
-      d.title = (i + 1) + " · " + hex + " (클릭해 변경)";
+      d.title = t("palette.swatchTitle", {n: i + 1, hex: hex});
       d.addEventListener("click", function () { pickColour(i, hex); });
       el.appendChild(d);
     });
@@ -506,7 +573,7 @@
         body: JSON.stringify({ palette_hex: state.palette, frame_id: state.activeFid }),
       });
       if (r.ok) { parseRevision(r); state.paletteEdited = true; }
-      else if (r.status === 409) { const j = await r.json(); state.revision = j.revision; toast("리비전이 바뀌었어요 — 다시 시도해주세요", true); }
+      else if (r.status === 409) { const j = await r.json(); state.revision = j.revision; toast(t("toast.revisionConflict"), true); }
     } catch (e) { /* offline is fine for local edits */ }
   }
 
@@ -516,7 +583,10 @@
     if (!el) return;
     el.innerHTML = "";
     if (!state.candidates.length) {
-      el.innerHTML = '<p class="hint">이미지를 업로드하면 상위 후보 3개가 보입니다.</p>';
+      const hp = document.createElement("p");
+      hp.className = "hint";
+      hp.textContent = t("cand.hint");
+      el.appendChild(hp);
       return;
     }
     state.candidates.forEach(function (c, i) {
@@ -524,14 +594,14 @@
       d.className = "cand" + (i === state.selectedCandidate ? " active" : "");
       const img = document.createElement("img");
       img.width = 54; img.height = 54;
-      img.alt = "후보 " + (i + 1);
+      img.alt = t("cand.alt", {n: i + 1});
       img.src = "data:image/png;base64," + c.thumb_b64;
       img.style.imageRendering = "pixelated";
       img.style.background = "#0d0f12";
       d.appendChild(img);
       const meta = document.createElement("div");
       meta.className = "meta";
-      const rec = (i === 0 || (state.ambiguous && i === 0)) ? '<span class="rec">추천</span>' : "";
+      const rec = (i === 0 || (state.ambiguous && i === 0)) ? '<span class="rec">' + t("cand.recommended") + '</span>' : "";
       meta.innerHTML = "<b>" + c.cols + "×" + c.rows + "</b> · " + Number(c.pitch_x).toFixed(2) + rec +
         "<br>score " + Number(c.score || 0).toFixed(3);
       d.appendChild(meta);
@@ -604,12 +674,12 @@
         /* cancelled by the user */
       } else {
         const j = await r.json().catch(function () { return {}; });
-        toast("프리뷰 실패: " + (j.message || j.error_code || r.status), true);
+        toast(t("toast.previewFail", {msg: errText(j, r.status)}), true);
         if (j.error_code === "E_BAD_GRID_OVERRIDE") { state.manual = null; updateManualUi(); updateBanner(); }
       }
     } catch (e) {
       if (e && e.name === "AbortError") return null;
-      toast("프리뷰 오류", true);
+      toast(t("toast.previewError"), true);
       return null;
     } finally {
       setLoading(false);
@@ -680,22 +750,64 @@
     uploadBlob(f, name);
   }
 
+  // v0.4.5: the E_HIGH_RES_SNAP toast is shared by the first upload
+  // (POST /image → mode=pixelize retry) and "+ Add frame" (POST /frames →
+  // pixelize upload of the held files).  The held File references are cleared
+  // when the retry starts/finishes, the toast closes, or another upload starts.
+  function isHighResSnap(j, r) {
+    return !!(j && (j.error_code === "E_HIGH_RES_SNAP" ||
+      (r && r.status === 400 && /snap_a1_budget_exceeded/.test(j.message || ""))));
+  }
+  function namesOf(files) {
+    return files.map(function (f) { return (f && f.name) || "frame.png"; });
+  }
+  function releasePendingAdd() {
+    state.pendingAddFiles = null;
+    state.pendingAddNames = null;
+  }
+  function showHighResSnapToast(payload, nameOrNames, actionKey, isAdd) {
+    if (isAdd) {
+      state.pendingAddFiles = payload;
+      state.pendingAddNames = nameOrNames;
+      state.pendingFile = null; state.pendingName = null;
+    } else {
+      state.pendingFile = payload;
+      state.pendingName = nameOrNames;
+      releasePendingAdd();
+    }
+    toast(t("toast.highResSnap"), false,
+          { actionLabel: t(actionKey), onAction: isAdd ? pixelizePendingAdd : pixelizePending,
+            holdsFile: true, sticky: true });
+    setBadge(t("badge.snapTimeout"), "warn");
+  }
+  // v0.4.5: one-click Pixelize retry for "+ Add frame" (POST /frames with
+  // mode=pixelize&target_size=...): the held files are re-sent as frames and
+  // each frame is pixelized with the current Pixelize target size.
+  function pixelizePendingAdd() {
+    const files = state.pendingAddFiles || [];
+    releasePendingAdd();
+    if (!files.length) return;
+    state.uploading = false;
+    setModeUi("pixelize");
+    addSheetFiles(files, true);
+  }
+
   async function uploadBlob(blob, filename) {
     if (state.uploading) return;
-    if (state.lockBusy) { toast("팔레트 락이 끝날 때까지 기다려 주세요", true); return; }
+    if (state.lockBusy) { toast(t("film.busy"), true); return; }
     clearPendingFile();                 // v0.4.2: a new upload drops the held File
     hideToast();                        // and the stale Pixelize button goes with it
     state.uploading = true;
     if (!state.pid) await ensureProject();
-    if (!state.pid) { state.uploading = false; toast("프로젝트를 만들지 못했어요", true); return; }
+    if (!state.pid) { state.uploading = false; toast(t("toast.projectFail"), true); return; }
     const fd = new FormData();
     fd.append("file", blob, filename || "upload.png");
     resetImageState();
     state.rows = 0; state.cols = 0;
-    setBadge("분석 중…", "");
+    setBadge(t("badge.analyzing"), "");
     setLoading(true);
     const job = beginLoadJob("upload");
-    updateLoadOverlay("업로드", 5);
+    updateLoadOverlay("step.upload", 5);
     // v0.4.0: pixelize mode skips the heavy Snap A1 entirely on the server
     // v0.4.1: job_id lets the overlay cancel stop the server-side compute
     let q = "&job_id=" + job.jobId;
@@ -707,18 +819,14 @@
         { method: "POST", body: fd, signal: job.ctrl.signal });
       if (!r.ok) {
         const j = await r.json().catch(function () { return {}; });
-        if (j.error_code === "E_HIGH_RES_SNAP" || (r.status === 400 && /snap_a1_budget_exceeded/.test(j.message || ""))) {
+        if (isHighResSnap(j, r)) {
           // v0.4.2: dedicated guidance + one-click Pixelize (holds the File until
           // the toast closes, a retry runs, or another upload starts)
-          state.pendingFile = blob;
-          state.pendingName = filename || "upload.png";
-          toast(j.message || "고해상도 이미지는 Snap 분석 시간(6초)을 넘겼어요. Pixelize 모드로 바로 변환해 보세요.",
-                false, { actionLabel: "Pixelize로 바로 열기", onAction: pixelizePending, holdsFile: true, sticky: true });
-          setBadge("Snap 시간 초과", "warn");
+          showHighResSnapToast(blob, filename || "upload.png", "toast.pixelizeOpen", false);
           return;
         }
-        toast("업로드 실패: " + (j.message || j.error_code || r.status), true);
-        setBadge("업로드 실패", "warn");
+        toast(t("toast.uploadFail", {msg: errText(j, r.status)}), true);
+        setBadge(t("badge.uploadFailed"), "warn");
         return;
       }
       clearPendingFile();                  // v0.4.2: retry/upload finished
@@ -741,18 +849,18 @@
       await loadSheet();
       updateTargetSizeMax();
       fitZoom();
-      if (state.mode === "pixelize") updateLoadOverlay("완료", 100);
+      if (state.mode === "pixelize") updateLoadOverlay("step.done", 100);
       // v0.4.0: a big non-pixel-art illustration in Snap mode is slow — say so
       const im = payload.image || {};
       if (state.mode === "snap" && Math.max(im.w || 0, im.h || 0) > 1024) {
-        toast("고해상도 일러스트는 Pixelize 모드가 훨씬 빠릅니다");
+        toast(t("toast.highResHint"));
       }
       // snap: a mode switch re-previews; pixelize already ran in the upload
       if (state.mode !== "snap" && state.mode !== "pixelize") requestPreview();
     } catch (e) {
       if (e && e.name === "AbortError") return;
-      toast("업로드 오류: " + e.message, true);
-      setBadge("업로드 오류", "warn");
+      toast(t("toast.uploadError", {msg: e.message}), true);
+      setBadge(t("badge.uploadError"), "warn");
     } finally {
       setLoading(false);
       state.uploading = false;
@@ -802,7 +910,7 @@
     const multi = state.sheetFrames.length >= 2;
     const busy = !!state.lockBusy;
     const wrap = $("filmstrip-wrap");
-    if (wrap) wrap.hidden = state.sheetFrames.length === 0;   // v0.4.1: + 프레임 추가 always reachable once a frame exists
+    if (wrap) wrap.hidden = state.sheetFrames.length === 0;   // v0.4.1: add-frame always reachable once a frame exists
     el.hidden = !multi;
     const btn = $("btn-sheet-zip");
     if (btn) btn.disabled = !multi || busy;
@@ -827,7 +935,7 @@
       const del = document.createElement("button");
       del.className = "fdel";
       del.textContent = "✕";
-      del.title = "프레임 삭제";
+      del.title = t("film.deleteTitle");
       if (f.fid === "0" || busy) { del.disabled = true; del.style.opacity = "0.25"; }
       del.addEventListener("click", function (ev) { ev.stopPropagation(); deleteSheetFrame(f.fid); });
       d.appendChild(n); d.appendChild(img); d.appendChild(nm); d.appendChild(del);
@@ -873,7 +981,7 @@
     }
     const v = inp ? parseInt(inp.value, 10) : state.targetSize;
     state.targetSize = v;
-    if (val) val.textContent = srcMax ? (v + " / 최대 " + m + "px") : String(v);
+    if (val) val.textContent = srcMax ? t("pixelize.value", {v: v, max: m}) : String(v);
   }
 
   function syncManualInputs() {
@@ -940,7 +1048,7 @@
 
   async function selectSheetFrame(fid) {
     if (!state.pid || fid === state.activeFid) return;
-    if (state.lockBusy) { toast("팔레트 락이 끝날 때까지 기다려 주세요"); return; }
+    if (state.lockBusy) { toast(t("film.busy")); return; }
     snapshotFrameUi();                      // v0.4.1: keep this frame's undo/palette/mode
     // v0.4.0: sequence guard — a late answer for an older click must not win
     const seq = ++state.frameSeq;
@@ -950,7 +1058,7 @@
       const r = await fetch("/api/projects/" + state.pid + "/sheet/frames/" + encodeURIComponent(fid),
         { credentials: "same-origin" });
       if (seq !== state.frameSeq) return;
-      if (!r.ok) { toast("프레임을 열지 못했어요", true); return; }
+      if (!r.ok) { toast(t("toast.frameOpenFail"), true); return; }
       const j = await r.json();
       if (seq !== state.frameSeq) return;
       state.activeFid = fid;
@@ -975,12 +1083,12 @@
       fitZoom();
       draw();
       updateBanner();
-    } catch (e) { toast("프레임 전환 오류", true); }
+    } catch (e) { toast(t("toast.frameSwitchError"), true); }
   }
 
   async function deleteSheetFrame(fid) {
     if (!state.pid || fid === "0") return;
-    if (state.lockBusy) { toast("팔레트 락이 끝날 때까지 기다려 주세요"); return; }
+    if (state.lockBusy) { toast(t("film.busy")); return; }
     try {
       const r = await sheetApi("/sheet/frames/" + encodeURIComponent(fid), {
         method: "DELETE",
@@ -988,7 +1096,7 @@
       });
       if (!r.ok) {
         const j = await r.json().catch(function () { return {}; });
-        toast("프레임 삭제 실패: " + (j.error_code || r.status), true);
+        toast(t("toast.frameDeleteFail", {msg: errText(j, r.status)}), true);
         return;
       }
       const j = await r.json();
@@ -1001,26 +1109,40 @@
       } else {
         renderFilmstrip();
       }
-    } catch (e) { toast("프레임 삭제 오류", true); }
+    } catch (e) { toast(t("toast.frameDeleteError"), true); }
   }
 
-  async function addSheetFiles(files) {
+  async function addSheetFiles(files, pixelize) {
     if (!state.pid || !files || !files.length) return;
-    if (state.lockBusy) { toast("팔레트 락이 끝날 때까지 기다려 주세요", true); return; }
+    if (state.lockBusy) { toast(t("film.busy"), true); return; }
     clearPendingFile();                 // v0.4.2: another upload drops the held File
+    state.pendingAddFiles = null; state.pendingAddNames = null;
     snapshotFrameUi();                    // v0.4.1: keep the current frame's edits
     const jb = beginLoadJob("frames");
-    updateLoadOverlay("프레임 추가", 20);
+    updateLoadOverlay("step.frames", 20);
     const fd = new FormData();
     for (let i = 0; i < files.length; i++) fd.append("files", files[i], files[i].name || ("frame" + i + ".png"));
     setLoading(true);
+    let addQ = "?job_id=" + encodeURIComponent(jb.jobId);
+    if (pixelize || state.mode === "pixelize") {
+      addQ += "&mode=pixelize&target_size=" + state.targetSize;
+    }
     try {
-      const r = await sheetApi("/sheet/frames?job_id=" + encodeURIComponent(jb.jobId), {
+      const r = await sheetApi("/sheet/frames" + addQ, {
         method: "POST", body: fd, headers: { "if-match": '"' + state.revision + '"' },
       });
       if (!r.ok) {
         const j = await r.json().catch(function () { return {}; });
-        toast("프레임 추가 실패: " + (j.message || r.status), true);
+        if (isHighResSnap(j, r)) {
+          // v0.4.5: the same dedicated guidance + one-click Pixelize button as
+          // a first upload (the held files retry through POST /frames in pixelize)
+          showHighResSnapToast(files, namesOf(files), "toast.pixelizeAdd", true);
+          return;
+        }
+        if (j.error_code === "E_CANCELLED") {
+          return;
+        }
+        toast(t("toast.frameFail", {msg: errText(j, r.status)}), true);
         return;
       }
       const j = await r.json();
@@ -1033,22 +1155,22 @@
         const newFid = added[added.length - 1].fid;
         const idx = state.sheetFrames.findIndex(function (f) { return f.fid === newFid; });
         toast(added.length === 1
-          ? "프레임 " + (idx + 1) + "(으)로 추가했어요"
-          : added.length + "개 프레임을 추가했어요");
+          ? t("toast.frameAddedOne", {n: idx + 1})
+          : t("toast.framesAdded", {n: added.length}));
         state.activeFid = "";               // force selectSheetFrame to load it
         await selectSheetFrame(newFid);
       } else {
-        toast(files.length + "개 프레임을 추가했어요");
+        toast(t("toast.framesAdded", {n: files.length}));
       }
     } catch (e) {
       if (e && e.name === "AbortError") return;
-      toast("프레임 추가 오류", true);
+      toast(t("toast.frameAddError"), true);
     } finally { setLoading(false); hideLoadOverlay(); }
   }
 
   async function doSheetExport() {
     if (!state.pid || !state.result) return;
-    if (state.lockBusy) { toast("팔레트 락이 끝날 때까지 기다려 주세요", true); return; }
+    if (state.lockBusy) { toast(t("film.busy"), true); return; }
     const scaleSel = $("export-scale");
     const scale = scaleSel ? scaleSel.value : "1";
     try {
@@ -1057,7 +1179,7 @@
       });
       if (!r.ok) {
         const j = await r.json().catch(function () { return {}; });
-        toast("시트 내보내기 실패: " + (j.message || r.status), true);
+        toast(t("toast.sheetExportFail", {msg: errText(j, r.status)}), true);
         return;
       }
       const blob = await r.blob();
@@ -1068,8 +1190,8 @@
       if (typeof bridge === "function") {
         const b64 = await blobToB64(blob);
         const res = await bridge(name, b64);
-        if (res && res.status === "saved") toast("저장됨: " + (res.path || name));
-        else if (res && res.status !== "cancelled") toast("시트 내보내기 실패", true);
+        if (res && res.status === "saved") toast(t("toast.saved", {path: res.path || name}));
+        else if (res && res.status !== "cancelled") toast(t("toast.sheetExportFail", {msg: "error"}), true);
         return;
       }
       const a = document.createElement("a");
@@ -1078,8 +1200,8 @@
       document.body.appendChild(a);
       a.click();
       setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
-      toast("내보냄: " + name);
-    } catch (e) { toast("시트 내보내기 오류", true); }
+      toast(t("toast.exported", {name: name}));
+    } catch (e) { toast(t("toast.sheetExportError"), true); }
   }
 
   function setLockProgress(done, total, label) {
@@ -1088,7 +1210,7 @@
     box.hidden = false;
     const pct = total ? Math.round((done / total) * 100) : 0;
     if (fill) fill.style.width = pct + "%";
-    if (lb) lb.textContent = label || ("적용 중 " + done + " / " + total);
+    if (lb) lb.textContent = label || t("palette.lockProgress", {cur: done, total: total});
   }
   function hideLockProgress() {
     const box = $("lock-progress");
@@ -1106,7 +1228,7 @@
       });
       if (!r.ok) {
         const j = await r.json().catch(function () { return {}; });
-        toast("팔레트 락 실패: " + (j.error_code || j.message || r.status), true);
+        toast(t("toast.lockFail", {msg: errText(j, r.status)}), true);
         return;
       }
       const j = await r.json();
@@ -1117,7 +1239,7 @@
       renderFilmstrip();
       setLockProgress(0, j.total || state.sheetFrames.length);
       pollSheetLock();
-    } catch (e) { toast("팔레트 락 오류", true); }
+    } catch (e) { toast(t("toast.lockError"), true); }
   }
 
   async function pollSheetLock() {
@@ -1135,17 +1257,17 @@
       state.lockJobId = null;
       state.lockBusy = false;
       if (j.status === "done") {
-        setLockProgress(j.total || 0, j.total || 0, "팔레트 락 완료");
-        toast("모든 프레임에 팔레트를 적용했어요");
+        setLockProgress(j.total || 0, j.total || 0, t("palette.lockDone"));
+        toast(t("toast.lockApplied"));
         state.undo = []; state.redo = [];  // old palettes would undo the lock
         await loadSheet();
         await reloadActiveFrame();
         $("lock-progress").hidden = true;
       } else if (j.status === "cancelled") {
-        toast("팔레트 락을 취소했어요 — 변경 없음");
+        toast(t("toast.lockCancelled"));
         hideLockProgress();
       } else {
-        toast("팔레트 락 실패: " + (j.error || j.error_frame || "error"), true);
+        toast(t("toast.lockFail", {msg: j.error || j.error_frame || "error"}), true);
         hideLockProgress();
       }
       renderFilmstrip();
@@ -1188,7 +1310,7 @@
       });
       if (!r.ok) {
         const j = await r.json().catch(function () { return {}; });
-        toast("내보내기 실패: " + (j.message || r.status), true);
+        toast(t("toast.exportFail", {msg: errText(j, r.status)}), true);
         return;
       }
       const blob = await r.blob();
@@ -1201,11 +1323,11 @@
         const b64 = await blobToB64(blob);
         const res = await bridge(name, b64);
         if (res && res.status === "saved") {
-          toast("저장됨: " + (res.path || name));
+          toast(t("toast.saved", {path: res.path || name}));
         } else if (res && res.status === "cancelled") {
           /* user cancelled: stay quiet */
         } else {
-          toast("내보내기 실패: " + ((res && (res.message || res.code)) || "unknown"), true);
+          toast(t("toast.exportFail", {msg: (res && (res.message || res.code)) || "unknown"}), true);
         }
         return;
       }
@@ -1215,9 +1337,9 @@
       document.body.appendChild(a);
       a.click();
       setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
-      toast("내보냄: " + name);
+      toast(t("toast.exported", {name: name}));
     } catch (e) {
-      toast("내보내기 오류", true);
+      toast(t("toast.exportError"), true);
     }
   }
 
@@ -1246,22 +1368,22 @@
         method: "POST",
         headers: { "if-match": '"' + state.revision + '"' },
       });
-      if (!r.ok) { toast("복사 실패: 결과를 만들지 못했어요", true); return; }
+      if (!r.ok) { toast(t("toast.copyFailNoResult"), true); return; }
       const blob = await r.blob();
       if (navigator.clipboard && window.ClipboardItem) {
         await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-        toast("결과 PNG를 클립보드에 복사했어요");
+        toast(t("toast.copied"));
         return;
       }
       // pywebview / older browser fallback: hand the bytes to the host
       const bridge = window.pywebview && window.pywebview.api && window.pywebview.api.copy_png;
       if (typeof bridge === "function") {
         const res = await bridge(await blobToB64(blob));
-        if (res && res.status === "ok") { toast("결과 PNG를 클립보드에 복사했어요"); return; }
+        if (res && res.status === "ok") { toast(t("toast.copied")); return; }
       }
-      toast("이 환경에서는 클립보드 복사를 지원하지 않아요", true);
+      toast(t("toast.clipboardUnsupported"), true);
     } catch (e) {
-      toast("클립보드 복사 실패", true);
+      toast(t("toast.clipboardError"), true);
     }
   }
 
@@ -1271,17 +1393,17 @@
     if (!el || !state.result) return;
     const g = state.result.grid;
     const rows = [
-      ["해상도", state.cols + " × " + state.rows],
+      [t("info.resolution"), state.cols + " × " + state.rows],
       ["pitch", Number(g.pitch_x).toFixed(3) + " / " + Number(g.pitch_y).toFixed(3)],
       ["phase", Number(g.phase_x).toFixed(2) + " / " + Number(g.phase_y).toFixed(2)],
       ["bg", state.result.bg_mode || "—"],
-      ["팔레트", (state.result.palette_size || state.palette.length) + "색"],
-      ["투명(idx0)", Math.round((state.result.idx0_ratio || 0) * 100) + "%"],
-      ["topology", (state.result.topology_fixes || 0) + "건"],
+      [t("info.palette"), t("palette.count", {n: state.result.palette_size || state.palette.length})],
+      [t("info.transparent"), Math.round((state.result.idx0_ratio || 0) * 100) + "%"],
+      ["topology", t("info.topologyCount", {n: state.result.topology_fixes || 0})],
     ];
-    const t = state.result.timings_ms || {};
-    const total = Object.keys(t).reduce(function (a, k) { return a + (t[k] || 0); }, 0);
-    rows.push(["시간", Math.round(total) + " ms"]);
+    const tms = state.result.timings_ms || {};
+    const total = Object.keys(tms).reduce(function (a, k) { return a + (tms[k] || 0); }, 0);
+    rows.push([t("info.time"), Math.round(total) + " ms"]);
     el.innerHTML = "";
     rows.forEach(function (r) {
       const dt = document.createElement("dt"); dt.textContent = r[0];
@@ -1315,7 +1437,7 @@
     const addBtn = $("btn-add-frame"), frameInput = $("frame-input"), fsw = $("filmstrip-wrap");
     if (addBtn && frameInput) {
       addBtn.addEventListener("click", function () {
-        if (state.lockBusy) { toast("팔레트 락이 끝날 때까지 기다려 주세요", true); return; }
+        if (state.lockBusy) { toast(t("film.busy"), true); return; }
         frameInput.click();
       });
       frameInput.addEventListener("change", function (e) {
@@ -1367,7 +1489,7 @@
       state.pid = null; state.result = null; state.frameStates = {};
       state.sheetFrames = []; state.activeFid = "0";
       const ok = await ensureProject();
-      if (!ok) { toast("프로젝트를 만들지 못했어요", true); return; }
+      if (!ok) { toast(t("toast.projectFail"), true); return; }
       await uploadBlob(fl[0], fl[0].name);
       if (fl.length > 1) await addSheetFiles(fl.slice(1));
     }
@@ -1391,7 +1513,7 @@
         if (items[i].type.indexOf("image") === 0) {
           const f = items[i].getAsFile();
           if (f) {
-            showLoadOverlay("업로드");   // immediate feedback before any await
+            showLoadOverlay("step.upload");   // immediate feedback before any await
             if (state.result && state.sheetFrames.length >= 2) addSheetFiles([f]);
             else uploadBlob(f, "clipboard.png");
           }
@@ -1513,19 +1635,19 @@
       if (kind === "grid") {
         const a = parseInt($("manual-a").value, 10);
         const b = parseInt($("manual-b").value, 10);
-        if (!(a >= 1) || !(b >= 1)) { toast("1 이상의 숫자를 입력해 주세요", true); return; }
-        if (a > 1024 || b > 1024) { toast("1~1024 사이의 숫자를 입력해 주세요", true); return; }
+        if (!(a >= 1) || !(b >= 1)) { toast(t("manual.errGridMin"), true); return; }
+        if (a > 1024 || b > 1024) { toast(t("manual.errGridRange"), true); return; }
         state.manual = { kind: "grid", cols: a, rows: b };
       } else {
         const pa = parseFloat($("manual-a").value), pb = parseFloat($("manual-b").value);
-        if (!(pa >= 1) || !(pb >= 1)) { toast("pitch는 1 이상의 숫자여야 해요", true); return; }
-        if (!isFinite(pa) || !isFinite(pb) || pa > 1024 || pb > 1024) { toast("pitch는 1~1024 사이여야 해요", true); return; }
+        if (!(pa >= 1) || !(pb >= 1)) { toast(t("manual.errPitchMin"), true); return; }
+        if (!isFinite(pa) || !isFinite(pb) || pa > 1024 || pb > 1024) { toast(t("manual.errPitchRange"), true); return; }
         state.manual = { kind: "pitch", pitch_x: pa, pitch_y: pb };
       }
       // v0.4.1: a manual grid only exists in Snap mode — switch back automatically
       if (state.mode === "pixelize") {
         setModeUi("snap");
-        toast("격자 직접 입력은 Snap 모드에서 적용돼요 — Snap으로 전환했어요");
+        toast(t("manual.switchedToSnap"));
       }
       updateManualUi(); updateBanner();
       await requestPreview();
@@ -1557,6 +1679,13 @@
     $("sheet-lock").addEventListener("click", startSheetLock);
     $("lock-cancel").addEventListener("click", cancelSheetLock);
 
+    // v0.4.5: language selector — applies at once without reload, saved
+    const langSel = $("lang-select");
+    if (langSel) {
+      langSel.value = state.lang;
+      langSel.addEventListener("change", function (e) { setLang(e.target.value); });
+    }
+
     // exports
     $("btn-copy-png").addEventListener("click", copyResultPng);
     $("load-cancel").addEventListener("click", cancelLoadJob);
@@ -1568,7 +1697,7 @@
     $("mask-toggle").addEventListener("click", function () {
       state.maskOn = !state.maskOn;
       $("mask-toggle").classList.toggle("primary", state.maskOn);
-      toast(state.maskOn ? "보호 마스크 브러시 ON — 셀을 클릭하세요" : "보호 마스크 브러시 OFF");
+      toast(t(state.maskOn ? "toast.maskOn" : "toast.maskOff"));
     });
     $("undo-btn").addEventListener("click", undoPalette);
     $("redo-btn").addEventListener("click", redoPalette);
@@ -1627,9 +1756,10 @@
 
   // ---- boot -------------------------------------------------------------
   async function main() {
+    applyStaticI18n();
     bind();
     const ok = await exchange();
-    if (!ok) { toast("세션이 없어요 — 다시 열어주세요", true); return; }
+    if (!ok) { toast(t("toast.sessionNone"), true); return; }
     await ensureProject();
     // restore a previous upload in this project (if any)
     try {
@@ -1647,7 +1777,7 @@
         }
       }
     } catch (e) { /* fresh project */ }
-    setBadge("이미지를 열어주세요", "");
+    setBadge(t("badge.idle"), "");
   }
 
   if (document.readyState === "loading") {

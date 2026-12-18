@@ -11,14 +11,14 @@
   <header class="toolbar">
     <div class="brand"><span class="logo">◧</span><h1>GridLock</h1><span class="tag">Studio</span></div>
     <div class="tb-group">
-      <button id="btn-open" class="primary">파일 열기</button>
+      <button id="btn-open" class="primary" data-i18n="app.open">파일 열기</button>
       <input id="file-input" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
     </div>
     <div class="tb-group seg-group" id="mode-group">
       <button class="seg active" data-mode="snap">Snap</button>
       <button class="seg" data-mode="pixelize">Pixelize</button>
     </div>
-    <label class="tb-field">팔레트
+    <label class="tb-field"><span data-i18n="app.palette">팔레트</span>
       <select id="palette-size">
         <option value="auto" selected>Auto</option>
         <option value="8">8</option>
@@ -26,16 +26,25 @@
         <option value="32">32</option>
       </select>
     </label>
-    <label class="tb-field">아웃라인
+    <label class="tb-field"><span data-i18n="app.outline">아웃라인</span>
       <select id="outline">
         <option value="none" selected>None</option>
         <option value="auto">Auto</option>
       </select>
     </label>
-    <div id="status-badge" class="badge muted">이미지를 열어주세요</div>
+    <div id="status-badge" class="badge muted" data-i18n="badge.idle">이미지를 열어주세요</div>
     <div class="tb-spacer"></div>
-    <label class="tb-field" title="공유·미리보기용 확대 (1×는 게임 엔진용 Indexed PNG 그대로)">
-      배율
+    <label class="tb-field lang-field" title="Language / 언어 / 言語 / 语言">
+      <span class="sr-only" data-i18n="app.lang">언어</span>
+      <select id="lang-select" aria-label="Language">
+        <option value="en">English</option>
+        <option value="ko">한국어</option>
+        <option value="ja">日本語</option>
+        <option value="zh">简体中文</option>
+      </select>
+    </label>
+    <label class="tb-field" title="공유·미리보기용 확대 (1×는 게임 엔진용 Indexed PNG 그대로)" data-i18n-title="app.scaleTitle">
+      <span data-i18n="app.scale">배율</span>
       <select id="export-scale">
         <option value="1" selected>1×</option>
         <option value="4">4×</option>
@@ -46,46 +55,46 @@
       <button id="btn-export-png" class="export" disabled>PNG</button>
       <button id="btn-export-gpl" class="export" disabled>.gpl</button>
       <button id="btn-export-zip" class="export" disabled>ZIP</button>
-      <button id="btn-copy-png" class="export" disabled title="현재 결과를 클립보드로 복사 (Ctrl+C)">복사</button>
-      <button id="btn-sheet-zip" class="export" disabled title="모든 프레임을 한 장의 스프라이트시트로 내보내기">Sheet ZIP</button>
+      <button id="btn-copy-png" class="export" disabled title="현재 결과를 클립보드로 복사 (Ctrl+C)" data-i18n="app.copy" data-i18n-title="app.copyTitle">복사</button>
+      <button id="btn-sheet-zip" class="export" disabled title="모든 프레임을 한 장의 스프라이트시트로 내보내기" data-i18n="app.sheetZip" data-i18n-title="app.sheetZipTitle">Sheet ZIP</button>
     </div>
   </header>
 
   <aside class="panel left" id="left-panel">
     <section>
-      <h2>격자 후보</h2>
+      <h2 data-i18n="cand.title">격자 후보</h2>
       <div id="candidates" class="candidates">
-        <p class="hint">이미지를 업로드하면 상위 후보 3개가 보입니다.</p>
+        <p class="hint" data-i18n="cand.hint">이미지를 업로드하면 상위 후보 3개가 보입니다.</p>
       </div>
     </section>
     <section id="manual-section">
-      <h2>격자 직접 입력</h2>
+      <h2 data-i18n="manual.title">격자 직접 입력</h2>
       <div class="manual-row">
         <select id="manual-kind" class="mini-select">
           <option value="grid" selected>W×H</option>
           <option value="pitch">pitch</option>
         </select>
-        <input id="manual-a" type="number" min="1" step="1" value="16" aria-label="W 또는 pitch X">
+        <input id="manual-a" type="number" min="1" step="1" value="16" aria-label="W 또는 pitch X" data-i18n-aria="manual.ariaA">
         <span id="manual-x" class="muted">×</span>
-        <input id="manual-b" type="number" min="1" step="1" value="16" aria-label="H 또는 pitch Y">
-        <button id="manual-apply" class="mini primary">적용</button>
+        <input id="manual-b" type="number" min="1" step="1" value="16" aria-label="H 또는 pitch Y" data-i18n-aria="manual.ariaB">
+        <button id="manual-apply" class="mini primary" data-i18n="manual.apply">적용</button>
       </div>
       <div class="manual-row">
-        <button id="manual-auto" class="mini" disabled>자동 복귀</button>
-        <span id="manual-status" class="hint muted">자동 모드</span>
+        <button id="manual-auto" class="mini" disabled data-i18n="manual.auto">자동 복귀</button>
+        <span id="manual-status" class="hint muted" data-i18n="manual.statusAuto">자동 모드</span>
       </div>
     </section>
     <section>
-      <h2>위상 미세 조정 <button id="phase-reset" class="mini">리셋</button></h2>
+      <h2><span data-i18n="phase.title">위상 미세 조정</span> <button id="phase-reset" class="mini" data-i18n="phase.reset">리셋</button></h2>
       <label class="slider-row">X <input id="phase-x" type="range" min="-0.5" max="0.5" step="0.01" value="0"><span id="phase-x-val">0.00</span></label>
       <label class="slider-row">Y <input id="phase-y" type="range" min="-0.5" max="0.5" step="0.01" value="0"><span id="phase-y-val">0.00</span></label>
     </section>
     <section>
-      <h2>Orphan 보호 <span class="muted">ΔE</span></h2>
+      <h2><span data-i18n="orphan.title">Orphan 보호</span> <span class="muted">ΔE</span></h2>
       <label class="slider-row"><input id="orphan-de" type="range" min="0" max="0.4" step="0.01" value="0.15"><span id="orphan-de-val">0.15</span></label>
     </section>
     <section id="pixelize-opts" hidden>
-      <h2>Pixelize 크기 <span id="target-size-max" class="muted"></span></h2>
+      <h2><span data-i18n="pixelize.title">Pixelize 크기</span> <span id="target-size-max" class="muted"></span></h2>
       <label class="slider-row"><input id="target-size" type="range" min="8" max="256" step="1" value="64"><span id="target-size-val">64</span></label>
     </section>
   </aside>
@@ -94,88 +103,89 @@
     <div id="dropzone" class="dropzone">
       <div class="dz-inner">
         <div class="dz-icon">⤓</div>
-        <p><strong>이미지를 여기로 끌어다 놓으세요</strong></p>
-        <p class="hint">또는 <b>파일 열기</b> · <kbd>Ctrl</kbd>+<kbd>V</kbd> 로 붙여넣기</p>
+        <p><strong data-i18n="dz.title">이미지를 여기로 끌어다 놓으세요</strong></p>
+        <p class="hint"><span data-i18n="dz.orPrefix">또는</span> <b data-i18n="app.open">파일 열기</b> · <kbd>Ctrl</kbd>+<kbd>V</kbd> <span data-i18n="dz.orSuffix">로 붙여넣기</span></p>
         <p class="hint">PNG · JPEG · WebP</p>
       </div>
     </div>
     <div id="workspace" class="workspace" hidden>
       <div id="ambiguous-banner" class="banner" hidden>
-        <span>⚠ 격자가 불확실합니다 — 좌측 후보를 선택하거나 셀 크기를 직접 입력해 보세요.</span>
-        <button id="ambiguous-dismiss" class="mini">닫기</button>
+        <span data-i18n="banner.text">⚠ 격자가 불확실합니다 — 좌측 후보를 선택하거나 셀 크기를 직접 입력해 보세요.</span>
+        <button id="ambiguous-dismiss" class="mini" data-i18n="banner.dismiss">닫기</button>
       </div>
       <div id="viewbar" class="viewbar">
         <div class="seg-group" id="view-modes">
-          <button class="seg active" data-view="split">Split</button>
-          <button class="seg" data-view="after">After</button>
-          <button class="seg" data-view="before">Before</button>
-          <button class="seg" data-view="overlay">Grid</button>
+          <button class="seg active" data-view="split" data-i18n="view.split">Split</button>
+          <button class="seg" data-view="after" data-i18n="view.after">After</button>
+          <button class="seg" data-view="before" data-i18n="view.before">Before</button>
+          <button class="seg" data-view="overlay" data-i18n="view.grid">Grid</button>
         </div>
-        <label class="tb-field">체커
+        <label class="tb-field"><span data-i18n="checker.label">체커</span>
           <select id="checker-style">
-            <option value="light" selected>밝은</option>
-            <option value="dark">어두운</option>
-            <option value="none">단색</option>
+            <option value="light" selected data-i18n="checker.light">밝은</option>
+            <option value="dark" data-i18n="checker.dark">어두운</option>
+            <option value="none" data-i18n="checker.none">단색</option>
           </select>
         </label>
         <button id="btn-zoom-out" class="mini">−</button>
         <span id="zoom-label">1×</span>
         <button id="btn-zoom-in" class="mini">+</button>
-        <button id="btn-fit" class="mini">Fit</button>
+        <button id="btn-fit" class="mini" data-i18n="view.fit">Fit</button>
         <button id="btn-1to1" class="mini">1:1</button>
       </div>
       <div id="viewport" class="viewport">
         <canvas id="canvas"></canvas>
-        <div id="split-handle" class="split-handle" title="드래그하여 비교"></div>
-        <div id="loading" class="loading" aria-hidden="true"><span class="spinner"></span>처리 중…</div>
+        <div id="split-handle" class="split-handle" title="드래그하여 비교" data-i18n-title="split.title"></div>
+        <div id="loading" class="loading" aria-hidden="true"><span class="spinner"></span><span data-i18n="loading.processing">처리 중…</span></div>
       </div>
       <div id="filmstrip-wrap" class="filmstrip-wrap" hidden>
         <div id="filmstrip" class="filmstrip"></div>
-        <button id="btn-add-frame" class="mini" title="현재 프로젝트 뒤에 프레임을 추가합니다">+ 프레임 추가</button>
+        <button id="btn-add-frame" class="mini" title="현재 프로젝트 뒤에 프레임을 추가합니다" data-i18n="film.add" data-i18n-title="film.addTitle">+ 프레임 추가</button>
         <input id="frame-input" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
       </div>
     </div>
     <div id="load-overlay" class="load-overlay" hidden>
       <div class="load-card">
-        <div class="load-head"><span class="spinner"></span><span id="load-step">준비 중…</span><span id="load-pct" class="load-pct">0%</span></div>
+        <div class="load-head"><span class="spinner"></span><span id="load-step" data-i18n="load.preparing">준비 중…</span><span id="load-pct" class="load-pct">0%</span></div>
         <div class="load-bar"><div id="load-bar-fill" class="load-bar-fill"></div></div>
-        <div class="load-foot"><span class="hint" id="load-hint">처리하는 동안 잠시만 기다려 주세요</span><button id="load-cancel" class="mini danger">취소</button></div>
+        <div class="load-foot"><span class="hint" id="load-hint" data-i18n="load.hint">처리하는 동안 잠시만 기다려 주세요</span><button id="load-cancel" class="mini danger" data-i18n="load.cancel">취소</button></div>
       </div>
     </div>
   </main>
 
   <aside class="panel right" id="right-panel">
     <section>
-      <h2>팔레트 <span id="pal-count" class="muted"></span></h2>
+      <h2><span data-i18n="app.palette">팔레트</span> <span id="pal-count" class="muted"></span></h2>
       <div id="palette" class="palette"></div>
-      <p class="hint">스와치를 클릭하면 색을 바꿀 수 있어요 (0번은 투명)</p>
-      <button id="sheet-lock" class="mini" disabled title="현재 팔레트를 모든 프레임에 적용">팔레트 락 (전 프레임 적용)</button>
+      <p class="hint" data-i18n="palette.hint">스와치를 클릭하면 색을 바꿀 수 있어요 (0번은 투명)</p>
+      <button id="sheet-lock" class="mini" disabled title="현재 팔레트를 모든 프레임에 적용" data-i18n="palette.lock" data-i18n-title="palette.lockTitle">팔레트 락 (전 프레임 적용)</button>
       <div id="lock-progress" class="lock-progress" hidden>
         <div class="lock-bar"><div id="lock-bar-fill" class="lock-bar-fill"></div></div>
         <div class="lock-row">
-          <span id="lock-label">적용 중 0 / 0</span>
-          <button id="lock-cancel" class="mini danger">취소</button>
+          <span id="lock-label" data-i18n="palette.lockProgress">적용 중 0 / 0</span>
+          <button id="lock-cancel" class="mini danger" data-i18n="load.cancel">취소</button>
         </div>
       </div>
     </section>
     <section>
-      <h2>도구</h2>
+      <h2 data-i18n="tools.title">도구</h2>
       <div class="row">
-        <button id="mask-toggle" class="mini">보호 마스크</button>
-        <button id="undo-btn" class="mini">Undo</button>
-        <button id="redo-btn" class="mini">Redo</button>
+        <button id="mask-toggle" class="mini" data-i18n="tools.mask">보호 마스크</button>
+        <button id="undo-btn" class="mini" data-i18n="tools.undo">Undo</button>
+        <button id="redo-btn" class="mini" data-i18n="tools.redo">Redo</button>
       </div>
     </section>
     <section>
-      <h2>정보</h2>
+      <h2 data-i18n="info.title">정보</h2>
       <dl id="info" class="info">
-        <dt>상태</dt><dd>—</dd>
+        <dt data-i18n="info.state">상태</dt><dd>—</dd>
       </dl>
     </section>
   </aside>
 </div>
 <div id="toast" class="toast hidden"></div>
 <input id="color-input" type="color" hidden>
+<script src="/js/i18n.js"></script>
 <script src="/js/app.js"></script>
 </body>
 </html>

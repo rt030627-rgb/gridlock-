@@ -160,7 +160,8 @@ def test_preview_applies_palette_phase_and_candidate(client):
     # pixelize mode yields target size
     pz = client.post("/api/projects/cat/stage-a/preview",
                      json={"mode": "pixelize", "target_size": 12}, headers=ORIGIN).json()
-    assert pz["size"] == [12, 12]
+    # v0.4.5: Pixelize keeps the source aspect ratio (32x24 source → 12x9)
+    assert pz["size"] == [12, 9]
 
 
 def test_preview_png_b64_is_indexed_with_trns(client):
