@@ -110,6 +110,7 @@ Remaining weak spots (documented, not tuned on the evaluation set): bicubic 37.5
 | `gridlock/server/progress.py` | v0.4.0 per-step Stage A progress for the % loading overlay (in-memory) |
 | `gridlock/server/frames.py` | v0.4.1 per-frame state (grid, palette, mask, params, A0 cache) |
 | `gridlock/server/compute.py` | v0.4.1 cooperative-cancel job registry (progress, cancel, commit lock) |
+| `gridlock/server/cache.py` | v0.4.2 per-frame stage cache keys (`source_hash` + `mask_version`) |
 | `gridlock/cancel.py` | v0.4.1 cancel signal · 1024px high-res Snap time budget |
 
 ## Development
@@ -139,6 +140,7 @@ GitHub's `macos-15` (Apple Silicon) runner as a best-effort job.
 
 ## Roadmap & Support
 
+- **v0.4.2 — preview speed · UX fixes** — `E_HIGH_RES_SNAP` gets its own message and a one-click `Pixelize로 바로 열기` retry (the held `File` is released on retry, toast dismissal or any new upload) / added or switched frames carry their 3 candidate cards, `bg` and timings / `자동 복귀` syncs the grid inputs with the auto result / per-frame A0 + A1 stage cache keyed by `source_hash` + `mask_version` (A0/A1 skipped on pitch/phase/orphan_de edits, invalidated on mask or source change) / a new preview preempts only the same frame's running preview (palette-lock jobs untouched) / A4 topology vectorized (256 px sprite 1460 → ~295 ms, golden 168 cases 0 diff).
 - **v0.4.1 — hotfix: frame isolation · cancel** — preview/palette/mask/export read and write the requested `frame_id`'s state (per-frame state, undo/redo stacks, manual grid, mode) / `+ 프레임 추가` and filmstrip drop always append, `파일 열기` starts a new project / cooperative cancel (`threading.Event`, `POST /jobs/{id}/cancel`, checked across A0–A4 and inside the A1 search loops, re-checked inside the commit lock) / Snap high-res (`max(w,h)>1024`) A1 time budget 6 s — the ≤1024 px path stays bit-identical / Pixelize size slider max `min(256, max(w,h))`, applying a manual grid in Pixelize switches to Snap.
 - **v0.4.0 — six real-use bug fixes** — filmstrip frame switch swaps canvas/candidates/source (sequence guard) / top-level % step loading overlay with cancel / Pixelize-direct upload (`mode=pixelize`, skips Snap A1) with >1024 hint / Pixelize `target_size > source` clamp (no transparent cross-lines) / manual W×H↔pitch switch pre-fills current values, decimal input / Ctrl+V shows the overlay at once and adds to multi-frame sheets, Ctrl+C copies the result PNG.
 - **v0.3.5 — hole audit · hardening** — input bounds (CLI `--pitch/--grid` zero/negative/NaN/inf/>1024, studio manual grid type/range) / `batch` never re-discovers its own output, symlink-safe, Windows reserved names, case-collision `~2` suffix / server: concurrent lock job `409`, cancel re-checked inside the commit lock, frame-id validation, strict `scale`, 64 MB ZIP cap / studio UI: editing locked during a lock job, filmstrip recovers after deleting the active frame, banner refresh / staging·fd·RSS stress re-checked.

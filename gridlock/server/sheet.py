@@ -129,11 +129,13 @@ def compute_frame_result(rgba: np.ndarray, *, palette_lock: list[tuple[int, int,
                        time_budget_s=budget)
 
 
-def _write_frame_result(dirpath: Path, res: StageAResult, filename: str) -> dict[str, Any]:
+def _write_frame_result(dirpath: Path, res: StageAResult, filename: str,
+                        candidates: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     idx = np.ascontiguousarray(res.idx.astype(np.uint8))
     pal_rgb = [(int(r), int(g), int(b)) for r, g, b in res.palette.rgb]
     pal_hex = ["#%02X%02X%02X" % c for c in pal_rgb]
     np.savez_compressed(dirpath / "result.npz", idx=idx)
+    rep = res.report
     meta = {
         "filename": filename,
         "cols": int(idx.shape[1]), "rows": int(idx.shape[0]),
@@ -141,11 +143,59 @@ def _write_frame_result(dirpath: Path, res: StageAResult, filename: str) -> dict
         "phase_x": float(res.grid.phase_x), "phase_y": float(res.grid.phase_y),
         "palette_hex": pal_hex,
         "ambiguous": bool(res.grid.ambiguous),
-        "warnings": list(res.report.warnings),
+        "warnings": list(rep.warnings),
         "thumb_b64": _thumb_png(idx, pal_rgb),
+        # v0.4.2: a frame added to the sheet keeps its candidate cards, bg mode
+        # and timings so the left panel and the info list are not empty on the
+        # very first frame switch.
+        "bg_mode": rep.bg_mode,
+        "bg_confidence": float(rep.bg_confidence),
+        "timings_ms": dict(rep.timings_ms),
+        "candidates": list(candidates or []),
     }
     _atomic_write(dirpath / "meta.json", json.dumps(meta, ensure_ascii=False).encode())
     return meta
+
+
+def build_frame_candidates(rgba: np.ndarray, res: StageAResult,
+                           cancel_event=None) -> list[dict[str, Any]]:
+    """v0.4.2: top-3 candidate cards for a sheet frame (same shape as upload).
+
+    Candidate 0 is the frame's own result (no recompute); the other grid pairs
+    from A1's ``top_pairs`` are rendered with ``grid_override`` for thumbnails.
+    """
+    from ..cancel import check_cancel
+    from ..pipeline import run_stage_a
+
+    g = res.grid
+    pairs = list(getattr(g, "top_pairs", []) or [])
+    if not pairs:
+        pairs = [{"score": float(g.score_dp), "pitch_x": float(g.pitch_x),
+                  "pitch_y": float(g.pitch_y), "phase_x": float(g.phase_x),
+                  "phase_y": float(g.phase_y),
+                  "cols": int(res.idx.shape[1]), "rows": int(res.idx.shape[0])}]
+    out: list[dict[str, Any]] = []
+    for i, pair in enumerate(pairs[:3]):
+        check_cancel(cancel_event)
+        if i == 0:
+            r = res
+        else:
+            r = run_stage_a(rgba, a0_result=res.a0,
+                            grid_override={"pitch_x": pair["pitch_x"], "pitch_y": pair["pitch_y"],
+                                           "phase_x": pair["phase_x"], "phase_y": pair["phase_y"],
+                                           "cols": pair["cols"], "rows": pair["rows"],
+                                           "score": pair.get("score", 0.0)},
+                            cancel_event=cancel_event)
+        pal_rgb = [(int(a), int(b), int(c)) for a, b, c in r.palette.rgb]
+        out.append({
+            "index": i,
+            "pitch_x": float(pair["pitch_x"]), "pitch_y": float(pair["pitch_y"]),
+            "phase_x": float(pair["phase_x"]), "phase_y": float(pair["phase_y"]),
+            "cols": int(r.idx.shape[1]), "rows": int(r.idx.shape[0]),
+            "score": float(pair.get("score", 0.0)),
+            "thumb_b64": _thumb_png(np.ascontiguousarray(r.idx.astype(np.uint8)), pal_rgb),
+        })
+    return out
 
 
 def load_frame_meta(store, pid: str, fid: str) -> dict[str, Any] | None:
@@ -256,10 +306,18 @@ def add_frames(store, pid: str, files: list[tuple[bytes, str, str]],
         try:
             rgba = load_rgba(src)
             res = compute_frame_result(rgba, cancel_event=cancel_event)
+            cands = build_frame_candidates(rgba, res, cancel_event=cancel_event)
         except Exception:
             shutil.rmtree(d, ignore_errors=True)
             raise
-        meta = _write_frame_result(d, res, filename)
+        meta = _write_frame_result(d, res, filename, candidates=cands)
+        try:
+            from . import cache as cache_mod
+            from . import studio as studio_mod
+
+            studio_mod.save_a1(store, pid, fid, cache_mod.frame_key(store, pid, fid), cands)
+        except Exception:
+            pass
         idx["frames"].append({"fid": fid, "filename": filename, "kind": "frame"})
         added.append({"fid": fid, "filename": filename, "cols": meta["cols"], "rows": meta["rows"],
                       "ambiguous": meta["ambiguous"], "thumb_b64": meta["thumb_b64"]})

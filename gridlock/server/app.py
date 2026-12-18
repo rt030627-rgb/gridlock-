@@ -45,6 +45,9 @@ UPLOAD_ERRORS = {
     "E_INPUT_CMYK": "CMYK 이미지는 지원하지 않아요 — RGB로 변환해 주세요.",
     "E_BAD_REQUEST": "이미지를 읽지 못했어요. 파일이 깨졌거나 이미지가 아닐 수 있어요.",
     "E_BAD_GRID_OVERRIDE": "격자 값이 올바르지 않아요 — 셀 크기는 1px 이상, 칸 수는 1~1024 사이여야 해요.",
+    # v0.4.2: the high-res Snap 6 s budget was mapped to the generic broken-file
+    # message; it now says what happened and points at Pixelize.
+    "E_HIGH_RES_SNAP": "고해상도 이미지는 Snap 분석 시간(6초)을 넘겼어요. Pixelize 모드로 바로 변환해 보세요.",
 }
 
 
@@ -531,7 +534,8 @@ def create_app(project_root: str | Path, security: Security | None = None,
         job = await asyncio.to_thread(
             compute_mod.run, pid, "preview",
             lambda ev: studio.handle_preview(store, pid, body, fid=fid, cancel_event=ev),
-            job_id=body.get("job_id") or request.query_params.get("job_id"))
+            job_id=body.get("job_id") or request.query_params.get("job_id"),
+            scope=fid)
         # keep job_id visible to callers: the body may also carry "job_id_pre" for
         # cancel-before-start; the real id is in the response.
         if job["status"] == "cancelled":

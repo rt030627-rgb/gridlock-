@@ -248,3 +248,16 @@ v0.8/v0.9 스펙 문서는 개정하지 않는다. 아래는 구현·실측 근�
 3. **협력적 취소** (`gridlock/cancel.py`, `gridlock/server/compute.py`) — upload/preview/add-frames는 `job_id`를 받아 `compute.run`에서 thread-local `threading.Event`를 만들고, 파이프라인은 `_tick`(a0..a4)·`recover_grid`의 후보/스캔 루프·`add_frames`의 파일 루프 사이에서 `check_cancel`을 호출. 취소는 `POST /api/projects/{pid}/jobs/{job_id}/cancel`(compute 잡과 아직 등록 전 job_id는 `_PENDING_CANCEL`로 기억). 결과 커밋은 `compute.commit_lock(pid)` 안에서 취소 여부를 다시 확인. 취소된 upload/preview는 409 `E_CANCELLED`, 상태는 기록되지 않는다. 락은 명시적 뮤텍스가 아니라 짧은 커밋 구간만 잡으므로 취소 직후 다음 작업이 바로 진행된다. 팔레트 락 잡의 `run_stage_a`에도 같은 `ev`를 넘겨 프레임 처리 중 취소 가능(취소 시 staging 폐기).
 4. **Snap 고해상도 가드** — `cancel.snap_time_budget(w, h)`는 `max(w,h) > 1024`일 때만 6초를 돌려주고, 그 값이 `recover_grid(time_budget_s=...)`에 전달된다. 초과 시 `BudgetExceeded` → 400 `E_HIGH_RES_SNAP`("고해상도 일러스트는 Pixelize 모드가 빠릅니다"). **1024 이하 경로에는 인자 `None`이 전달되어 동작이 v0.4.0과 동일**하며 골든 168건 0 diff로 확인.
 5. **UI** — `target-size` 슬라이더의 `max = min(256, max(w, h))`, 라벨에 `값 / 최대 Npx`. Pixelize에서 `격자 직접 입력` 적용 시 `setModeUi("snap")`으로 전환.
+
+## v0.4.2 · 프리뷰 캐시 · 선점 취소 · A4 가속
+
+1. **`E_HIGH_RES_SNAP` 안내 + 원클릭 Pixelize** — `UPLOAD_ERRORS["E_HIGH_RES_SNAP"]` = "고해상도 이미지는 Snap 분석 시간(6초)을 넘겼어요. Pixelize 모드로 바로 변환해 보세요." 프론트는 이 응답에 토스트(`#toast-action` "Pixelize로 바로 열기")를 띄우고 마지막 `File`을 `state.pendingFile`에 보관해 `mode=pixelize`로 즉시 재전송한다. 보관한 참조는 재전송 시작·성공, 토스트 닫힘/만료, 다른 업로드·프레임 추가·새 프로젝트에서 바로 `null`로 해제한다. 새 업로드가 시작되면 이전 토스트도 `hideToast()`로 함께 내린다.
+2. **프레임 후보·메타** — `_write_frame_result(..., candidates=)`가 `meta.json`에 `candidates`(상위 3개+thumb_b64), `bg_mode`, `bg_confidence`, `timings_ms`를 저장하고 `frames.build_state_from_meta`가 payload로 싣는다. `build_frame_candidates`는 0번 후보로 프레임 결과를 재사용하고 나머지 top_pairs는 `grid_override`로 썸네일만 렌더한다. `add_frames`는 추가한 프레임의 A1 후보도 `save_a1`로 캐시한다.
+3. **자동 복귀 입력 동기화** — `manual-auto` 핸들러는 `requestPreview()`가 돌려준 payload의 `grid`로 현재 `manual-kind`에 맞춰 `cols/rows` 또는 `pitch_x/pitch_y`(2자리, 최소 1.00)를 즉시 채운다. `syncManualInputs()` 시그니처는 인자 없음으로 유지한다.
+4. **프레임별 단계 캐시** (`gridlock/server/cache.py`) — 키 = `source_hash`(원본 파일 sha256 32자) + `mask_version`(보호 마스크 내용 해시). `get_a0`는 키가 다르면 miss로 다시 계산하고, `save_a1`/`get_a1`은 A1 후보 카드(상위 3개)를 같은 키로 저장한다. `pitch`/`phase`/`orphan_de`/팔레트/아웃라인 변경은 키를 바꾸지 않아 A0·A1을 건너뛰고 A2~A4만 다시 돈다. 키에는 원본·마스크뿐 아니라 프레임 id별 경로(`state_dir`)가 분리되어 프레임 간에 섞이지 않는다.
+5. **선점 취소 스코프** (`compute.run(..., scope=)`) — `kind == "preview"`이고 같은 `(project_id, scope)`(= frame_id)인 실행 중 프리뷰 잡만 새 프리뷰가 `cancel_event.set()`으로 선점 취소한다. 팔레트 락 잡(`sheet._CANCEL`, 별도 레지스트리)과 다른 프레임의 프리뷰는 건드리지 않는다. preview 엔드포인트가 `scope=fid`를 넘긴다.
+6. **A4 토폴로지 벡터화** (`gridlock/topology.py`) — `_runs_cc`(런길이 union-find), `_cc_of_mask`, `_same_colour_cc`로 `topology_stats`의 라벨 컴포넌트 계산을 대체하고, `isolated_alpha`(규칙1)·`double_pixel`(규칙3) 후보 순회를 벡터 프리필터 + raster 순서 `heapq` 힙으로 바꿨다. 출력 `idx`와 `fixes_log`는 이전 구현과 완전히 같다(골든 168건 0 diff, 150회 퍼즈 0 불일치). **골든·게이트 기준 변경 없음.**
+
+성능(256 px 스프라이트, `pitch 1`): A4 1460 ms → 295 ms, Stage A 합계 2053 ms → 1002 ms; 400 px A4 4008 ms → 1377 ms(합계 5834 → 3555 ms).
+
+검증: `tests/test_v042.py` 8건(단위 + 헤드리스 Chromium E2E 2건), **239 passed**, 골든 168 0 diff, 0 copyleft, 버전 0.4.2.

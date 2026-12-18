@@ -52,11 +52,18 @@ def _job_id(job_id: str | None) -> str:
 
 
 def run(pid: str, kind: str, fn: Callable[[threading.Event], Any],
-        job_id: str | None = None, recheck_commit: Callable[[], bool] | None = None) -> dict[str, Any]:
+        job_id: str | None = None, recheck_commit: Callable[[], bool] | None = None,
+        scope: str | None = None) -> dict[str, Any]:
     """Run ``fn(cancel_event)`` synchronously and return a job record.
 
     Inside the commit lock the cancel flag is re-checked (and ``recheck_commit``
     if given); a cancelled job never reports the result.
+
+    v0.4.2: ``scope`` (the frame id for preview jobs) enables preemptive
+    cancel — a new preview for the SAME frame sets the cancel event of that
+    frame's previous, still-running preview job.  Only ``kind == "preview"``
+    jobs with the same (pid, scope) are touched: a palette-lock job (a
+    different registry) or another frame's preview keeps running.
     """
     with _LOCK:
         _prune_locked()
@@ -71,8 +78,17 @@ def run(pid: str, kind: str, fn: Callable[[threading.Event], Any],
         job: dict[str, Any] = {"job_id": jid, "project_id": pid, "kind": kind,
                                "status": "running", "result": None, "error": None,
                                "error_code": None, "started_at": time.time(),
-                               "finished_at": None}
+                               "finished_at": None, "scope": scope}
         _JOBS[jid] = job
+        if kind == "preview" and scope is not None:
+            for ok_id, oj in _JOBS.items():
+                if ok_id == jid:
+                    continue
+                if (oj.get("status") == "running" and oj.get("kind") == "preview"
+                        and oj.get("project_id") == pid and oj.get("scope") == scope):
+                    prev = _EVENTS.get(ok_id)
+                    if prev is not None:
+                        prev.set()   # supersede this frame's older preview only
     try:
         res = fn(ev)
         with commit_lock(pid):

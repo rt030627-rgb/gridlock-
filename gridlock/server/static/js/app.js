@@ -57,6 +57,10 @@
     // v0.4.1: per-frame UI state (undo/redo, palette, manual grid, phase, mode...)
     frameStates: {},
     previewSeq: 0,
+    // v0.4.2: held File for the one-click "Pixelize로 바로 열기" retry (null otherwise)
+    pendingFile: null,
+    pendingName: null,
+    pendingToast: null,
   };
 
   function newJobId() {
@@ -64,15 +68,49 @@
   }
 
   const $ = function (id) { return document.getElementById(id); };
+  // read-only view of the studio state for headless E2E checks
+  window.__gl = state;
 
   let toastTimer = null;
-  function toast(msg, isErr) {
+  // v0.4.2: release the held File as soon as the toast goes away
+  function clearPendingFile() {
+    state.pendingFile = null;
+    state.pendingName = null;
+  }
+  function hideToast() {
+    const el = $("toast");
+    if (el) { el.className = "toast hidden"; el.textContent = ""; }
+    if (state.pendingToast) { clearPendingFile(); state.pendingToast = null; }
+  }
+  function toast(msg, isErr, opts) {
     const el = $("toast");
     if (!el) return;
-    el.textContent = msg;
-    el.className = "toast" + (isErr ? " err" : "");
+    opts = opts || {};
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { el.className = "toast hidden"; }, 2600);
+    el.className = "toast" + (isErr ? " err" : "");
+    el.textContent = "";
+    const span = document.createElement("span");
+    span.textContent = msg;
+    el.appendChild(span);
+    if (opts.actionLabel && typeof opts.onAction === "function") {
+      const btn = document.createElement("button");
+      btn.id = "toast-action";
+      btn.className = "mini primary toast-action";
+      btn.textContent = opts.actionLabel;
+      btn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        const fn = opts.onAction;
+        clearTimeout(toastTimer);
+        // the action consumes the held File itself — hideToast must not drop it first
+        state.pendingToast = null;
+        hideToast();
+        fn();
+      });
+      el.appendChild(btn);
+    }
+    state.pendingToast = !!(opts.onAction || opts.holdsFile);
+    const life = opts.sticky ? 12000 : 2600;
+    toastTimer = setTimeout(function () { hideToast(); }, life);
   }
 
   function setLoading(on) {
@@ -558,9 +596,10 @@
       if (ctrl.signal.aborted) return;
       if (r.ok) {
         const j = await r.json();
-        if (seq !== state.previewSeq || state.activeFid !== fid) return;
-        if (j.frame_id && j.frame_id !== state.activeFid) return;
+        if (seq !== state.previewSeq || state.activeFid !== fid) return null;
+        if (j.frame_id && j.frame_id !== state.activeFid) return null;
         if (j.size) applyResult(j);
+        return j;
       } else if (r.status === 409) {
         /* cancelled by the user */
       } else {
@@ -569,12 +608,14 @@
         if (j.error_code === "E_BAD_GRID_OVERRIDE") { state.manual = null; updateManualUi(); updateBanner(); }
       }
     } catch (e) {
-      if (e && e.name === "AbortError") return;
+      if (e && e.name === "AbortError") return null;
       toast("프리뷰 오류", true);
+      return null;
     } finally {
       setLoading(false);
       if (state.previewAbort === ctrl) state.previewAbort = null;
     }
+    return null;
   }
 
   // v0.2.5: 150ms debounce on slider input (addendum §3) — the server re-renders
@@ -628,9 +669,22 @@
   }
 
   // ---- upload -----------------------------------------------------------
+  // v0.4.2: one-click retry of the last Snap upload in Pixelize mode, reusing
+  // the held File without asking the user to pick it again.
+  function pixelizePending() {
+    const f = state.pendingFile, name = state.pendingName || "upload.png";
+    clearPendingFile();
+    if (!f) return;
+    state.uploading = false;            // the failed Snap upload already ended
+    setModeUi("pixelize");
+    uploadBlob(f, name);
+  }
+
   async function uploadBlob(blob, filename) {
     if (state.uploading) return;
     if (state.lockBusy) { toast("팔레트 락이 끝날 때까지 기다려 주세요", true); return; }
+    clearPendingFile();                 // v0.4.2: a new upload drops the held File
+    hideToast();                        // and the stale Pixelize button goes with it
     state.uploading = true;
     if (!state.pid) await ensureProject();
     if (!state.pid) { state.uploading = false; toast("프로젝트를 만들지 못했어요", true); return; }
@@ -653,10 +707,21 @@
         { method: "POST", body: fd, signal: job.ctrl.signal });
       if (!r.ok) {
         const j = await r.json().catch(function () { return {}; });
+        if (j.error_code === "E_HIGH_RES_SNAP" || (r.status === 400 && /snap_a1_budget_exceeded/.test(j.message || ""))) {
+          // v0.4.2: dedicated guidance + one-click Pixelize (holds the File until
+          // the toast closes, a retry runs, or another upload starts)
+          state.pendingFile = blob;
+          state.pendingName = filename || "upload.png";
+          toast(j.message || "고해상도 이미지는 Snap 분석 시간(6초)을 넘겼어요. Pixelize 모드로 바로 변환해 보세요.",
+                false, { actionLabel: "Pixelize로 바로 열기", onAction: pixelizePending, holdsFile: true, sticky: true });
+          setBadge("Snap 시간 초과", "warn");
+          return;
+        }
         toast("업로드 실패: " + (j.message || j.error_code || r.status), true);
         setBadge("업로드 실패", "warn");
         return;
       }
+      clearPendingFile();                  // v0.4.2: retry/upload finished
       if (r.status === 409) return;   // cancelled server-side
       const payload = await r.json();
       if (job.cancelled) return;
@@ -942,6 +1007,7 @@
   async function addSheetFiles(files) {
     if (!state.pid || !files || !files.length) return;
     if (state.lockBusy) { toast("팔레트 락이 끝날 때까지 기다려 주세요", true); return; }
+    clearPendingFile();                 // v0.4.2: another upload drops the held File
     snapshotFrameUi();                    // v0.4.1: keep the current frame's edits
     const jb = beginLoadJob("frames");
     updateLoadOverlay("프레임 추가", 20);
@@ -1235,6 +1301,7 @@
     $("btn-open").addEventListener("click", function () { $("file-input").click(); });
     $("file-input").addEventListener("change", function (e) {
       const fl = e.target.files ? Array.prototype.slice.call(e.target.files) : [];
+      clearPendingFile();
       if (!fl.length) { e.target.value = ""; return; }
       // v0.4.1: "파일 열기" replaces the project (single = one fresh image,
       // multiple = a fresh multi-frame project).  Use "+ 프레임 추가" to append.
@@ -1295,6 +1362,7 @@
     });
     async function newProjectWithFiles(fl) {
       // v0.4.1: a multi-file drop on the canvas starts a fresh multi-frame project
+      clearPendingFile();
       sessionStorage.removeItem("gl_pid");
       state.pid = null; state.result = null; state.frameStates = {};
       state.sheetFrames = []; state.activeFid = "0";
@@ -1465,7 +1533,19 @@
     $("manual-auto").addEventListener("click", async function () {
       state.manual = null;
       updateManualUi(); updateBanner();
-      await requestPreview();
+      const j = await requestPreview();
+      // v0.4.2: sync the inputs with the automatic result's real cols/rows or
+      // pitch (2dp) for the currently selected manual-kind dropdown.
+      if (j && j.grid) {
+        const g = j.grid;
+        if ($("manual-kind").value === "pitch") {
+          $("manual-a").value = Math.max(1, Math.round(Number(g.pitch_x) * 100) / 100).toFixed(2);
+          $("manual-b").value = Math.max(1, Math.round(Number(g.pitch_y) * 100) / 100).toFixed(2);
+        } else {
+          $("manual-a").value = g.cols;
+          $("manual-b").value = g.rows;
+        }
+      }
     });
     $("ambiguous-dismiss").addEventListener("click", function () {
       state.bannerDismissed = true;

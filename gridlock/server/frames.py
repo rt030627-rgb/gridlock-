@@ -103,9 +103,15 @@ def build_state_from_meta(store, pid: str, fid: str) -> dict[str, Any] | None:
     rev = int(store.read_meta(pid).get("revision", 1))
     params = _default_params()
     payload = _payload_from_idx(idx, pal_hex, meta, fid, rev, image, params)
+    # v0.4.2: the candidate cards, bg mode and timings saved with the frame
+    payload["bg_mode"] = meta.get("bg_mode") or "—"
+    payload["bg_confidence"] = float(meta.get("bg_confidence", 0.0) or 0.0)
+    payload["timings_ms"] = dict(meta.get("timings_ms") or {})
+    candidates = list(meta.get("candidates") or [])
+    payload["candidates"] = candidates
     return {"image": image,
             "ambiguous": bool(meta.get("ambiguous", False)),
-            "candidates": [],
+            "candidates": candidates,
             "selected": {"index": 0, "grid": payload["grid"]},
             "params": params,
             "manual": None,

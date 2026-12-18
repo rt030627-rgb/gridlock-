@@ -101,27 +101,74 @@ def invalidate_a0(store, pid: str, fid: str = "0") -> None:
     b.unlink(missing_ok=True)
 
 
-def get_a0(store, pid: str, rgba: np.ndarray, fid: str = "0") -> A0Result:
+def get_a0(store, pid: str, rgba: np.ndarray, fid: str = "0",
+           key: dict[str, str] | None = None) -> A0Result:
+    """A0 result for one frame, cached on disk.
+
+    v0.4.2: the cache entry carries the frame's ``source_hash`` +
+    ``mask_version`` (``key``).  When either changed the entry misses and A0 is
+    recomputed, so a replaced source or a new protection mask never reuses the
+    previous background mask.
+    """
+    from . import cache as cache_mod
+
     jp, bp = _a0_paths(store, pid, fid)
     h, w = rgba.shape[:2]
     if jp.exists() and bp.exists():
         meta = json.loads(jp.read_text())
-        if meta.get("w") == w and meta.get("h") == h:
+        if (meta.get("w") == w and meta.get("h") == h
+                and (key is None or cache_mod.key_matches(meta, key))):
+            cache_mod.COUNTERS["a0_hit"] += 1
             bits = np.unpackbits(np.frombuffer(bp.read_bytes(), dtype=np.uint8))[: w * h]
             fg = bits.reshape(h, w).astype(bool)
             rgba, _ = denoise_if_noisy(rgba)  # v0.2.5 Step 3: same input A0 judged
             return A0Result(rgba, fg, meta.get("bg_mode", "unknown"),
                             float(meta.get("bg_confidence", 0.0)), None,
                             list(meta.get("warnings", [])))
+    cache_mod.COUNTERS["a0_miss"] += 1
     warns: list[str] = []
     a0 = step_a0(rgba, tau_bg=DEFAULT_PARAMS["tau_bg"],
                  alpha_threshold=DEFAULT_PARAMS["alpha_threshold"], warnings_out=warns)
     jp.parent.mkdir(parents=True, exist_ok=True)
     bp.write_bytes(np.packbits(a0.fg.reshape(-1)).tobytes())
-    jp.write_text(json.dumps({"w": w, "h": h, "bg_mode": a0.bg_mode,
-                              "bg_confidence": a0.bg_confidence,
-                              "warnings": warns}, ensure_ascii=False))
+    meta_out = {"w": w, "h": h, "bg_mode": a0.bg_mode,
+                "bg_confidence": a0.bg_confidence, "warnings": warns}
+    if key is not None:
+        meta_out.update(key)
+    jp.write_text(json.dumps(meta_out, ensure_ascii=False))
     return A0Result(rgba, a0.fg, a0.bg_mode, a0.bg_confidence, None, warns)
+
+
+def _a1_path(store, pid: str, fid: str = "0"):
+    from .frames import state_dir
+
+    return state_dir(store, pid, fid) / "a1.json"
+
+
+def save_a1(store, pid: str, fid: str, key: dict[str, str], candidates: list[dict[str, Any]]) -> None:
+    """v0.4.2: cache the frame's A1 candidate cards under its cache key."""
+    p = _a1_path(store, pid, fid)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"key": key, "candidates": candidates}, ensure_ascii=False))
+
+
+def get_a1(store, pid: str, fid: str, key: dict[str, str]) -> list[dict[str, Any]] | None:
+    from . import cache as cache_mod
+
+    p = _a1_path(store, pid, fid)
+    if not p.exists():
+        cache_mod.COUNTERS["a1_miss"] += 1
+        return None
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        cache_mod.COUNTERS["a1_miss"] += 1
+        return None
+    if not cache_mod.key_matches(d.get("key"), key):
+        cache_mod.COUNTERS["a1_miss"] += 1
+        return None
+    cache_mod.COUNTERS["a1_hit"] += 1
+    return list(d.get("candidates") or [])
 
 
 # --- result payload ----------------------------------------------------------
@@ -266,7 +313,10 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
     check_cancel(cancel_event)
     invalidate_a0(store, pid)
     progress_mod.set_progress(pid, "a0")
-    a0 = get_a0(store, pid, rgba)
+    from . import cache as cache_mod
+
+    fkey0 = cache_mod.frame_key(store, pid, "0")
+    a0 = get_a0(store, pid, rgba, "0", key=fkey0)
     rgba = a0.rgba  # v0.2.5 Step 3: A0 may have denoised the source
     check_cancel(cancel_event)
     budget = snap_time_budget(rgba.shape[1], rgba.shape[0]) if str(mode) != "pixelize" else None
@@ -378,6 +428,7 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
     state["result"]["frame_id"] = "0"
     state["result"]["revision"] = rev
     state["upload_mode"] = "snap"
+    from . import cache as cache_mod
     from . import compute as compute_mod
 
     with compute_mod.commit_lock(pid):
@@ -385,6 +436,10 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
         from . import frames as frames_mod
 
         frames_mod.save_state(store, pid, "0", state)
+        try:
+            save_a1(store, pid, "0", fkey0, candidates)
+        except Exception:
+            pass
     # v0.3.0 Step 3: the main upload is sheet frame "0"
     try:
         from . import sheet as sheet_mod
@@ -413,11 +468,20 @@ def handle_preview(store, pid: str, body: dict[str, Any], fid: str = "0",
         # v0.2.5 Step 2: the legacy zero-grid preview (no image uploaded) was removed.
         raise InputError("E_NO_IMAGE", "no image uploaded")
 
+    from . import cache as cache_mod
+
+    # v0.4.2: the per-frame stage cache is keyed by source_hash + mask_version,
+    # so a replaced source or an edited protection mask forces a miss.
+    fkey = cache_mod.frame_key(store, pid, fid)
     rgba = load_rgba_cached(store, pid, src)
-    a0 = get_a0(store, pid, rgba, fid)
+    a0 = get_a0(store, pid, rgba, fid, key=fkey)
     rgba = a0.rgba  # v0.2.5 Step 3: A0 may have denoised the source
 
-    cand = state.get("candidates") or []
+    # v0.4.2: A1 candidate cards come from the frame's keyed cache; the saved
+    # state candidates are the fallback when the cache key changed.
+    cand = get_a1(store, pid, fid, fkey)
+    if cand is None:
+        cand = state.get("candidates") or []
     ci = int(body.get("candidate_index", state.get("selected", {}).get("index", 0)))
     ci = max(0, min(ci, len(cand) - 1)) if cand else 0
     pair = cand[ci] if cand else state["result"]["grid"]
@@ -576,6 +640,12 @@ def handle_preview(store, pid: str, body: dict[str, Any], fid: str = "0",
         "cols": int(res.idx.shape[1]), "rows": int(res.idx.shape[0]),
         "score": pair.get("score", 0.0)}}
     state["params"] = params
+    state["cache_key"] = fkey
+    if cand:
+        try:
+            save_a1(store, pid, fid, fkey, cand)
+        except Exception:
+            pass
     from . import compute as compute_mod
 
     if cancel_event is not None and cancel_event.is_set():

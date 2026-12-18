@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import heapq
+
 import numpy as np
 
 
@@ -179,15 +181,108 @@ def count_holes(bg_mask: np.ndarray) -> int:
     return sum(1 for i in range(1, n + 1) if i not in border)
 
 
+def _runs_cc(vals: np.ndarray, conn8: bool = True) -> int:
+    """Connected components of a label image (cells connect when adjacent and equal).
+
+    v0.4.2: one run-length union-find pass over every label at once — gives the
+    same count as summing ``connected_components(vals == v)`` over v, but in a
+    single vectorised pass (A4 double-pixel trials call this repeatedly).
+    """
+    m = vals
+    h, w = m.shape
+    if h == 0 or w == 0:
+        return 0
+    dr = np.empty((h, w), dtype=bool)
+    dr[:, 0] = True
+    dr[:, 1:] = m[:, 1:] != m[:, :-1]
+    sy, sx = np.nonzero(dr)
+    if len(sy) == 0:
+        return 0
+    ends = np.empty(len(sy), dtype=np.int64)
+    ends[:-1] = np.where(sy[1:] == sy[:-1], sx[1:], w)
+    ends[-1] = w
+    starts = sx.astype(np.int64)
+    rows = sy.astype(np.int64)
+    lengths = ends - starts
+    n_runs = len(sy)
+    flat = np.full(h * w, -1, dtype=np.int64)
+    total = int(lengths.sum())
+    run_of_cell = np.repeat(np.arange(n_runs, dtype=np.int64), lengths)
+    offs = np.arange(total, dtype=np.int64) - np.repeat(np.cumsum(lengths) - lengths, lengths)
+    flat[np.repeat(rows * w + starts, lengths) + offs] = run_of_cell
+    node = flat.reshape(h, w)
+    ea_parts: list[np.ndarray] = []
+    eb_parts: list[np.ndarray] = []
+
+    def _add(a, b, cond):
+        keep = cond & (a >= 0) & (b >= 0) & (a != b)
+        if keep.any():
+            ea_parts.append(a[keep])
+            eb_parts.append(b[keep])
+
+    top_i, bot_i = m[:-1], m[1:]
+    nt, nb = node[:-1], node[1:]
+    _add(nt, nb, top_i == bot_i)
+    if conn8:
+        _add(nt[:, :-1], nb[:, 1:], top_i[:, :-1] == bot_i[:, 1:])
+        _add(nt[:, 1:], nb[:, :-1], top_i[:, 1:] == bot_i[:, :-1])
+    parent = np.arange(n_runs, dtype=np.int64)
+    if ea_parts:
+        ea = np.concatenate(ea_parts)
+        eb = np.concatenate(eb_parts)
+        while True:
+            pa = parent[ea]
+            pb = parent[eb]
+            lo = np.minimum(pa, pb)
+            da = pa > lo
+            db = pb > lo
+            if not (da.any() or db.any()):
+                break
+            if da.any():
+                parent[ea[da]] = lo[da]
+            if db.any():
+                parent[eb[db]] = lo[db]
+            while True:
+                pp = parent[parent]
+                if np.array_equal(pp, parent):
+                    break
+                parent = pp
+        while True:
+            pp = parent[parent]
+            if np.array_equal(pp, parent):
+                break
+            parent = pp
+    return int(len(np.unique(parent)))
+
+
+def _cc_of_mask(mask: np.ndarray, conn8: bool = True) -> int:
+    """8-connected components of ``mask`` (background cells get unique labels)."""
+    m = np.asarray(mask, dtype=bool)
+    if not m.any():
+        return 0
+    v = np.ones(m.shape, dtype=np.int64)
+    bg = ~m
+    uniq = np.arange(m.size, dtype=np.int64).reshape(m.shape) + 2
+    v[bg] = uniq[bg]
+    return _runs_cc(v, conn8) - int(bg.sum())
+
+
+def _same_colour_cc(idx: np.ndarray) -> int:
+    """Sum of 8-connected components of (idx == v) over v > 0 (background ignored)."""
+    v = np.asarray(idx, dtype=np.int64).copy()
+    bg = v == 0
+    if bg.any():
+        base = int(v.max()) + 2
+        uniq = np.arange(v.size, dtype=np.int64).reshape(v.shape) + base
+        v[bg] = uniq[bg]
+    return _runs_cc(v, True) - int(bg.sum())
+
+
 def topology_stats(idx: np.ndarray) -> tuple[int, int, int]:
     """(same-colour 8-connected components, alpha 8-connected, background 4-connected holes)."""
     fg = idx > 0
-    alpha_cc = connected_components(fg, conn8=True)
-    same = 0
-    for v in np.unique(idx):
-        if v == 0:
-            continue
-        same += connected_components(idx == v, conn8=True)
+    alpha_cc = _cc_of_mask(fg, conn8=True)
+    same = _same_colour_cc(idx)
     holes = count_holes(~fg)
     return same, alpha_cc, holes
 
@@ -239,26 +334,69 @@ def clean_topology(
         #    the loop is kept as is.
         fg = idx > 0
         if int(fg.sum()) >= 16:
-            for y in range(h):
-                for x in range(w):
-                    if idx[y, x] == 0 or prot[y, x]:
-                        continue
-                    bg4 = 0
-                    nb8 = 0
-                    for dy, dx in n4:
-                        ny, nx = y + dy, x + dx
-                        if 0 <= ny < h and 0 <= nx < w and idx[ny, nx] == 0:
-                            bg4 += 1
-                    if bg4 < 3:
-                        continue
-                    for dy, dx in n8:
-                        ny, nx = y + dy, x + dx
-                        if 0 <= ny < h and 0 <= nx < w and idx[ny, nx] > 0:
-                            nb8 += 1
-                    if nb8 <= 1:
-                        idx[y, x] = 0
-                        log.append({"rule": "isolated_alpha", "at": [int(y), int(x)]})
-                        changed = True
+            # v0.4.2: vectorised prefilter + raster-ordered candidate heap.  The
+            # rule is still evaluated in raster order against the live idx (an
+            # earlier clear changes later counts); only cells that can possibly
+            # match are visited, and clears re-queue later neighbours.
+            zero = (~fg).astype(np.int8)
+            near_bg4 = np.zeros((h, w), dtype=np.int8)
+            for dy, dx in n4:
+                near_bg4 += _shift(zero, dy, dx).astype(np.int8)
+            near_fg8 = np.zeros((h, w), dtype=np.int8)
+            for dy, dx in n8:
+                near_fg8 += _shift(fg.astype(np.int8), dy, dx).astype(np.int8)
+            c1 = fg & ~prot & (near_bg4 >= 3) & (near_fg8 <= 1)
+            ys1, xs1 = np.nonzero(c1)
+            heap1 = [(int(y), int(x)) for y, x in zip(ys1, xs1)]
+            heapq.heapify(heap1)
+            queued1 = set(heap1)
+            while heap1:
+                y, x = heapq.heappop(heap1)
+                if idx[y, x] == 0 or prot[y, x]:
+                    continue
+                bg4 = 0
+                for dy, dx in n4:
+                    ny, nx = y + dy, x + dx
+                    if 0 <= ny < h and 0 <= nx < w and idx[ny, nx] == 0:
+                        bg4 += 1
+                if bg4 < 3:
+                    continue
+                nb8 = 0
+                for dy, dx in n8:
+                    ny, nx = y + dy, x + dx
+                    if 0 <= ny < h and 0 <= nx < w and idx[ny, nx] > 0:
+                        nb8 += 1
+                if nb8 <= 1:
+                    idx[y, x] = 0
+                    log.append({"rule": "isolated_alpha", "at": [int(y), int(x)]})
+                    changed = True
+                    # clearing this cell can make later neighbours candidates
+                    for dy in (-1, 0, 1):
+                        for dx in (-1, 0, 1):
+                            if dy == 0 and dx == 0:
+                                continue
+                            ny, nx = y + dy, x + dx
+                            if not (0 <= ny < h and 0 <= nx < w):
+                                continue
+                            if (ny, nx) <= (y, x) or (ny, nx) in queued1:
+                                continue
+                            if idx[ny, nx] == 0 or prot[ny, nx]:
+                                continue
+                            b4 = 0
+                            for ddy, ddx in n4:
+                                ay, ax = ny + ddy, nx + ddx
+                                if 0 <= ay < h and 0 <= ax < w and idx[ay, ax] == 0:
+                                    b4 += 1
+                            if b4 < 3:
+                                continue
+                            o8 = 0
+                            for ddy, ddx in n8:
+                                ay, ax = ny + ddy, nx + ddx
+                                if 0 <= ay < h and 0 <= ax < w and idx[ay, ax] > 0:
+                                    o8 += 1
+                            if o8 <= 1:
+                                queued1.add((ny, nx))
+                                heapq.heappush(heap1, (ny, nx))
 
         # 2. Orphan Pixel (decided against the snapshot; raster-order log)
         snap = idx.copy()
@@ -293,42 +431,67 @@ def clean_topology(
                 changed = True
 
         # 3. Double-Pixel — sequential in raster order (each accepted fix changes
-        #    snap for later pixels): walk raster order, test the cheap four-window
-        #    pattern inline and run the invariant only for candidates.
+        #    snap for later pixels): test the cheap four-window pattern inline and
+        #    run the invariant only for candidates.
+        #    v0.4.2: the scan order and semantics are unchanged, but instead of
+        #    testing every cell we seed a raster-ordered candidate heap from one
+        #    vectorised prefilter pass and re-queue the (later) neighbours a fix
+        #    can newly enable.
         snap = idx.copy()
         if h > 2 and w > 2:
             base_stats = topology_stats(snap)
             up = _shift(snap, 1, 0)
             left = _shift(snap, 0, 1)
             ul = _shift(snap, 1, 1)
-            for y in range(1, h - 1):
-                for x in range(1, w - 1):
-                    v = snap[y, x]
-                    if v == 0 or prot[y, x]:
-                        continue
-                    if up[y, x] == v and left[y, x] == v and ul[y, x] == v \
-                            and snap[y - 1, x + 1] != v and snap[y + 1, x - 1] != v:
-                        cand_vals = [int(snap[y + dy, x + dx]) for dy, dx in n4
-                                     if snap[y + dy, x + dx] != v]
-                        if not cand_vals:
-                            continue
-                        counts: dict[int, int] = {}
-                        for c in cand_vals:
-                            counts[c] = counts.get(c, 0) + 1
-                        has_zero = 0 in counts
-                        newv = sorted(counts.items(), key=lambda kv: (
-                            -kv[1], (0 if (has_zero and kv[0] == 0) else 1), kv[0]))[0][0]
-                        trial = snap.copy()
-                        trial[y, x] = newv
-                        if topology_stats(trial) == base_stats:
-                            idx[y, x] = newv
-                            snap[y, x] = newv
-                            up[y, x] = left[y, x] = ul[y, x] = newv
-                            up[y + 1, x] = newv      # up[y+1,x] = snap[y,x]
-                            left[y, x + 1] = newv    # left[y,x+1] = snap[y,x]
-                            ul[y + 1, x + 1] = newv  # ul[y+1,x+1] = snap[y,x]
-                            log.append({"rule": "double_pixel", "at": [y, x], "to": int(newv)})
-                            changed = True
+
+            def _dp_cond(y: int, x: int) -> bool:
+                v = snap[y, x]
+                return (v != 0 and not prot[y, x]
+                        and up[y, x] == v and left[y, x] == v and ul[y, x] == v
+                        and snap[y - 1, x + 1] != v and snap[y + 1, x - 1] != v)
+
+            core = snap[1:-1, 1:-1]
+            m3 = ((core != 0) & ~prot[1:-1, 1:-1]
+                  & (up[1:-1, 1:-1] == core) & (left[1:-1, 1:-1] == core)
+                  & (ul[1:-1, 1:-1] == core)
+                  & (_shift(snap, -1, 1)[1:-1, 1:-1] != core)
+                  & (_shift(snap, 1, -1)[1:-1, 1:-1] != core))
+            ys3, xs3 = np.nonzero(m3)
+            heap = [(int(y) + 1, int(x) + 1) for y, x in zip(ys3, xs3)]
+            heapq.heapify(heap)
+            queued = set(heap)
+            while heap:
+                y, x = heapq.heappop(heap)
+                if not _dp_cond(y, x):
+                    continue
+                v = snap[y, x]
+                cand_vals = [int(snap[y + dy, x + dx]) for dy, dx in n4
+                             if snap[y + dy, x + dx] != v]
+                if not cand_vals:
+                    continue
+                counts: dict[int, int] = {}
+                for c in cand_vals:
+                    counts[c] = counts.get(c, 0) + 1
+                has_zero = 0 in counts
+                newv = sorted(counts.items(), key=lambda kv: (
+                    -kv[1], (0 if (has_zero and kv[0] == 0) else 1), kv[0]))[0][0]
+                trial = snap.copy()
+                trial[y, x] = newv
+                if topology_stats(trial) == base_stats:
+                    idx[y, x] = newv
+                    snap[y, x] = newv
+                    up[y, x] = left[y, x] = ul[y, x] = newv
+                    up[y + 1, x] = newv      # up[y+1,x] = snap[y,x]
+                    left[y, x + 1] = newv    # left[y,x+1] = snap[y,x]
+                    ul[y + 1, x + 1] = newv  # ul[y+1,x+1] = snap[y,x]
+                    log.append({"rule": "double_pixel", "at": [y, x], "to": int(newv)})
+                    changed = True
+                    # a fix can make these later cells newly eligible
+                    for ny, nx in ((y, x + 1), (y + 1, x - 1), (y + 1, x), (y + 1, x + 1)):
+                        if 1 <= ny < h - 1 and 1 <= nx < w - 1 and (ny, nx) not in queued:
+                            if _dp_cond(ny, nx):
+                                queued.add((ny, nx))
+                                heapq.heappush(heap, (ny, nx))
 
         if not changed:
             break

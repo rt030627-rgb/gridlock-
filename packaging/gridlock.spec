@@ -141,8 +141,8 @@ if os.sys.platform == "darwin":
         info_plist={
             "CFBundleName": "GridLock",
             "CFBundleDisplayName": "GridLock",
-            "CFBundleShortVersionString": "0.4.1",
-            "CFBundleVersion": "0.4.1",
+            "CFBundleShortVersionString": "0.4.2",
+            "CFBundleVersion": "0.4.2",
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "12.0",
         },
