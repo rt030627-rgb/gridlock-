@@ -85,7 +85,7 @@ gridlock snap input.jpg -o output.png   # 0토큰 CLI
 | phase_preview p95 | **29.43 ms** (예산 50 ms) |
 | Stage A 1024px | **942.2 ms** (예산 2000 ms) |
 | 골든 다이제스트 | **168건, 0 diff** |
-| 테스트 | **253 passed** (단위 247 + playwright E2E 6 — 미설치 환경에서는 6건 skip) |
+| 테스트 | **268 passed** (단위 262 + playwright E2E 6 — 미설치 환경에서는 6건 skip) |
 | 의존성 라이선스 감사 | **0 copyleft** |
 | 패키지 앱 스모크 테스트 | `--smoke-test` (정적 → 세션 교환 → Stage A → PNG 내보내기) |
 

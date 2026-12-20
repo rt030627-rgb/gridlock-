@@ -85,7 +85,7 @@ gridlock snap input.jpg -o output.png   # ゼロトークン CLI
 | phase_preview p95 | **29.43 ms**（予算 50 ms） |
 | Stage A 1024px | **942.2 ms**（予算 2000 ms） |
 | ゴールデンダイジェスト | **168件、0 diff** |
-| テスト | **253 passed**（単体 247 + playwright E2E 6、未インストール環境では 6件 skip） |
+| テスト | **268 passed**（単体 262 + playwright E2E 6、未インストール環境では 6件 skip） |
 | 依存ライセンス監査 | **0 copyleft** |
 | パッケージアプリのスモークテスト | `--smoke-test`（静的 → セッション交換 → Stage A → PNG エクスポート） |
 

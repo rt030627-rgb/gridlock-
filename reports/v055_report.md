@@ -41,12 +41,16 @@
 
 ## 4. 검증 요약
 
-- pytest: v0.5.0 기준선 247 passed + 6 skipped(playwright 미설치분) → 신규 `tests/test_v055.py` **15건** 추가, `test_v042.py` E2E 시간 행 검사 1건 수정("0 ms" 부분문자열이 "80 ms"에도 걸리던 문제), playwright 설치 후 E2E 6건도 실행 → **268 passed, 0 skipped, 0 failed** (247 + 6 + 15 = 268).
+- pytest (실제 출력): v0.5.0 태그 트리 수집 **253** = 247 passed + 6 skipped(E2E, playwright 미설치). v0.5.5 트리 수집 **268** = 253 + 신규 `tests/test_v055.py` **15건**(`test_v042.py` E2E 시간 행 검사 1건 수정은 건수 변화 없음). playwright 설치 후 실행 결과 **268 passed, 0 skipped, 0 failed** (`pytest -q`: 268 passed in 150.61s).
 - v0.2.5 스냅샷 `reports/golden_digests_v020.json`(8케이스) 중 `gaussian_noise_k8`·`pixelize_t16` 2건 갱신(digest·palette_hex) — A3 팔레트 변경의 직접 결과.
 - 골든: 168건 중 54건 변동(위 표), `--check` **0 diff**.
 - Gate A1: 8/8 (100%). Gate A2: grid_exact 0.8828(변동 없음), aligned 0.8109.
 - 라이선스: 0 copyleft. 버전 0.5.5 (pyproject · `__init__`).
-- 속도(합성 256/512/1024px, 3회 반복 중앙값): **261 / 587 / 1657 ms** (v0.5.0 기록 241 / 469 / 1447 ms, 머신 부하로 측정마다 ±30% 변동; 같은 조건에서 minority on/off 차이 1~3%, 채택 0셀).
+- 속도 — v0.5.0(v0.5.0 태그 worktree)과 v0.5.5를 같은 조건(유휴, 교대 실행 4회×3반복 중앙값)으로 A/B 측정:
+  - 256px 266 → 283 ms (1.06×), 512px 528 → 553 ms (1.05×), 1024px 1586 → 1627 ms (1.03×).
+  - 차이는 **3~6%** — A2 셀 분산 계산 추가분이지 머신 부하가 아니다. 앞선 보고의 485/802/2514 ms 는 VM 부하 상태에서의 측정이었다(load avg 1.3~1.6).
+  - 성능 예산(§9.2 Stage A 1024px < 2.0s): `scripts/perf_budget.py` 5회 **1032~1382 ms**, 전부 PASS. `speed.py` 3회 중앙값 1590~1790 ms 로도 2.0s 미만.
+- 속도 비고: 같은 조건에서 minority on/off 차이 1~3%(채택 0셀). 잔여 항목 없음.
 
 ## 5. 남은 확인 (사용자)
 

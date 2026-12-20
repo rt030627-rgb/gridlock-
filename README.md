@@ -96,7 +96,7 @@ with the release notes.
 | phase_preview p95 | **29.43 ms** (budget 50 ms) |
 | Stage A 1024 px | **942.2 ms** (budget 2000 ms) |
 | Golden digests | **168 cases, 0 diff** |
-| Tests | **253 passed** (247 unit + 6 playwright E2E, which skip where playwright is absent) |
+| Tests | **268 passed** (262 unit + 6 playwright E2E, which skip where playwright is absent) |
 | Dependency licence audit | **0 copyleft** |
 | Packaged app smoke test | `--smoke-test` (static → exchange → Stage A → PNG export) |
 

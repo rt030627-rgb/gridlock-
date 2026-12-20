@@ -85,7 +85,7 @@ gridlock snap input.jpg -o output.png   # 零令牌 CLI
 | phase_preview p95 | **29.43 ms**（预算 50 ms） |
 | Stage A 1024px | **942.2 ms**（预算 2000 ms） |
 | 黄金摘要 | **168 例，0 diff** |
-| 测试 | **253 passed**（单元 247 + playwright E2E 6，未安装时跳过这 6 项） |
+| 测试 | **268 passed**（单元 262 + playwright E2E 6，未安装时跳过这 6 项） |
 | 依赖许可证审计 | **0 copyleft** |
 | 打包应用冒烟测试 | `--smoke-test`（静态 → 会话交换 → Stage A → PNG 导出） |
 
