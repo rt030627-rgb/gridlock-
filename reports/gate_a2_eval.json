@@ -12,42 +12,42 @@
   "scale_odd": {
     "n": 8,
     "grid_exact_rate": 0.375,
-    "aligned_accuracy_mean": 0.3127
+    "aligned_accuracy_mean": 0.3412
   },
   "bilinear": {
     "n": 8,
     "grid_exact_rate": 0.625,
-    "aligned_accuracy_mean": 0.4596
+    "aligned_accuracy_mean": 0.5216
   },
   "bicubic": {
     "n": 8,
     "grid_exact_rate": 0.25,
-    "aligned_accuracy_mean": 0.1914
+    "aligned_accuracy_mean": 0.2007
   },
   "jpeg_q90": {
     "n": 8,
     "grid_exact_rate": 1.0,
-    "aligned_accuracy_mean": 0.5677
+    "aligned_accuracy_mean": 0.8237
   },
   "jpeg_q60": {
     "n": 8,
     "grid_exact_rate": 1.0,
-    "aligned_accuracy_mean": 0.5781
+    "aligned_accuracy_mean": 0.8425
   },
   "gaussian_blur": {
     "n": 8,
     "grid_exact_rate": 1.0,
-    "aligned_accuracy_mean": 0.6854
+    "aligned_accuracy_mean": 0.8657
   },
   "gaussian_noise": {
     "n": 8,
     "grid_exact_rate": 0.875,
-    "aligned_accuracy_mean": 0.66
+    "aligned_accuracy_mean": 0.8662
   },
   "salt_pepper": {
     "n": 8,
     "grid_exact_rate": 1.0,
-    "aligned_accuracy_mean": 0.8634
+    "aligned_accuracy_mean": 0.9991
   },
   "palette_reduce": {
     "n": 8,
@@ -84,7 +84,7 @@
     "n_categories": 16,
     "grid_exact_mean": 0.8828,
     "grid_exact_min": 0.25,
-    "aligned_accuracy_mean": 0.7395
+    "aligned_accuracy_mean": 0.8109
   },
   "_note": "split=evaluation, logical_w<=32 originals (8), k=6, seed=7; grid_exact allows one extra row/col per §2 partial-cell rule; aligned allows ±1 align"
 }

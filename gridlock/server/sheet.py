@@ -309,6 +309,12 @@ def add_frames(store, pid: str, files: list[tuple[bytes, str, str]],
         check_cancel(cancel_event)
         fid = _next_fid(idx)
         d = _frame_dir(store, pid, fid)
+        if d.exists():
+            # v0.5.5: a reused fid name (frame deleted then added again) must
+            # not inherit the old frame's HITL state
+            from . import hitl as hitl_mod
+
+            hitl_mod.clear(store, pid, fid)
         created.append(fid)
         ext = Path(filename or "").suffix.lower()
         if ext not in (".png", ".jpg", ".jpeg", ".webp"):

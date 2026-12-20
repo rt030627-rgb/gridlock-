@@ -422,3 +422,266 @@ def step_a0(rgba: np.ndarray, tau_bg: float = 0.06, alpha_threshold: int = ALPHA
         if frac < 0.01 or frac > 0.95 or not consistent:
             return A0Result(rgba, fg, "needs_hitl", 0.3, None, warns)
     return A0Result(rgba, np.ones((h, w), dtype=bool), "needs_hitl", 0.3, None, warns)
+
+
+# --- v0.5.5: A0 HITL suggestions (detect only — never auto-remove) -----------
+#
+# Three residue patterns the diagnosis (reports/v050_step0_diagnosis.md §2)
+# found surviving A0.  Detection only returns a pixel mask + details; nothing
+# here touches the foreground mask.  The Studio shows a suggestion banner and
+# applies a mask only when the user clicks, recording it on the frame's undo
+# stack (server/frames.py).
+
+def _shift_bg_adjacent(mask: np.ndarray) -> np.ndarray:
+    """Pixels of ``mask`` 4-adjacent to a False pixel of the same array."""
+    out = np.zeros_like(mask)
+    out[1:, :] |= mask[1:, :] & ~mask[:-1, :]
+    out[:-1, :] |= mask[:-1, :] & ~mask[1:, :]
+    out[:, 1:] |= mask[:, 1:] & ~mask[:, :-1]
+    out[:, :-1] |= mask[:, :-1] & ~mask[:, 1:]
+    return out
+
+
+def _detect_corner_watermark(fg: np.ndarray, corner_frac: float = 0.2,
+                             max_frac: float = 0.03) -> dict | None:
+    """Small foreground component detached from the main one, inside a corner zone."""
+    from .topology import label_components
+
+    if fg.sum() == 0:
+        return None
+    lab, n = label_components(fg, conn8=True)
+    if n < 2 or n > 64:
+        return None
+    areas = np.bincount(lab.reshape(-1), minlength=n + 1)
+    main = int(np.argmax(areas[1:])) + 1
+    total = float(areas[1:].sum())
+    h, w = fg.shape
+    zx, zy = corner_frac * w, corner_frac * h
+    best = None
+    for i in range(1, n + 1):
+        if i == main:
+            continue
+        a = int(areas[i])
+        if a <= 0 or a >= max_frac * total:
+            continue
+        ys, xs = np.nonzero(lab == i)
+        y0, y1, x0, x1 = int(ys.min()), int(ys.max()), int(xs.min()), int(xs.max())
+        in_corner = ((x1 < zx and y1 < zy) or (x0 >= w - zx and y1 < zy)
+                     or (x1 < zx and y0 >= h - zy) or (x0 >= w - zx and y0 >= h - zy))
+        if not in_corner:
+            continue
+        if best is None or a > best[0]:
+            best = (a, i, (x0, y0, x1 + 1, y1 + 1))
+    if best is None:
+        return None
+    a, i, bbox = best
+    mask = lab == i
+    return {"kind": "corner_watermark", "pixels": int(a), "bbox": list(bbox),
+            "ratio": round(a / max(1.0, total), 4), "mask": mask}
+
+
+def _detect_double_background(rgba: np.ndarray, a0: "A0Result", tau: float = 0.06,
+                              min_area_frac: float = 0.01) -> dict | None:
+    """A second flat colour touching the fg/bg boundary (behind an outer border)."""
+    if a0.bg_mode not in ("solid", "checker"):
+        return None
+    from .color_arr import rgb8_to_oklab_arr
+    from .topology import label_components
+
+    fg = a0.fg
+    if not fg.any() or fg.all():
+        return None
+    adj = _shift_bg_adjacent(fg)
+    if not adj.any():
+        return None
+    pix = rgba[:, :, :3][adj]
+    keys = (pix[:, 0].astype(np.int64) << 16) | (pix[:, 1].astype(np.int64) << 8) | pix[:, 2].astype(np.int64)
+    uniq, cnt = np.unique(keys, return_counts=True)
+    order = np.argsort(-cnt)
+    n_adj = int(keys.size)
+    best = None
+    for k in order[:4]:
+        if cnt[k] < 0.25 * n_adj:
+            break
+        key = int(uniq[k])
+        rgb = ((key >> 16) & 255, (key >> 8) & 255, key & 255)
+        c_lab = rgb8_to_oklab_arr(np.array([rgb], dtype=np.uint8))[0]
+        # passable = fg pixels close to this colour; take components seeded at
+        # the boundary pixels that carry the colour
+        lab_img = rgb8_to_oklab_arr(rgba[:, :, :3])
+        close = fg & (np.sqrt(((lab_img - c_lab[None, None, :]) ** 2).sum(-1)) <= tau)
+        seed = adj & (keys == key).reshape(adj.shape) if False else None
+        h, w = fg.shape
+        seed_mask = np.zeros((h, w), dtype=bool)
+        ys, xs = np.nonzero(adj)
+        sel = keys == key
+        seed_mask[ys[sel], xs[sel]] = True
+        lab_c, nc = label_components(close, conn8=True)
+        ids = np.unique(lab_c[seed_mask])
+        ids = ids[ids > 0]
+        if ids.size == 0:
+            continue
+        region = np.isin(lab_c, ids)
+        area = int(region.sum())
+        if area < min_area_frac * fg.size or area > 0.95 * int(fg.sum()):
+            continue
+        if best is None or area > best[0]:
+            ys2, xs2 = np.nonzero(region)
+            bbox = [int(xs2.min()), int(ys2.min()), int(xs2.max()) + 1, int(ys2.max()) + 1]
+            best = (area, region, rgb, bbox)
+    if best is None:
+        return None
+    area, region, rgb, bbox = best
+    return {"kind": "double_background", "pixels": area, "bbox": bbox,
+            "color": "#%02X%02X%02X" % rgb,
+            "ratio": round(area / max(1.0, float(fg.sum())), 4), "mask": region}
+
+
+def _alpha_or_contrast(rgba: np.ndarray, a0: "A0Result", region: np.ndarray,
+                       bg_lab: np.ndarray | None) -> float:
+    if region.sum() == 0:
+        return 0.0
+    if a0.bg_mode == "alpha":
+        return float(rgba[:, :, 3][region].mean()) / 255.0
+    if bg_lab is None:
+        return 0.0
+    from .color_arr import rgb8_to_oklab_arr
+
+    lab = rgb8_to_oklab_arr(rgba[:, :, :3][region])
+    return float(np.sqrt(((lab - bg_lab[None, :]) ** 2).sum(1)).mean())
+
+
+def _detect_floor_reflection(rgba: np.ndarray, a0: "A0Result",
+                             max_side: int = 128, min_iou: float = 0.55) -> dict | None:
+    """Vertically mirrored copy below the main foreground, lower contrast/alpha."""
+    fg = a0.fg
+    if fg.sum() == 0:
+        return None
+    h, w = fg.shape
+    if h < 16 or w < 8:
+        return None
+    step = max(1, int(np.ceil(max(h, w) / float(max_side))))
+    small = fg[::step, ::step]
+    hs, ws = small.shape
+    if hs < 8:
+        return None
+    ys_any = np.flatnonzero(small.any(axis=1))
+    if ys_any.size < 4:
+        return None
+    y_top, y_bot = int(ys_any[0]), int(ys_any[-1])
+    area_fg = int(small.sum())
+
+    def _overlap(c: float):
+        """Intersection/union of rows mirrored about axis c (in small rows)."""
+        inter = 0
+        union = 0
+        rows = []
+        lo = max(y_top, int(np.ceil(2 * c - y_bot)))
+        hi = y_bot
+        for y in range(int(np.ceil(c)) + 1, hi + 1):
+            ym = int(round(2 * c - y))
+            if ym < lo or ym >= y:
+                continue
+            a = small[y]; b = small[ym]
+            inter += int((a & b).sum())
+            union += int((a | b).sum())
+            if (a & b).any():
+                rows.append(y)
+        if union <= 0:
+            return 0.0, []
+        return inter / float(union), rows
+
+    best = None
+    span = y_bot - y_top
+    for c in np.arange(y_top + 0.3 * span, y_top + 0.85 * span, 0.5):
+        iou, rows = _overlap(float(c))
+        if iou < min_iou or not rows:
+            continue
+        if best is None or iou > best[0]:
+            best = (iou, float(c), rows)
+    if best is None:
+        return None
+    iou, c, rows = best
+    refl_small = np.zeros_like(small)
+    for y in rows:
+        refl_small[y] = small[y] & small[int(round(2 * c - y))]
+    # the reflected part must be a real share of the foreground, and the
+    # untouched main part must exist above the axis
+    if not small[:int(c)].any():
+        return None
+    refl = np.zeros_like(fg)
+    up = np.repeat(np.repeat(refl_small, step, axis=0), step, axis=1)
+    refl[:min(h, up.shape[0]), :min(w, up.shape[1])] = up[:h, :w]
+    refl &= fg
+    if refl.sum() < 0.02 * fg.sum():
+        return None
+    main = fg & ~refl
+    if main.sum() == 0:
+        return None
+    bg_lab = None
+    if a0.bg_mode != "alpha":
+        from .color_space import srgb8_to_oklab
+        bg = ~fg
+        if bg.any():
+            cc = rgba[:, :, :3][bg].mean(axis=0)
+            bg_lab = np.array(srgb8_to_oklab((float(cc[0]), float(cc[1]), float(cc[2]))))
+    c_refl = _alpha_or_contrast(rgba, a0, refl, bg_lab)
+    c_main = _alpha_or_contrast(rgba, a0, main, bg_lab)
+    # a reflection is fainter than the object itself
+    if c_main <= 0 or c_refl > 0.85 * c_main:
+        return None
+    ys, xs = np.nonzero(refl)
+    bbox = [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1]
+    return {"kind": "floor_reflection", "pixels": int(refl.sum()), "bbox": bbox,
+            "ratio": round(float(refl.sum()) / max(1.0, float(fg.sum())), 4),
+            "symmetry": round(float(iou), 3),
+            "contrast_ratio": round(float(c_refl / c_main), 3), "mask": refl}
+
+
+_SUGGEST_MAX_SIDE = 256
+
+
+def detect_a0_suggestions(rgba: np.ndarray, a0: "A0Result",
+                          max_side: int = _SUGGEST_MAX_SIDE) -> list[dict]:
+    """All A0 HITL suggestion candidates for this frame (full-size masks).
+
+    Detection runs on a step-downsampled copy (max side ``max_side``) so a
+    16MP input costs the same as a 256px one; the returned masks are upsampled
+    back (nearest), intersected with the frame's foreground and returned at
+    full resolution.  Nothing here modifies ``a0.fg``.
+    """
+    h, w = a0.fg.shape
+    step = max(1, int(np.ceil(max(h, w) / float(max_side))))
+    if step > 1:
+        small_rgba = np.ascontiguousarray(rgba[::step, ::step])
+        small_fg = np.ascontiguousarray(a0.fg[::step, ::step])
+        small_a0 = A0Result(small_rgba, small_fg, a0.bg_mode, a0.bg_confidence)
+    else:
+        small_a0 = a0
+    out: list[dict] = []
+    wm = _detect_corner_watermark(small_a0.fg)
+    if wm is not None:
+        out.append(wm)
+    db = _detect_double_background(small_rgba if step > 1 else rgba, small_a0)
+    if db is not None:
+        out.append(db)
+    rf = _detect_floor_reflection(small_rgba if step > 1 else rgba, small_a0)
+    if rf is not None:
+        out.append(rf)
+    if step > 1:
+        for s_ in out:
+            m = s_["mask"]
+            up = np.repeat(np.repeat(m, step, axis=0), step, axis=1)[:h, :w]
+            full = np.zeros_like(a0.fg)
+            full[:up.shape[0], :up.shape[1]] = up
+            full &= a0.fg
+            if full.sum() == 0:
+                s_["mask"] = None
+            else:
+                s_["mask"] = full
+                ys, xs = np.nonzero(full)
+                s_["bbox"] = [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1]
+                s_["pixels"] = int(full.sum())
+                s_["ratio"] = round(float(full.sum()) / max(1.0, float(a0.fg.sum())), 4)
+        out = [s_ for s_ in out if s_.get("mask") is not None]
+    return out

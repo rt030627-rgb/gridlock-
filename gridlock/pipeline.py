@@ -189,6 +189,10 @@ def run_stage_a(
     sample = sample_cells(
         rgba, a0.fg, edges_x, edges_y,
         alpha_core=p["alpha_core_ratio"], alpha_bg=p["alpha_bg_ratio"],
+        # v0.5.5: spec §5.2 minority-feature preservation (was declared in
+        # schemas but never read by the sampler).
+        minority_ratio=p.get("minority_ratio"),
+        minority_delta_e=float(p.get("minority_delta_e", 0.25)),
     )
     timings["a2_ms"] = (time.perf_counter() - t2) * 1000
 

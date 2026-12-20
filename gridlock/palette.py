@@ -172,13 +172,40 @@ def build_palette(
         return PaletteResult(rgb, rgb8_to_oklab_arr(rgb), hexes, len(hexes))
 
     k = min(palette_size, u_pts.shape[0])
-    centers, _ = kmeans_pp(u_pts, u_ws, k, seed=seed)
-    centers, _ = complete_linkage_merge(centers, u_ws[: len(centers)] if len(u_ws) >= len(centers) else u_ws,
-                                        threshold=merge_delta_e)
+    centers, labels = kmeans_pp(u_pts, u_ws, k, seed=seed)
+    # v0.5.5: pass the weight each cluster ACTUALLY accumulated.  v0.5.0 passed
+    # u_ws[:len(centers)] — the weights of the first k colours in the unique
+    # list, not the clusters' own weights (kmeans_pp reorders/re-seeds centres),
+    # so a merge averaged the wrong two clusters.
+    cluster_w = np.bincount(labels, weights=u_ws, minlength=len(centers)).astype(np.float64)
+    if len(cluster_w) > len(centers):
+        cluster_w = cluster_w[: len(centers)]
+    centers, _ = complete_linkage_merge(centers, cluster_w, threshold=merge_delta_e)
     if use_ramp and 0 < len(centers) < palette_size:
         ramped = build_ramp(centers, total_max=palette_size)
-        if len(ramped) > len(centers):
-            centers = ramped
+        offer = ramped if len(ramped) > len(centers) else centers
+        # v0.5.5: keep only palette slots that an actual cell colour maps to.
+        # build_ramp fills the empty slots with synthetic OKLCH tones; when none
+        # of the observed colours is nearest to one of them the slot is unused
+        # filler (palette bloat) and is dropped.
+        all_c = np.vstack([centers, offer])
+        d = np.sqrt(((u_pts[:, None, :] - all_c[None, :, :]) ** 2).sum(axis=-1))
+        used = np.zeros(len(all_c), dtype=bool)
+        used[np.argmin(d, axis=1)] = True
+        if used.any():
+            centers = all_c[used]
+            # v0.5.5: a ramp slot can quantise to the same sRGB8 as a kept
+            # centre — keep one palette entry per quantised colour.
+            q = oklab_to_rgb8_arr(centers)
+            seen = set()
+            keep = []
+            for i, c in enumerate(q):
+                key = (int(c[0]), int(c[1]), int(c[2]))
+                if key not in seen:
+                    seen.add(key)
+                    keep.append(i)
+            if len(keep) < len(centers):
+                centers = centers[keep]
 
     rgb = oklab_to_rgb8_arr(centers).astype(np.uint8)
     hexes = ["#%02X%02X%02X" % (int(r), int(g), int(b)) for r, g, b in rgb]

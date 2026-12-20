@@ -236,3 +236,12 @@ button.danger { color: #ffb3ab; border-color: #7a3d38; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 /* v0.4.5: the toast always sits above the loading overlay and any workspace layer */
 .toast { z-index: 100; }
+
+/* v0.5.5: A0 HITL suggestion banner */
+.banner.hitl { display: block; background: #1d3554; color: #d8e8ff; border-color: #2f5b91; }
+.banner.hitl[hidden] { display: none; }
+.hitl-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; margin-bottom: 4px; }
+.hitl-list { display: flex; flex-direction: column; gap: 4px; }
+.hitl-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+.hitl-row .hitl-meta { opacity: 0.8; margin-left: 6px; }
+.hitl-row .hitl-actions { display: flex; gap: 4px; flex: 0 0 auto; }

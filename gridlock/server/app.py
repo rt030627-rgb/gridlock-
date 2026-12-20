@@ -524,6 +524,110 @@ def create_app(project_root: str | Path, security: Security | None = None,
         mime = "image/png" if p.suffix.lower() == ".png" else "image/jpeg" if p.suffix.lower() in (".jpg", ".jpeg") else "image/webp"
         return FileResponse(p, media_type=mime)
 
+    # --- v0.5.5: A0 HITL suggestion apply / ignore / undo -----------------------
+    @app.post("/api/projects/{pid}/frames/{fid}/a0-suggestions/apply")
+    async def a0_suggestion_apply(pid: str, fid: str, request: Request):
+        """Apply one A0 suggestion (watermark / double bg / reflection): pushes the
+        suggestion mask on this frame's undo stack, then re-renders the frame."""
+        from . import frames as frames_mod
+        from . import hitl as hitl_mod
+        from . import studio as studio_mod
+
+        if not frames_mod.valid_fid(fid):
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_FRAME_ID"})
+        body = await request.json()
+        kind = str((body or {}).get("kind") or "")
+        if kind not in hitl_mod.KINDS:
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_REQUEST",
+                                                          "message": "unknown suggestion kind"})
+        import asyncio
+
+        from . import compute as compute_mod
+
+        def _do(ev):
+            entry = studio_mod.apply_a0_suggestion(store, pid, fid, kind)
+            if entry is None:
+                raise HTTPException(status_code=404)
+            return _render_after_hitl(store, pid, fid, ev)
+
+        job = await asyncio.to_thread(compute_mod.run, pid, "preview", _do, None, None, fid)
+        if job["status"] != "done":
+            code = job.get("error_code") or "E_BAD_REQUEST"
+            return JSONResponse(status_code=400, content=upload_error_body(code, job.get("error") or ""))
+        return JSONResponse(job["result"])
+
+    @app.post("/api/projects/{pid}/frames/{fid}/a0-suggestions/ignore")
+    async def a0_suggestion_ignore(pid: str, fid: str, request: Request):
+        """Remember that this frame's user dismissed one suggestion kind."""
+        from . import frames as frames_mod
+        from . import hitl as hitl_mod
+
+        if not frames_mod.valid_fid(fid):
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_FRAME_ID"})
+        body = await request.json()
+        kind = str((body or {}).get("kind") or "")
+        if kind not in hitl_mod.KINDS:
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_REQUEST"})
+        hitl_mod.add_ignored(store, pid, fid, kind)
+        st = frames_mod.load_state(store, pid, fid)
+        if st and isinstance(st.get("result"), dict):
+            st["result"]["a0_suggestions"] = [
+                s for s in (st["result"].get("a0_suggestions") or []) if s.get("kind") != kind
+            ]
+            frames_mod.save_state(store, pid, fid, st)
+        return JSONResponse({"ignored": hitl_mod.load(store, pid, fid).get("ignored", []),
+                             "frame_id": fid})
+
+    @app.post("/api/projects/{pid}/frames/{fid}/a0-suggestions/undo")
+    async def a0_suggestion_undo(pid: str, fid: str, request: Request):
+        """Undo the last applied A0 suggestion (one Undo restores the frame)."""
+        from . import frames as frames_mod
+        from . import hitl as hitl_mod
+        from . import studio as studio_mod
+
+        if not frames_mod.valid_fid(fid):
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_FRAME_ID"})
+        if hitl_mod.undo_depth(store, pid, fid) == 0:
+            return JSONResponse(status_code=409, content={"error_code": "E_NOTHING_TO_UNDO"})
+        hitl_mod.pop_applied(store, pid, fid)
+        import asyncio
+
+        from . import compute as compute_mod
+
+        job = await asyncio.to_thread(compute_mod.run, pid, "preview",
+                                      lambda ev: _render_after_hitl(store, pid, fid, ev),
+                                      None, None, fid)
+        if job["status"] != "done":
+            code = job.get("error_code") or "E_BAD_REQUEST"
+            return JSONResponse(status_code=400, content=upload_error_body(code, job.get("error") or ""))
+        return JSONResponse(job["result"])
+
+    def _render_after_hitl(store, pid: str, fid: str, ev):
+        """Re-run the frame's preview with its last params after a HITL change."""
+        from . import frames as frames_mod
+        from . import studio as studio_mod
+
+        st = frames_mod.load_state(store, pid, fid)
+        if st is None:
+            raise HTTPException(status_code=404)
+        params = st.get("params") or {}
+        body = {
+            "frame_id": fid,
+            "candidate_index": int(params.get("candidate_index", st.get("selected", {}).get("index", 0)) or 0),
+            "palette_size": params.get("palette_size"),
+            "outline": params.get("outline", "none"),
+            "dither": bool(params.get("dither", False)),
+            "phase_dx": float(params.get("phase_dx", 0.0) or 0.0),
+            "phase_dy": float(params.get("phase_dy", 0.0) or 0.0),
+            "orphan_max_delta_e": float(params.get("orphan_max_delta_e", 0.15) or 0.15),
+            "mode": params.get("mode", "snap"),
+            "target_size": int(params.get("target_size", 32) or 32),
+            "manual": st.get("manual"),
+        }
+        if frames_mod.edited_palette(store, pid, fid, st) is not None:
+            body["palette_lock"] = True
+        return studio_mod.handle_preview(store, pid, body, fid=fid, cancel_event=ev)
+
     @app.post("/api/projects/{pid}/stage-a/preview")
     async def stage_a_preview(pid: str, request: Request):
         """Compute-only: If-Match exempt; response carries the current revision.

@@ -122,9 +122,11 @@ def get_a0(store, pid: str, rgba: np.ndarray, fid: str = "0",
             bits = np.unpackbits(np.frombuffer(bp.read_bytes(), dtype=np.uint8))[: w * h]
             fg = bits.reshape(h, w).astype(bool)
             rgba, _ = denoise_if_noisy(rgba)  # v0.2.5 Step 3: same input A0 judged
-            return A0Result(rgba, fg, meta.get("bg_mode", "unknown"),
+            base = A0Result(rgba, fg, meta.get("bg_mode", "unknown"),
                             float(meta.get("bg_confidence", 0.0)), None,
                             list(meta.get("warnings", [])))
+            # v0.5.5: applied HITL suggestions narrow the foreground mask
+            return _apply_hitl_mask(store, pid, fid, base)
     cache_mod.COUNTERS["a0_miss"] += 1
     warns: list[str] = []
     a0 = step_a0(rgba, tau_bg=DEFAULT_PARAMS["tau_bg"],
@@ -136,7 +138,8 @@ def get_a0(store, pid: str, rgba: np.ndarray, fid: str = "0",
     if key is not None:
         meta_out.update(key)
     jp.write_text(json.dumps(meta_out, ensure_ascii=False))
-    return A0Result(rgba, a0.fg, a0.bg_mode, a0.bg_confidence, None, warns)
+    base = A0Result(rgba, a0.fg, a0.bg_mode, a0.bg_confidence, None, warns)
+    return _apply_hitl_mask(store, pid, fid, base)
 
 
 def _a1_path(store, pid: str, fid: str = "0"):
@@ -169,6 +172,116 @@ def get_a1(store, pid: str, fid: str, key: dict[str, str]) -> list[dict[str, Any
         return None
     cache_mod.COUNTERS["a1_hit"] += 1
     return list(d.get("candidates") or [])
+
+
+# --- v0.5.5: A0 HITL suggestions (cached per source) ---------------------------
+
+def _suggest_path(store, pid: str, fid: str = "0"):
+    from .frames import state_dir
+
+    return state_dir(store, pid, fid) / "a0_suggest.json"
+
+
+def hitl_has_undo(store, pid: str, fid: str) -> bool:
+    from . import hitl as hitl_mod
+
+    return bool(hitl_mod.load(store, pid, fid).get("undo"))
+
+
+def get_a0_suggestions(store, pid: str, fid: str, rgba: np.ndarray,
+                       a0: A0Result) -> list[dict[str, Any]]:
+    """Raw A0 suggestion candidates of the frame (masks included), cached by source_hash.
+
+    Detection itself never changes ``a0.fg``.  The result is stored packed in
+    ``a0_suggest.json`` next to the A0 cache so a preview on a clean frame does
+    not re-run the detectors.
+    """
+    from . import cache as cache_mod
+    from . import frames as frames_mod
+
+    src = frames_mod.source_path(store, pid, fid)
+    sh = cache_mod.source_hash(src)
+    p = _suggest_path(store, pid, fid)
+    h, w = rgba.shape[:2]
+    if p.exists():
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+            if d.get("source_hash") == sh and d.get("w") == w and d.get("h") == h:
+                out = []
+                for it in d.get("items", []):
+                    bits = np.unpackbits(np.frombuffer(base64.b64decode(it["mask_b64"]),
+                                                       dtype=np.uint8))[: h * w]
+                    item = dict(it)
+                    item.pop("mask_b64", None)
+                    item["mask"] = bits.reshape(h, w).astype(bool)
+                    out.append(item)
+                return out
+        except Exception:
+            pass
+    from ..preprocess import detect_a0_suggestions
+
+    if hitl_has_undo(store, pid, fid):
+        # a mask is applied: detect on the source-level (unmasked) foreground
+        a0 = _a0_base(store, pid, fid, rgba)
+    raw = detect_a0_suggestions(a0.rgba, a0)
+    items = []
+    for it in raw:
+        m = it.get("mask")
+        entry = {k: v for k, v in it.items() if k != "mask"}
+        entry["mask_b64"] = _b64(np.packbits(np.ascontiguousarray(m.reshape(-1).astype(np.uint8))).tobytes())
+        items.append(entry)
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({"source_hash": sh, "w": w, "h": h, "items": items},
+                                ensure_ascii=False))
+    except Exception:
+        pass
+    return raw
+
+
+def apply_a0_suggestion(store, pid: str, fid: str, kind: str) -> dict[str, Any] | None:
+    """Push one suggestion mask on the frame's undo stack (no preview here)."""
+    from . import frames as frames_mod
+    from . import hitl as hitl_mod
+
+    state = frames_mod.load_state(store, pid, fid)
+    src = frames_mod.source_path(store, pid, fid)
+    if state is None or src is None:
+        raise InputError("E_NO_IMAGE", "no image uploaded")
+    from . import cache as cache_mod
+
+    # A0 base (without applied masks): suggestions are detected on the raw fg
+    rgba = load_rgba_cached(store, pid, src)
+    h, w = rgba.shape[:2]
+    base_a0 = _a0_base(store, pid, fid, rgba)
+    raw = get_a0_suggestions(store, pid, fid, base_a0.rgba, base_a0)
+    for s in raw:
+        if s.get("kind") == kind and s.get("mask") is not None:
+            return hitl_mod.push_applied(store, pid, fid, kind, s["mask"], s)
+    return None
+
+
+def _a0_base(store, pid: str, fid: str, rgba: np.ndarray) -> A0Result:
+    """A0 result of the frame's source without any HITL-applied mask."""
+    from ..preprocess import step_a0
+    from ..schemas import DEFAULT_PARAMS
+
+    warns: list[str] = []
+    a0 = step_a0(rgba, tau_bg=DEFAULT_PARAMS["tau_bg"],
+                 alpha_threshold=DEFAULT_PARAMS["alpha_threshold"], warnings_out=warns)
+    return A0Result(a0.rgba, a0.fg, a0.bg_mode, a0.bg_confidence, None, warns)
+
+
+def _apply_hitl_mask(store, pid: str, fid: str, a0: A0Result) -> A0Result:
+    """Intersect the frame's foreground mask with the applied HITL masks."""
+    from . import hitl as hitl_mod
+
+    h, w = a0.fg.shape
+    am = hitl_mod.applied_mask(store, pid, fid, h, w)
+    if am is None:
+        return a0
+    fg = a0.fg & ~am
+    return A0Result(a0.rgba, fg, a0.bg_mode, a0.bg_confidence, None, list(a0.warnings or []))
 
 
 # --- result payload ----------------------------------------------------------
@@ -212,6 +325,22 @@ def result_payload(res: StageAResult, *, revision: int, image: dict[str, Any] | 
     if candidates is not None:
         out["candidates"] = candidates
     return out
+
+
+def attach_hitl(payload: dict[str, Any], store, pid: str, fid: str,
+                rgba: np.ndarray, a0: A0Result) -> None:
+    """v0.5.5: add the frame's A0 suggestion list and undo depth to a payload."""
+    from . import hitl as hitl_mod
+
+    try:
+        raw = get_a0_suggestions(store, pid, fid, a0.rgba, a0)
+    except Exception:
+        raw = []
+    applied = {e.get("kind") for e in hitl_mod.load(store, pid, fid).get("undo", [])}
+    raw_not_applied = [s for s in raw if s.get("kind") not in applied]
+    payload["a0_suggestions"] = hitl_mod.filter_suggestions(store, pid, fid, raw_not_applied)
+    payload["hitl_undo"] = hitl_mod.undo_depth(store, pid, fid)
+    payload["hitl_applied"] = sorted(applied)
 
 
 def mask_keys(store, pid: str, rows: int, cols: int, fid: str = "0") -> list[str]:
@@ -312,6 +441,9 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
         raise
     check_cancel(cancel_event)
     invalidate_a0(store, pid)
+    from . import hitl as hitl_mod
+
+    hitl_mod.clear(store, pid, "0")   # v0.5.5: a new source resets HITL state
     progress_mod.set_progress(pid, "a0")
     from . import cache as cache_mod
 
@@ -348,6 +480,7 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
         rev = int(store.read_meta(pid).get("revision", 1))
         state["result"] = result_payload(res, revision=rev, image=image,
                                          candidates=cand, ambiguous=False, params=params)
+        attach_hitl(state["result"], store, pid, "0", a0.rgba, a0)
         store.clear_mask(pid, MASK_FID)
         state["result"]["protected_keys"] = []
         state["result"]["frame_id"] = "0"
@@ -422,6 +555,7 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
                                      candidates=candidates,
                                      ambiguous=bool(state["ambiguous"]),
                                      params=params)
+    attach_hitl(state["result"], store, pid, "0", a0.rgba, a0)
     # A-18: a new image invalidates the old protection mask (it belongs to the old grid)
     store.clear_mask(pid, MASK_FID)
     state["result"]["protected_keys"] = []
@@ -635,6 +769,8 @@ def handle_preview(store, pid: str, body: dict[str, Any], fid: str = "0",
     payload["manual"] = manual if mode == "snap" else None
     payload["frame_id"] = fid
     payload["protected_keys"] = mask_keys(store, pid, res.idx.shape[0], res.idx.shape[1], fid)
+    # v0.5.5: suggestion list comes from the source-level A0 (cached by source_hash)
+    attach_hitl(payload, store, pid, fid, a0.rgba, a0)
     state["result"] = payload
     state["manual"] = manual if mode == "snap" else None
     state["selected"] = {"index": ci, "grid": {

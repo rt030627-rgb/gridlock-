@@ -65,11 +65,15 @@ def mask_version(store, pid: str, fid: str) -> str:
 
 
 def frame_key(store, pid: str, fid: str) -> dict[str, str]:
-    """The cache key for one frame: source_hash + mask_version."""
+    """The cache key for one frame: source_hash + mask_version (+ hitl_version)."""
     from . import frames as frames_mod
+    from . import hitl as hitl_mod
 
     src = frames_mod.source_path(store, pid, fid)
-    return {"source_hash": source_hash(src), "mask_version": mask_version(store, pid, fid)}
+    return {"source_hash": source_hash(src), "mask_version": mask_version(store, pid, fid),
+            # v0.5.5: applying/undoing an A0 HITL suggestion changes the
+            # foreground mask, so the key changes and A0 (and A1) recompute.
+            "hitl_version": hitl_mod.hitl_version(store, pid, fid)}
 
 
 def key_matches(stored: dict[str, Any] | None, key: dict[str, str]) -> bool:

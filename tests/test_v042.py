@@ -310,7 +310,11 @@ def test_e2e_frame_candidates_and_auto_sync(tmp_path):
             assert n == 3, n
             info = pg.inner_text("#info")
             assert "solid" in info or "—" not in info.split("bg")[1].split("\n")[0], info
-            assert "0 ms" not in info, info
+            # the time row must be > 0 ms ("0 ms" as a raw substring also matches
+            # "80 ms", so check the row value itself)
+            import re as _re
+            _tm = _re.search(r"\n(\d+) ms", info)
+            assert _tm and int(_tm.group(1)) > 0, info
             # switch to frame 2 and frame 1: candidates stay populated
             for i in (2, 1):
                 pg.click(f"#filmstrip .fchip:nth-child({i})")

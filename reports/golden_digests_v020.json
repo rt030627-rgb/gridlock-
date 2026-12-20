@@ -91,24 +91,17 @@
       }
     },
     "gaussian_noise_k8": {
-      "semantic_digest": "048de82c03906f899ab4bf112ededf32bd70526ba56c4214c7c5dd350d5c4026",
+      "semantic_digest": "fd8623d065af40978b1428d59d246a2d37ad815e84033b754cce17c6de106d3f",
       "idx_shape": [
         16,
         16
       ],
       "palette_hex": [
-        "#143994",
         "#3F6ED7",
-        "#A39DFF",
-        "#7F9624",
-        "#D8C43F",
-        "#E9FFA5",
-        "#8C1C00",
+        "#D9C63F",
         "#D8403E",
-        "#FF9153",
-        "#00A055",
-        "#41D85B",
-        "#4BFFD9"
+        "#40D85B",
+        "#8B49C5"
       ],
       "grid_chosen": {
         "pitch_x": 8.0,
@@ -120,20 +113,20 @@
       }
     },
     "pixelize_t16": {
-      "semantic_digest": "ecfadb278bff8018b637a9dd46b5f7b335f58dddc421d53db0fd976995c9e572",
+      "semantic_digest": "9fde41b59d5157c19de258139c281592fca62fd6e6bd02b5814abdda28fd3f1b",
       "idx_shape": [
         16,
         16
       ],
       "palette_hex": [
-        "#6882BD",
-        "#C1B45D",
-        "#C48C61",
-        "#7BA795",
-        "#CF5A55",
-        "#A36C96",
-        "#80CD60",
-        "#7C63C4"
+        "#636DCC",
+        "#6BD55C",
+        "#8C50C3",
+        "#C6C54E",
+        "#D4504B",
+        "#7CA59B",
+        "#A56995",
+        "#C19A64"
       ],
       "grid_chosen": {
         "pitch_x": 6.25,

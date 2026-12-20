@@ -305,3 +305,20 @@ calibration 272·270 변동 0(구제 0, 역행 0). 골든 5/168 변동(모두 �
   - gaussian_noise 7/8 (0.875) · bilinear 5/8 (0.625; v0.4.5 4/8) · scale_odd 3/8 (0.375) · bicubic 2/8 (0.250)
   - 역행 카테고리 0. aligned_accuracy 평균 0.7395 (보조).
 - **수치 검증:** 전체 pytest **247 passed, 6 skipped**(신규 `tests/test_v050.py` 5건 포함; skip 6건은 playwright 미설치로 건너뛴 E2E — 설치 후 실행 5 passed, 1건 타이밍 플레이크로 단독 재실행 1 passed), golden 168 0 diff, check_licenses 0 copyleft, 1024px Stage A < 2.0s, 버전 0.5.0.
+
+## v0.5.5 · A3 가중치 병합 수정 · A2 소수 피처 보존 · A0 HITL 3종 제안
+
+**범위:** `gridlock/palette.py`(A3), `gridlock/sampler.py`(A2), `gridlock/pipeline.py`(A2 파라미터 배선), `gridlock/preprocess.py`(A0 감지 함수 — `step_a0` 동작 무변경), `gridlock/server/{hitl,cache,studio,app,sheet}.py`, Studio 프론트(`app.js`, `i18n.js`, `index.html`, `styles.css`). **A1(`grid_recover.py`) 무변경.**
+**데이터 격리:** minority 임계치 검증은 `split=calibration`만 사용, `split=evaluation`은 구현 완료 후 최종 1회 측정(`reports/gate_a2_eval.json`).
+
+1. **A3 `complete_linkage_merge` 가중치 인덱스 수정** — `kmeans_pp`가 돌려준 `labels`로 클러스터별 실제 누적 가중치 `np.bincount(labels, weights=u_ws)`를 만들어 넘긴다(이전에는 `u_ws[:len(centers)]` — 고유색 목록의 앞 k개 가중치). **`build_ramp`:** 램프가 생성한 합성 색 중 **어떤 관측 셀 색도 최근접으로 배정하지 않는 슬롯은 버린다**(`palette = observed ∪ ramp` 중 사용된 것만). 사용한 색 자체는 바꾸지 않는다. 관측 색이 배정된 슬롯만 남기고 sRGB8로 같아진 중복 색도 하나만 남긴다. 골든 168건 팔레트 색 수 합계 1077 → 941.
+2. **A2 `minority_ratio` / `minority_delta_e` 구현 (스펙 §5.2)** — 셀 픽셀을 가중 2-means(결정론적, 초기값=셀 평균·최원점)로 두 클러스터로 나눠 `ratio = w_minor/(w_dom+w_minor)`, `ΔE_OK(minor, dom)`을 구하고, `ratio∈[0.15,0.45]` ∧ `ΔE_OK ≥ 0.25` ∧ 8-이웃 중 1곳의 대표색이 minority 중심과 `ΔE_OK < 0.08`일 때만 셀 대표색을 minority 중심으로 대체한다. `minority_ratio=None`이면 꺼진다. per-cell variance(`var`)는 프리픽스 합·스트립 두 경로에 추가한 한 평면에서 계산(16MP 메모리 예산 유지). 파이프라인은 `DEFAULT_PARAMS["minority_ratio"]`/`["minority_delta_e"]`를 `sample_cells`에 전달한다. **calibration 실측:** 채택 3케이스(4셀) — bicubic 2(`tile_32_411` 1, `background_32_479` 1·2), bilinear 1(`character_32_275` 1). `clean_nearest`·`phase_offset`·`jpeg`·`gaussian_*`·`salt_pepper`·`palette_reduce` 등 13카테고리 채택 0. **임계치 `[0.15, 0.45]`는 스펙 값 그대로 유지**(하한을 0.05~0.10으로 낮추면 salt_pepper 44·gaussian_noise 19셀이 오탐으로 걸림). `split=evaluation` Gate A2 aligned 평균 0.7395 → 0.8109.
+3. **A0 HITL 제안 3종 (감지만 — 자동 삭제 없음)** — `preprocess.detect_a0_suggestions(rgba, a0)`는 `step_a0`의 `fg`를 바꾸지 않고 후보 마스크만 돌려준다. 감지는 최대 변 256px로 스텝 다운샘플해 계산하고 결과 마스크를 원해상도로 되돌린다.
+   - `corner_watermark`: 전경 연결요소 중 주 컴포넌트가 아니고 전체 전경의 3% 미만이며 bbox가 모서리 20% 구역 안에 있는 것.
+   - `double_background`: 전경/배경 경계에 4-인접한 픽셀의 최빈 색(경계 픽셀의 25% 이상)에 가까운(`ΔE ≤ 0.06`) 전경 연결 영역이 전경의 1% 이상 — 외곽 테두리 안쪽 두 번째 단색 배경. 캐릭터 내부 고립 단색은 경계에 닿지 않아 제외.
+   - `floor_reflection`: 전경을 가로축 중심 `c`(`y_top+0.3·span`…`y_top+0.85·span`, 0.5행 간격)로 위아래 반사한 겹침의 IoU ≥ 0.55이고, 그 반사부의 대비/알파가 주 전경의 85% 미만일 때. `symmetry`·`contrast_ratio`·bbox 반환.
+   - **적용/무시/Undo:** `POST /api/projects/{pid}/frames/{fid}/a0-suggestions/{apply|ignore|undo}`. 적용은 제안 마스크를 프레임 `hitl.json`의 undo 스택에 쌓고(= `hitl/<id>.bin` 팩 bool), A0 캐시 키 `hitl_version`을 바꿔 A0·A1을 무효화한 뒤 마지막 파라미터로 다시 렌더한다. `undo`는 스택을 되돌려 1회 원복. `ignore`는 프레임별 `ignored`에 종류를 기록해 파라미터 변경·프레임 전환에도 다시 뜨지 않는다. `a0_suggestions`/`hitl_undo`/`hitl_applied`는 payload에 실린다. 프레임별 `state_dir` 아래에 저장되어 프레임 간 격리. 새 업로드·프레임 삭제 후 같은 fid 재사용 시 초기화.
+4. **i18n** — `hitl.*` 12키를 EN/KO/JA/ZH 4개 사전 모두에 추가(키 139 → 150, 플레이스홀더 `{pixels}` `{ratio}` `{msg}` 패리티).
+5. **골든 168건** — 54건 변동, 전부 `corrupt/*`(bicubic 8, jpeg_q90 8, jpeg_q60 8, gaussian_blur 8, gaussian_noise 8, scale_odd 6, bilinear 5, salt_pepper 3). `orig/*` 40건 변동 0. 정렬 정확도(aligned) 168건 평균 **0.8015 → 0.8559**, exact(≥0.9999) 77 → 83, exact 상실 0, 개선 36건·악화 3건(최대 −0.0156 `bilinear/tile_16_156`). `reports/golden_digests_v020.json`(8케이스) 중 `gaussian_noise_k8`·`pixelize_t16` 2건도 같은 이유로 갱신(digest·palette_hex). `reports/golden_digests.json` 갱신, `--check` 0 diff.
+
+**검증:** `tests/test_v055.py` 15건 신규 + `tests/test_v042.py` E2E 시간 행 검사 1건 수정("0 ms" 부분문자열이 "80 ms"에도 걸리던 것 → 시간 행 정수 값 검사). 전체 pytest **268 passed, 0 skipped**(v0.5.0 247 passed + 6 skipped(E2E, playwright 미설치) + 신규 15 = 268; playwright 설치 후 E2E 6건도 실행). Gate A1 8/8, Gate A2 0.8828(변동 없음). 골든 168 0 diff, check_licenses 0 copyleft, 버전 0.5.5.

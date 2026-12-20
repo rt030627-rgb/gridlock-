@@ -26,6 +26,10 @@
     selectedCandidate: 0,
     ambiguous: false,
     bannerDismissed: false,
+    // v0.5.5: A0 HITL suggestions of the active frame
+    a0Suggestions: [],
+    hitlUndo: 0,
+    hitlApplied: [],
     manual: null,          // v0.3.0: {kind:"grid",cols,rows} | {kind:"pitch",pitch_x,pitch_y}
     phaseDx: 0, phaseDy: 0,
     orphanDe: 0.15,
@@ -128,7 +132,7 @@
       const el = $("load-step");
       if (el) el.textContent = stepLabel(loadStepSpec);
     }
-    if (state.result) { updateStatusBadge(); renderCandidates(); renderPalette(); renderInfo(); }
+    if (state.result) { updateStatusBadge(); renderCandidates(); renderPalette(); renderInfo(); renderHitlBanner(); }
     else setBadge(t("badge.idle"), "muted");
     updateManualUi();
     updateTargetSizeMax();
@@ -323,6 +327,11 @@
       state.outline = payload.params.outline || "none";
     }
     if ("manual" in payload) state.manual = payload.manual || null;
+    // v0.5.5: A0 HITL suggestions travel with the payload
+    if (Array.isArray(payload.a0_suggestions)) state.a0Suggestions = payload.a0_suggestions;
+    if (typeof payload.hitl_undo === "number") state.hitlUndo = payload.hitl_undo;
+    if (Array.isArray(payload.hitl_applied)) state.hitlApplied = payload.hitl_applied;
+    renderHitlBanner();
     updateManualUi();
     if ($("manual-kind")) syncManualInputs();
     updateTargetSizeMax();
@@ -372,6 +381,94 @@
     if (!b) return;
     const show = !!state.result && state.ambiguous && !state.manual && !state.bannerDismissed;
     b.hidden = !show;
+  }
+
+  // ---- v0.5.5: A0 HITL suggestion banner (apply / ignore / undo) ----------
+  function hitlLabel(s) {
+    if (s.kind === "corner_watermark") return t("hitl.cornerWatermark");
+    if (s.kind === "double_background") return t("hitl.doubleBackground");
+    if (s.kind === "floor_reflection") return t("hitl.floorReflection");
+    return s.kind || "";
+  }
+  function renderHitlBanner() {
+    const b = $("hitl-banner"), list = $("hitl-list"), undo = $("hitl-undo");
+    if (!b || !list) return;
+    const items = state.a0Suggestions || [];
+    const show = !!state.result && (items.length > 0 || state.hitlUndo > 0);
+    b.hidden = !show;
+    if (undo) undo.hidden = !(state.hitlUndo > 0);
+    list.innerHTML = "";
+    items.forEach(function (s) {
+      const row = document.createElement("div");
+      row.className = "hitl-row";
+      row.dataset.kind = s.kind;
+      const txt = document.createElement("span");
+      txt.textContent = hitlLabel(s);
+      const meta = document.createElement("span");
+      meta.className = "hitl-meta";
+      meta.textContent = t("hitl.detailFmt", {pixels: s.pixels || 0,
+        ratio: Math.round((s.ratio || 0) * 100)});
+      const acts = document.createElement("span");
+      acts.className = "hitl-actions";
+      const bA = document.createElement("button");
+      bA.className = "mini primary hitl-apply";
+      bA.textContent = t("hitl.apply");
+      bA.addEventListener("click", function () { applyHitl(s.kind); });
+      const bI = document.createElement("button");
+      bI.className = "mini hitl-ignore";
+      bI.textContent = t("hitl.ignore");
+      bI.addEventListener("click", function () { ignoreHitl(s.kind); });
+      acts.appendChild(bA); acts.appendChild(bI);
+      row.appendChild(txt); row.appendChild(meta); row.appendChild(acts);
+      list.appendChild(row);
+    });
+  }
+
+  function hitlUrl(verb) {
+    return "/api/projects/" + state.pid + "/frames/" + encodeURIComponent(state.activeFid) +
+      "/a0-suggestions/" + verb;
+  }
+
+  async function applyHitl(kind) {
+    if (!state.pid || !state.result) return;
+    try {
+      const r = await api(hitlUrl("apply"), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ kind: kind }),
+      });
+      const j = await r.json().catch(function () { return {}; });
+      if (!r.ok) { toast(t("hitl.failed", {msg: errText(j, r.status)}), true); return; }
+      state.hitlUndo = (typeof j.hitl_undo === "number") ? j.hitl_undo : state.hitlUndo + 1;
+      state.hitlApplied = j.hitl_applied || state.hitlApplied;
+      if (j.size) applyResult(j);
+      toast(t("hitl.applied"));
+    } catch (e) { toast(t("hitl.failed", {msg: e.message}), true); }
+  }
+
+  async function ignoreHitl(kind) {
+    if (!state.pid) return;
+    state.a0Suggestions = (state.a0Suggestions || []).filter(function (s) { return s.kind !== kind; });
+    renderHitlBanner();
+    try {
+      await api(hitlUrl("ignore"), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ kind: kind }),
+      });
+    } catch (e) { /* local only */ }
+  }
+
+  async function undoHitl() {
+    if (!state.pid || state.hitlUndo <= 0) return;
+    try {
+      const r = await api(hitlUrl("undo"), { method: "POST",
+        headers: { "content-type": "application/json" }, body: "{}" });
+      const j = await r.json().catch(function () { return {}; });
+      if (!r.ok) { toast(t("hitl.failed", {msg: errText(j, r.status)}), true); return; }
+      if (j.size) applyResult(j);
+      toast(t("hitl.undone"));
+    } catch (e) { toast(t("hitl.failed", {msg: e.message}), true); }
   }
 
   // ---- drawing ----------------------------------------------------------
@@ -733,6 +830,7 @@
     state.redo = [];
     state.paletteEdited = false;
     state.phaseDx = 0; state.phaseDy = 0;
+    state.a0Suggestions = []; state.hitlUndo = 0; state.hitlApplied = [];
     if (state.previewAbort) { state.previewAbort.abort(); state.previewAbort = null; }
     clearTimeout(state.previewTimer);
     clearTimeout(state.maskTimer);
@@ -958,6 +1056,9 @@
       outline: state.outline, paletteSize: state.paletteSize, dither: state.dither,
       selectedCandidate: state.selectedCandidate,
       bannerDismissed: state.bannerDismissed,
+      a0Suggestions: (state.a0Suggestions || []).slice(),
+      hitlUndo: state.hitlUndo,
+      hitlApplied: (state.hitlApplied || []).slice(),
     };
   }
 
@@ -1028,6 +1129,9 @@
       state.outline = f.outline; state.paletteSize = f.paletteSize; state.dither = f.dither;
       state.selectedCandidate = f.selectedCandidate;
       state.bannerDismissed = f.bannerDismissed;
+      state.a0Suggestions = (f.a0Suggestions || []).slice();
+      state.hitlUndo = f.hitlUndo || 0;
+      state.hitlApplied = (f.hitlApplied || []).slice();
       setModeUi(f.mode);
     } else {
       state.undo = []; state.redo = [];
@@ -1035,6 +1139,7 @@
       state.manual = null;
       state.phaseDx = 0; state.phaseDy = 0;
       state.bannerDismissed = false;
+      state.a0Suggestions = []; state.hitlUndo = 0; state.hitlApplied = [];
     }
     // reflect restored controls in the panel
     const ps = $("palette-size"); if (ps) ps.value = state.paletteSize;
@@ -1701,6 +1806,8 @@
     });
     $("undo-btn").addEventListener("click", undoPalette);
     $("redo-btn").addEventListener("click", redoPalette);
+    const hitlUndoBtn = $("hitl-undo");
+    if (hitlUndoBtn) hitlUndoBtn.addEventListener("click", undoHitl);
 
     window.addEventListener("keydown", function (e) {
       const tag = (e.target && e.target.tagName) || "";

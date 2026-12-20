@@ -113,6 +113,14 @@
         <span data-i18n="banner.text">⚠ 격자가 불확실합니다 — 좌측 후보를 선택하거나 셀 크기를 직접 입력해 보세요.</span>
         <button id="ambiguous-dismiss" class="mini" data-i18n="banner.dismiss">닫기</button>
       </div>
+      <div id="hitl-banner" class="banner hitl" hidden>
+        <div class="hitl-body">
+          <div class="hitl-head"><span data-i18n="hitl.title">A0 배경 제안</span>
+            <button id="hitl-undo" class="mini" hidden data-i18n="hitl.undo">배경 되돌리기</button>
+          </div>
+          <div id="hitl-list" class="hitl-list"></div>
+        </div>
+      </div>
       <div id="viewbar" class="viewbar">
         <div class="seg-group" id="view-modes">
           <button class="seg active" data-view="split" data-i18n="view.split">Split</button>
