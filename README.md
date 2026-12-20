@@ -90,17 +90,17 @@ with the release notes.
 | Metric | Result |
 | :--- | :--- |
 | Gate A1 (clean nearest) | **100%** |
-| Gate A2 (`grid_exact`, 16 corruption categories mean) | **87.5%** (≥ 80% pass) |
+| Gate A2 (`grid_exact`, 16 corruption categories mean) | **88.3%** (0.8828; ≥ 80% pass) |
 | 16 MP peak memory | **137.5 MB** (< 150 MB; VmHWM delta 78 MB) |
 | 16 MP elapsed | **12.9 s** |
 | phase_preview p95 | **29.43 ms** (budget 50 ms) |
 | Stage A 1024 px | **942.2 ms** (budget 2000 ms) |
 | Golden digests | **168 cases, 0 diff** |
-| Tests | **248 passed** |
+| Tests | **253 passed** (247 unit + 6 playwright E2E, which skip where playwright is absent) |
 | Dependency licence audit | **0 copyleft** |
 | Packaged app smoke test | `--smoke-test` (static → exchange → Stage A → PNG export) |
 
-Remaining weak spots (documented, not tuned on the evaluation set): bicubic 37.5%, scale_odd 50%, bilinear 50%. The two noise categories (gaussian_noise 87.5%, salt_pepper 100%) improved with v0.2.5's conditional A0 3×3 median.
+Remaining weak spots (documented, not tuned on the evaluation set): bicubic 25.0%, scale_odd 37.5%, bilinear 62.5%. The two noise categories (gaussian_noise 87.5%, salt_pepper 100%) improved with v0.2.5's conditional A0 3×3 median.
 
 ## How It Works
 
@@ -160,7 +160,7 @@ GitHub's `macos-15` (Apple Silicon) runner as a best-effort job.
 - **v0.4.1 — hotfix: frame isolation · cancel** — preview/palette/mask/export read and write the requested `frame_id`'s state (per-frame state, undo/redo stacks, manual grid, mode) / `+ Add frame` and filmstrip drop always append, `Open file` starts a new project / cooperative cancel (`threading.Event`, `POST /jobs/{id}/cancel`, checked across A0–A4 and inside the A1 search loops, re-checked inside the commit lock) / Snap high-res (`max(w,h)>1024`) A1 time budget 6 s — the ≤1024 px path stays bit-identical / Pixelize size slider max `min(256, max(w,h))`, applying a manual grid in Pixelize switches to Snap.
 - **v0.4.0 — six real-use bug fixes** — filmstrip frame switch swaps canvas/candidates/source (sequence guard) / top-level % step loading overlay with cancel / Pixelize-direct upload (`mode=pixelize`, skips Snap A1) with >1024 hint / Pixelize `target_size > source` clamp / manual W×H↔pitch switch pre-fills current values, decimal input / Ctrl+V shows the overlay at once and adds to multi-frame sheets, Ctrl+C copies the result PNG.
 - **v0.3.5 — hole audit · hardening** — input bounds (CLI `--pitch/--grid`, studio manual grid) / `batch` never re-discovers its own output, symlink-safe, Windows reserved names, case-collision `~2` suffix / server: concurrent lock job `409`, cancel re-checked inside the commit lock, frame-id validation, strict `scale`, 64 MB ZIP cap / studio UI: editing locked during a lock job, filmstrip recovers after deleting the active frame, banner refresh / staging·fd·RSS stress re-checked.
-- **Done:** M0 baseline · M1 Stage A (Gate A1 100%, Gate A2 87.5%) · M2 local server security + perf budget · M3 Stage B + exporter · Desktop Studio (A-17) · v0.1.5 studio stabilization · v0.2.0 standalone `.exe` / `.app` packaging + automated release pipeline (A-19) · v0.2.5 A1/A0 vectorization, conditional noise denoise, studio stress test · v0.3.0 manual grid override, folder batch CLI, multi-frame sheet studio + atomic palette lock, Gate A3 observation harness · v0.3.5 hole-audit hardening · v0.4.0 six real-use bug fixes · v0.4.1 frame isolation + cooperative cancel · v0.4.2 preview cache · preemptive cancel · A4 acceleration · v0.4.5 Pixelize aspect ratio · unified high-res toast · Studio i18n.
+- **Done:** M0 baseline · M1 Stage A (Gate A1 100%, Gate A2 87.5%) · M2 local server security + perf budget · M3 Stage B + exporter · Desktop Studio (A-17) · v0.1.5 studio stabilization · v0.2.0 standalone `.exe` / `.app` packaging + automated release pipeline (A-19) · v0.2.5 A1/A0 vectorization, conditional noise denoise, studio stress test · v0.3.0 manual grid override, folder batch CLI, multi-frame sheet studio + atomic palette lock, Gate A3 observation harness · v0.3.5 hole-audit hardening · v0.4.0 six real-use bug fixes · v0.4.1 frame isolation + cooperative cancel · v0.4.2 preview cache · preemptive cancel · A4 acceleration · v0.4.5 Pixelize aspect ratio · unified high-res toast · Studio i18n · v0.5.0 A1 grid detection ablation.
 - **Not adopted (v0.3.0 Stretch):** second-derivative boundary signal — improved `bilinear` (0.5→0.75 at w2=0.2) but regressed `bicubic` (0.375→0.25), so it was rejected per the "no category regression" rule (calibration split only).
 - **Planned:** ComfyUI custom node.
 

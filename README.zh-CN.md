@@ -79,17 +79,17 @@ gridlock snap input.jpg -o output.png   # 零令牌 CLI
 | 指标 | 结果 |
 | :--- | :--- |
 | Gate A1 (clean nearest) | **100%** |
-| Gate A2（`grid_exact`，16 类退化平均） | **87.5%**（≥ 80% 通过） |
+| Gate A2（`grid_exact`，16 类退化平均） | **88.3%**（0.8828，≥ 80% 通过） |
 | 16MP 峰值内存 | **137.5 MB**（< 150 MB，VmHWM 增量 78 MB） |
 | 16MP 耗时 | **12.9 s** |
 | phase_preview p95 | **29.43 ms**（预算 50 ms） |
 | Stage A 1024px | **942.2 ms**（预算 2000 ms） |
 | 黄金摘要 | **168 例，0 diff** |
-| 测试 | **248 passed** |
+| 测试 | **253 passed**（单元 247 + playwright E2E 6，未安装时跳过这 6 项） |
 | 依赖许可证审计 | **0 copyleft** |
 | 打包应用冒烟测试 | `--smoke-test`（静态 → 会话交换 → Stage A → PNG 导出） |
 
-遗留短板（未对评测集调参，如实记录）：bicubic 37.5%、scale_odd 50%、bilinear 50%。两类噪声（gaussian_noise 87.5%、salt_pepper 100%）在 v0.2.5 的条件式 A0 3×3 中值后有所改善。
+遗留短板（未对评测集调参，如实记录）：bicubic 25.0%、scale_odd 37.5%、bilinear 62.5%。两类噪声（gaussian_noise 87.5%、salt_pepper 100%）在 v0.2.5 的条件式 A0 3×3 中值后有所改善。
 
 ## 结构
 
@@ -146,7 +146,7 @@ dist/GridLock/GridLock --smoke-test smoke.json    # 无头检查
 - **v0.4.1 — 热修复：帧隔离 · 取消** — preview/palette/mask/export 读写请求的 `frame_id` 帧状态（每帧状态、undo/redo 栈、手动网格、模式）/ `+ 添加帧` 与胶片条拖放始终追加，`打开文件` 新建项目 / 协作式取消（`threading.Event`、`POST /jobs/{id}/cancel`，在 A0–A4 与 A1 搜索循环内检查，在提交锁内再次检查）/ Snap 高分辨率（`max(w,h)>1024`）A1 时间预算 6 秒 — 1024 及以下路径逐位不变 / Pixelize 尺寸滑块上限 `min(256, 原始长边)`，在 Pixelize 中应用网格时自动切换到 Snap。
 - **v0.4.0 — 6 项实机缺陷修复** — 胶片条切换帧时替换画布、候选与源图（序列守卫）/ 顶层 `%` 分步加载遮罩与取消 / Pixelize 直达上传（`mode=pixelize`，跳过 Snap A1）及 >1024 提示 / Pixelize `target_size > 原图尺寸` 钳制 / 手动 W×H↔pitch 切换自动填入当前值、支持小数 / Ctrl+V 立即显示遮罩并添加多帧，Ctrl+C 复制结果 PNG。
 - **v0.3.5 — 全面漏洞审计 · 加固** — 输入边界（CLI `--pitch/--grid`、工作台手动网格）/ `batch` 不重复发现自身输出、符号链接安全、Windows 保留名、大小写冲突 `~2` / 服务器并发锁任务 `409`、提交前取消复查、帧 ID 校验、严格校验 `scale`、ZIP 64MB 上限 / 工作台 UI 锁定期间禁止编辑、删除后胶片条恢复、横幅刷新 / 暂存、fd、RSS 压力复测。
-- **已完成：** M0 基线 · M1 Stage A（Gate A1 100%，Gate A2 87.5%）· M2 本地服务器安全 + 性能预算 · M3 Stage B + 导出器 · Desktop Studio (A-17) · v0.1.5 工作台稳定化 · v0.2.0 独立 `.exe` / `.app` 打包 + 自动发布管线 (A-19) · v0.2.5 A1/A0 向量化、条件式噪声去除、工作台压力测试 · v0.3.0 手动网格输入、文件夹批量 CLI、多帧图集工作台 + 原子调色板锁定、Gate A3 观测工具 · v0.3.5 全面审计加固 · v0.4.0 6 项实机缺陷修复 · v0.4.1 帧隔离 + 协作式取消 · v0.4.2 预览缓存 · 抢占取消 · A4 加速 · v0.4.5 Pixelize 宽高比 · 高分辨率提示统一 · 工作台 i18n。
+- **已完成：** M0 基线 · M1 Stage A（Gate A1 100%，Gate A2 87.5%）· M2 本地服务器安全 + 性能预算 · M3 Stage B + 导出器 · Desktop Studio (A-17) · v0.1.5 工作台稳定化 · v0.2.0 独立 `.exe` / `.app` 打包 + 自动发布管线 (A-19) · v0.2.5 A1/A0 向量化、条件式噪声去除、工作台压力测试 · v0.3.0 手动网格输入、文件夹批量 CLI、多帧图集工作台 + 原子调色板锁定、Gate A3 观测工具 · v0.3.5 全面审计加固 · v0.4.0 6 项实机缺陷修复 · v0.4.1 帧隔离 + 协作式取消 · v0.4.2 预览缓存 · 抢占取消 · A4 加速 · v0.4.5 Pixelize 宽高比 · 高分辨率提示统一 · 工作台 i18n · v0.5.0 A1 网格检测 ablation。
 - **未采用（v0.3.0 Stretch）：** 二阶导数边界辅助信号 — `bilinear` 从 0.5 升至 0.75，但 `bicubic` 从 0.375 降至 0.25，依“其他类别不得下降”规则被否决（仅用于校准集的实验）。
 - **计划：** ComfyUI 自定义节点。
 
