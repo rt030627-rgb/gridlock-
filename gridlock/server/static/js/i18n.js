@@ -156,7 +156,10 @@
     "hitl.detailFmt": "{pixels} px · {ratio}% of foreground",
     "hitl.applied": "Applied the background hint",
     "hitl.undone": "Restored the background before the last hint",
-    "hitl.failed": "Could not apply the hint: {msg}"
+    "hitl.failed": "Could not apply the hint: {msg}",
+    "autoPz.text": "High-resolution image ({w}×{h}) — opened in Pixelize for speed.",
+    "autoPz.retrySnap": "Retry with Snap",
+    "autoPz.dismiss": "Dismiss"
   },
   "ko": {
     "badge.idle": "이미지를 열어주세요",
@@ -308,7 +311,10 @@
     "hitl.detailFmt": "{pixels}px · 전경의 {ratio}%",
     "hitl.applied": "배경 제안을 적용했어요",
     "hitl.undone": "마지막 적용 전 배경으로 되돌렸어요",
-    "hitl.failed": "제안을 적용하지 못했어요: {msg}"
+    "hitl.failed": "제안을 적용하지 못했어요: {msg}",
+    "autoPz.text": "고해상도 이미지({w}×{h})라 Pixelize로 빠르게 열었어요.",
+    "autoPz.retrySnap": "Snap으로 재시도",
+    "autoPz.dismiss": "닫기"
   },
   "ja": {
     "badge.idle": "画像を開いてください",
@@ -460,7 +466,10 @@
     "hitl.detailFmt": "{pixels} px · 前景の {ratio}%",
     "hitl.applied": "背景の提案を適用しました",
     "hitl.undone": "最後に適用する前の背景に戻しました",
-    "hitl.failed": "提案を適用できませんでした：{msg}"
+    "hitl.failed": "提案を適用できませんでした：{msg}",
+    "autoPz.text": "高解像度画像（{w}×{h}）のため、Pixelize で素早く開きました。",
+    "autoPz.retrySnap": "Snap で再試行",
+    "autoPz.dismiss": "閉じる"
   },
   "zh": {
     "badge.idle": "请打开一张图片",
@@ -612,7 +621,10 @@
     "hitl.detailFmt": "{pixels} 像素 · 占前景 {ratio}%",
     "hitl.applied": "已应用背景建议",
     "hitl.undone": "已恢复到上次应用之前的背景",
-    "hitl.failed": "无法应用建议：{msg}"
+    "hitl.failed": "无法应用建议：{msg}",
+    "autoPz.text": "高分辨率图片（{w}×{h}），已用 Pixelize 快速打开。",
+    "autoPz.retrySnap": "用 Snap 重试",
+    "autoPz.dismiss": "关闭"
   }
 };
   function detectLang(navLang) {

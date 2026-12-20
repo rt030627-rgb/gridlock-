@@ -275,10 +275,12 @@ def create_app(project_root: str | Path, security: Security | None = None,
             add_ts = int(request.query_params["target_size"]) if request.query_params.get("target_size") else None
         except ValueError:
             add_ts = None
+        add_force_snap = request.query_params.get("force_snap") in ("1", "true", "yes")
+        add_kw = {"force_snap": True} if add_force_snap else {}
         job = await asyncio.to_thread(
             compute_mod.run, pid, "add-frames",
             lambda ev: sheet_mod.add_frames(store, pid, files, cancel_event=ev,
-                                            mode=add_mode, target_size=add_ts),
+                                            mode=add_mode, target_size=add_ts, **add_kw),
             job_id=request.query_params.get("job_id"))
         if job["status"] == "cancelled":
             return JSONResponse(status_code=409, content={
@@ -461,13 +463,15 @@ def create_app(project_root: str | Path, security: Security | None = None,
 
         from . import compute as compute_mod
 
+        up_force_snap = qs.get("force_snap") in ("1", "true", "yes")
+        up_kw = {"force_snap": True} if up_force_snap else {}
         job_id = qs.get("job_id")
         job = await asyncio.to_thread(
             compute_mod.run, pid, "upload",
             lambda ev: studio.handle_upload(store, pid, data, filename, mime,
                                             palette_size=ps, orphan_max_delta_e=orph,
                                             mode=up_mode, target_size=up_ts,
-                                            cancel_event=ev),
+                                            cancel_event=ev, **up_kw),
             job_id=job_id)
         if job["status"] == "cancelled":
             return JSONResponse(status_code=409, content={

@@ -194,25 +194,35 @@ def sample_cells(
                     ok, var, opaque, r_lo, r_hi, minority_delta_e, _cell_px)
 
     # leader-fixed clustering (bin 0.04) with weighted median
-    cells = [(r, c) for r in range(rows) for c in range(cols) if opaque[r, c]]
-    weights = {rc: max(1e-6, float(ar[rc])) for rc in cells}
-    leaders = sorted(cells, key=lambda rc: (-weights[rc], rc))
+    # v0.5.6: flat sorted order + growing center matrix instead of a Python
+    # dict/sort and a centers_arr rebuild per new leader (31,644 cells).
+    rr_o, cc_o = np.nonzero(opaque)
+    _w = np.maximum(1e-6, ar[rr_o, cc_o])
+    order = np.lexsort((cc_o, rr_o, -_w))
+    centers_cap = np.zeros((256, 3), dtype=np.float64)
     centers_list: list[np.ndarray] = []
-    centers_arr = np.zeros((0, 3), dtype=np.float64)
+    n_centers = 0
     cell_index = np.full((rows, cols), -1, dtype=int)
-    for r, c in leaders:
+    for oi in order:
+        r = int(rr_o[oi]); c = int(cc_o[oi])
         lab_c = ok[r, c]
         best = -1
-        if len(centers_list):
-            d = np.sqrt(((centers_arr - lab_c) ** 2).sum(axis=1))
+        if n_centers:
+            d = np.sqrt(((centers_cap[:n_centers] - lab_c) ** 2).sum(axis=1))
             j = int(np.argmin(d))
             if d[j] < 0.04:
                 best = j
         if best < 0:
+            if n_centers == centers_cap.shape[0]:
+                nxt = np.zeros((centers_cap.shape[0] * 2, 3), dtype=np.float64)
+                nxt[:n_centers] = centers_cap
+                centers_cap = nxt
+            centers_cap[n_centers] = lab_c
             centers_list.append(lab_c.copy())
-            centers_arr = np.array(centers_list, dtype=np.float64)
-            best = len(centers_list) - 1
+            best = n_centers
+            n_centers += 1
         cell_index[r, c] = best
+    centers_arr = centers_cap[:n_centers].copy()
 
     centers = centers_arr.copy()
     if len(centers):

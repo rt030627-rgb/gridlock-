@@ -181,6 +181,69 @@ def count_holes(bg_mask: np.ndarray) -> int:
     return sum(1 for i in range(1, n + 1) if i not in border)
 
 
+def _same_colour_cc_fast(idx: np.ndarray) -> int:
+    """v0.5.6: sum of 8-connected components of (idx == v) over v > 0.
+
+    Explicit colour runs per row + union-find over run ids (NumPy edge build,
+    Python union of the (deduped) edge list).  Same count as ``_runs_cc`` with
+    unique background labels; measured 26 ms -> 3.8 ms on a 448x252 grid where
+    this function runs ~230 times per A4 pass (double-pixel trials).
+    """
+    v = np.asarray(idx)
+    fg = v > 0
+    if not fg.any():
+        return 0
+    h, w = v.shape
+    start = np.zeros((h, w), dtype=bool)
+    start[:, 0] = fg[:, 0]
+    start[:, 1:] = fg[:, 1:] & (~fg[:, :-1] | (v[:, 1:] != v[:, :-1]))
+    n_runs = int(start.sum())
+    rid = np.cumsum(start.ravel()).reshape(h, w) - 1
+    ea: list[np.ndarray] = []
+    eb: list[np.ndarray] = []
+
+    def _add(a, b, cond):
+        keep = cond & (a != b)
+        if keep.any():
+            ea.append(a[keep])
+            eb.append(b[keep])
+
+    a, b = rid[:-1], rid[1:]
+    _add(a, b, (v[:-1] == v[1:]) & fg[:-1])
+    _add(a[:, :-1], b[:, 1:], (v[:-1, :-1] == v[1:, 1:]) & fg[:-1, :-1])
+    _add(a[:, 1:], b[:, :-1], (v[:-1, 1:] == v[1:, :-1]) & fg[:-1, 1:])
+    parent = np.arange(n_runs, dtype=np.int64)
+    if ea:
+        A = np.concatenate(ea).astype(np.int64)
+        B = np.concatenate(eb).astype(np.int64)
+        key = np.unique(np.minimum(A, B) * np.int64(n_runs) + np.maximum(A, B) + 1) - 1
+        A = key // n_runs
+        B = key % n_runs
+        # v0.5.6: same pointer-jumping union-find as _runs_cc (vectorised; the
+        # Python union loop cost 8 ms per call x 230 calls in A4).
+        while True:
+            pa = parent[A]
+            pb = parent[B]
+            lo = np.minimum(pa, pb)
+            da = pa > lo
+            db = pb > lo
+            if not (da.any() or db.any()):
+                break
+            parent[A[da]] = lo[da]
+            parent[B[db]] = lo[db]
+            while True:
+                pp = parent[parent]
+                if np.array_equal(pp, parent):
+                    break
+                parent = pp
+        while True:
+            pp = parent[parent]
+            if np.array_equal(pp, parent):
+                break
+            parent = pp
+    return int(len(np.unique(parent)))
+
+
 def _runs_cc(vals: np.ndarray, conn8: bool = True) -> int:
     """Connected components of a label image (cells connect when adjacent and equal).
 
@@ -269,13 +332,7 @@ def _cc_of_mask(mask: np.ndarray, conn8: bool = True) -> int:
 
 def _same_colour_cc(idx: np.ndarray) -> int:
     """Sum of 8-connected components of (idx == v) over v > 0 (background ignored)."""
-    v = np.asarray(idx, dtype=np.int64).copy()
-    bg = v == 0
-    if bg.any():
-        base = int(v.max()) + 2
-        uniq = np.arange(v.size, dtype=np.int64).reshape(v.shape) + base
-        v[bg] = uniq[bg]
-    return _runs_cc(v, True) - int(bg.sum())
+    return _same_colour_cc_fast(idx)
 
 
 def topology_stats(idx: np.ndarray) -> tuple[int, int, int]:
@@ -297,6 +354,32 @@ def _shift(arr, dy, dx):
     xs = slice(max(-dx, 0), w + min(-dx, 0))
     out[yd, xd] = arr[ys, xs]
     return out
+
+
+def _ring_groups(snap: np.ndarray, y: int, x: int, colour: int) -> int:
+    """Number of 8-connected groups of ``colour`` cells in the 8-ring of (y, x)."""
+    h, w = snap.shape
+    y0 = max(0, y - 1); y1 = min(h, y + 2)
+    x0 = max(0, x - 1); x1 = min(w, x + 2)
+    sub = snap[y0:y1, x0:x1] == colour
+    cells = [(yy, xx) for yy, xx in zip(*np.nonzero(sub))
+             if not (yy + y0 == y and xx + x0 == x)]
+    if not cells:
+        return 0
+    cellset = set(cells)
+    groups = 0
+    while cellset:
+        groups += 1
+        stack = [cellset.pop()]
+        while stack:
+            cy, cx = stack.pop()
+            for ddy in (-1, 0, 1):
+                for ddx in (-1, 0, 1):
+                    nc = (cy + ddy, cx + ddx)
+                    if nc in cellset:
+                        cellset.remove(nc)
+                        stack.append(nc)
+    return groups
 
 
 def clean_topology(
@@ -440,6 +523,7 @@ def clean_topology(
         snap = idx.copy()
         if h > 2 and w > 2:
             base_stats = topology_stats(snap)
+            same0 = base_stats[0]
             up = _shift(snap, 1, 0)
             left = _shift(snap, 0, 1)
             ul = _shift(snap, 1, 1)
@@ -475,9 +559,25 @@ def clean_topology(
                 has_zero = 0 in counts
                 newv = sorted(counts.items(), key=lambda kv: (
                     -kv[1], (0 if (has_zero and kv[0] == 0) else 1), kv[0]))[0][0]
-                trial = snap.copy()
-                trial[y, x] = newv
-                if topology_stats(trial) == base_stats:
+                if newv != 0 and v != 0:
+                    # v0.5.6: the foreground mask is unchanged (both nonzero), so
+                    # alpha_cc and holes cannot move.  If both the old and the new
+                    # colour form a single 8-connected ring group around (y,x),
+                    # the same-colour count does not move either (proven and
+                    # measured: 147 of 230 candidates in the 448x252 workload).
+                    # Otherwise re-count the same-colour components in place.
+                    if (_ring_groups(snap, y, x, int(v)) == 1
+                            and _ring_groups(snap, y, x, int(newv)) == 1):
+                        ok_trial = True
+                    else:
+                        snap[y, x] = newv
+                        ok_trial = _same_colour_cc(snap) == same0
+                        snap[y, x] = v
+                else:
+                    trial = snap.copy()
+                    trial[y, x] = newv
+                    ok_trial = topology_stats(trial) == base_stats
+                if ok_trial:
                     idx[y, x] = newv
                     snap[y, x] = newv
                     up[y, x] = left[y, x] = ul[y, x] = newv

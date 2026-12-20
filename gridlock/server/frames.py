@@ -113,6 +113,10 @@ def build_state_from_meta(store, pid: str, fid: str) -> dict[str, Any] | None:
     payload["timings_ms"] = dict(meta.get("timings_ms") or {})
     candidates = list(meta.get("candidates") or [])
     payload["candidates"] = candidates
+    # v0.5.6: a high-res Snap frame that opened in Pixelize carries its banner info
+    if meta.get("auto_pixelized"):
+        ap = dict(meta["auto_pixelized"])
+        payload["auto_pixelized"] = ap
     return {"image": image,
             "ambiguous": bool(meta.get("ambiguous", False)),
             "candidates": candidates,
@@ -120,6 +124,8 @@ def build_state_from_meta(store, pid: str, fid: str) -> dict[str, Any] | None:
             "params": params,
             "manual": None,
             "frame_id": fid,
+            "auto_pixelized": (dict(meta["auto_pixelized"]) if meta.get("auto_pixelized") else None),
+            "upload_mode": ("pixelize" if meta.get("mode") == "pixelize" else "snap"),
             "result": payload}
 
 
@@ -171,6 +177,13 @@ def save_state(store, pid: str, fid: str, state: dict[str, Any]) -> None:
             "warnings": list(res.get("warnings", [])),
             "thumb_b64": res.get("png_b64", ""),
         }
+        if state.get("auto_pixelized"):
+            meta["auto_pixelized"] = dict(state["auto_pixelized"])
+        # v0.5.6: keep the frame's mode/target so a rebuilt state restores them
+        _prm = state.get("params") or {}
+        meta["mode"] = _prm.get("mode", "snap")
+        if _prm.get("target_size") is not None:
+            meta["target_size"] = int(_prm["target_size"])
         _atomic_write(d / "meta.json", json.dumps(meta, ensure_ascii=False).encode())
 
 
@@ -215,6 +228,8 @@ def frame_payload(store, pid: str, fid: str) -> dict[str, Any] | None:
     res.setdefault("protected_keys", studio_mod.mask_keys_for(store, pid, fid,
                                                              int(res["size"][1]), int(res["size"][0])))
     res["params"] = state.get("params", {})
+    if state.get("auto_pixelized"):
+        res["auto_pixelized"] = dict(state["auto_pixelized"])
     ed = edited_palette(store, pid, fid, state)
     if ed:
         res["palette_hex"] = list(ed)

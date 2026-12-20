@@ -26,6 +26,12 @@ STEPS: list[tuple[str, str, int]] = [
     ("done", "완료", 100),
 ]
 STEP_LABELS = {k: (label, pct) for k, label, pct in STEPS}
+# v0.5.6: the next step's % — a long step (A1 search, candidate loop) creeps
+# toward it by elapsed time so the overlay never looks frozen at 60 %.
+_NEXT_PCT = {}
+for _i, (_k, _l, _p) in enumerate(STEPS):
+    _NEXT_PCT[_k] = STEPS[_i + 1][2] if _i + 1 < len(STEPS) else _p
+CREEP_PER_SEC = 6.0
 
 
 def set_progress(pid: str, step: str) -> None:
@@ -40,7 +46,13 @@ def get_progress(pid: str) -> dict[str, Any]:
         st = _STATE.get(pid)
     if st is None:
         return {"pid": pid, "step": "idle", "label": "", "pct": 0, "active": False}
-    return dict(st)
+    out = dict(st)
+    if out.get("active"):
+        gap = _NEXT_PCT.get(out["step"], out["pct"]) - out["pct"]
+        if gap > 1:
+            elapsed = max(0.0, time.time() - float(out.get("at", time.time())))
+            out["pct"] = min(out["pct"] + gap - 1, out["pct"] + int(elapsed * CREEP_PER_SEC))
+    return out
 
 
 def clear_progress(pid: str) -> None:

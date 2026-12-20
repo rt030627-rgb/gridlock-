@@ -416,15 +416,19 @@ def load_protected(store, pid: str, rows: int, cols: int, fid: str = "0") -> np.
 def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
                   palette_size: int | None = None, orphan_max_delta_e: float = 0.15,
                   mode: str = "snap", target_size: int | None = None,
-                  cancel_event=None) -> dict[str, Any]:
+                  cancel_event=None, force_snap: bool = False) -> dict[str, Any]:
     """Save the source image, run A0+A1 once and render the top-3 candidates.
 
     v0.4.0: ``mode="pixelize"`` skips the heavy Snap A1 recovery entirely and
     runs the pixelize pipeline straight away (fast path for large illustrations).
     v0.4.1: ``cancel_event`` cooperatively aborts A0..A4; the snapshot is committed
     in one short locked step only after a final cancel check.
+    v0.5.6: a Snap upload with max(w, h) > 1024 switches to Pixelize at once
+    (target = the given slider value, default 64) and reports
+    ``auto_pixelized = {w, h, target_size}``.  ``force_snap=True`` (the Studio
+    "Retry with Snap" button) runs the Snap path with its 6 s budget instead.
     """
-    from ..cancel import check_cancel, snap_time_budget
+    from ..cancel import check_cancel, resolve_upload_mode, snap_time_budget
     from ..filename_safety import sanitize_filename
     from . import progress as progress_mod
 
@@ -440,6 +444,12 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
         progress_mod.clear_progress(pid)
         raise
     check_cancel(cancel_event)
+    # v0.5.6: high-res Snap → Pixelize (before A0 so the mode is fixed early)
+    _w0, _h0 = int(rgba.shape[1]), int(rgba.shape[0])
+    mode, target_size, auto_pz = resolve_upload_mode(
+        mode, _w0, _h0, target_size, force_snap=force_snap)
+    auto_info = ({"w": _w0, "h": _h0, "target_size": int(target_size or 0)}
+                 if auto_pz else None)
     invalidate_a0(store, pid)
     from . import hitl as hitl_mod
 
@@ -452,6 +462,8 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
     rgba = a0.rgba  # v0.2.5 Step 3: A0 may have denoised the source
     check_cancel(cancel_event)
     budget = snap_time_budget(rgba.shape[1], rgba.shape[0]) if str(mode) != "pixelize" else None
+    if auto_info is not None:
+        auto_info["target_size"] = max(2, min(int(target_size or 32), 1024))
 
     if str(mode) == "pixelize":
         pz_size = max(2, min(int(target_size or 32), 1024))
@@ -476,7 +488,9 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
                  "thumb_b64": thumb}]
         state = {"image": image, "ambiguous": False, "candidates": cand,
                  "selected": {"index": 0, "grid": _grid_dict(res)},
-                 "params": params, "manual": None, "upload_mode": "pixelize"}
+                 "params": params, "manual": None, "upload_mode": "pixelize",
+                 "auto_pixelized": auto_info}
+        state["auto_pixelized"] = dict(auto_info) if auto_info is not None else None
         rev = int(store.read_meta(pid).get("revision", 1))
         state["result"] = result_payload(res, revision=rev, image=image,
                                          candidates=cand, ambiguous=False, params=params)
@@ -485,6 +499,8 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
         state["result"]["protected_keys"] = []
         state["result"]["frame_id"] = "0"
         state["result"]["revision"] = rev
+        if auto_info is not None:
+            state["result"]["auto_pixelized"] = dict(auto_info)
         from . import compute as compute_mod
 
         with compute_mod.commit_lock(pid):
@@ -562,6 +578,7 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
     state["result"]["frame_id"] = "0"
     state["result"]["revision"] = rev
     state["upload_mode"] = "snap"
+    state["auto_pixelized"] = None
     from . import cache as cache_mod
     from . import compute as compute_mod
 

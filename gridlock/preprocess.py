@@ -178,42 +178,135 @@ def _checker_detect(rgba: np.ndarray) -> tuple[bool, tuple[int, int, int] | None
     return True, tuple(int(v) for v in c0)
 
 
-def _flood_fill_bg(rgba: np.ndarray, seed: tuple[int, int], tau: float) -> np.ndarray:
-    """4-connected flood fill from seed over pixels within OKLab tau of the seed colour."""
+def _bg_passable(rgba: np.ndarray, seed_lab: tuple[float, float, float], tau: float) -> np.ndarray:
+    """v0.5.6: bool mask of pixels within OKLab tau of ``seed_lab`` (vectorised).
+
+    Bit-identical to the old per-pixel ``delta_e_ok(seed_lab, srgb8_to_oklab(p)) <= tau``
+    loop: the LUT path can differ by ~1e-15 from the scalar conversion, so any
+    pixel within 1e-9 of the threshold is re-evaluated with the scalar function.
+    Processed in row strips to stay inside the 16MP memory budget.
+    """
+    from .color_arr import rgb8_to_oklab_arr
+    from .color_space import delta_e_ok, srgb8_to_oklab
+
+    h, w = rgba.shape[:2]
+    out = np.empty((h, w), dtype=bool)
+    strip = max(1, 500_000 // max(1, w))
+    l0, a0, b0 = float(seed_lab[0]), float(seed_lab[1]), float(seed_lab[2])
+    eps = 1e-9
+    for y0 in range(0, h, strip):
+        y1 = min(h, y0 + strip)
+        lab = rgb8_to_oklab_arr(rgba[y0:y1, :, :3])
+        dl = lab[..., 0] - l0
+        da = lab[..., 1] - a0
+        db = lab[..., 2] - b0
+        d = np.sqrt(dl * dl + da * da + db * db)
+        m = d <= tau
+        near = np.abs(d - tau) <= eps
+        if near.any():
+            ys, xs = np.nonzero(near)
+            pix = rgba[y0:y1, :, :3]
+            for yy, xx in zip(ys, xs):
+                c = pix[yy, xx]
+                m[yy, xx] = delta_e_ok(
+                    seed_lab, srgb8_to_oklab((int(c[0]), int(c[1]), int(c[2])))) <= tau
+        out[y0:y1] = m
+    return out
+
+
+# v0.5.6: a small fill (a sprite on a tiny palette) is cheaper per-pixel; a large
+# one needs the vectorised passable mask.  The scalar fill stops at this many
+# pixels and hands over to the vectorised path (same result either way).
+_FLOOD_VECTORIZE_THRESHOLD = 4096
+
+
+def _flood_small(rgba: np.ndarray, seed: tuple[int, int],
+                 seed_lab: tuple[float, float, float], tau: float,
+                 limit: int = _FLOOD_VECTORIZE_THRESHOLD) -> np.ndarray | None:
+    """Per-pixel 4-connected fill; returns None once it exceeds ``limit`` pixels."""
     from .color_space import delta_e_ok, srgb8_to_oklab
 
     h, w = rgba.shape[:2]
     sy, sx = seed
-    seed_lab = srgb8_to_oklab(tuple(int(v) for v in rgba[sy, sx, :3]))
     mask = np.zeros((h, w), dtype=bool)
-    stack = [(sy, sx)]
     mask[sy, sx] = True
+    stack = [(sy, sx)]
+    n = 1
     while stack:
         y, x = stack.pop()
         for ny, nx in ((y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)):
             if 0 <= ny < h and 0 <= nx < w and not mask[ny, nx]:
                 c = rgba[ny, nx, :3]
-                if delta_e_ok(seed_lab, srgb8_to_oklab((int(c[0]), int(c[1]), int(c[2])))) <= tau:
+                if delta_e_ok(seed_lab,
+                              srgb8_to_oklab((int(c[0]), int(c[1]), int(c[2])))) <= tau:
                     mask[ny, nx] = True
                     stack.append((ny, nx))
+                    n += 1
+                    if n > limit:
+                        return None
     return mask
 
 
+def _flood_fill_bg(rgba: np.ndarray, seed: tuple[int, int], tau: float,
+                   passable: np.ndarray | None = None,
+                   passable_cache: dict | None = None) -> np.ndarray:
+    """4-connected flood fill from seed over pixels within OKLab tau of the seed colour.
+
+    v0.5.6: small regions stay on the scalar per-pixel fill; once a fill passes
+    ``_FLOOD_VECTORIZE_THRESHOLD`` pixels the vectorised passable mask is built
+    once per seed colour (cached in ``passable_cache``) and span-filled.
+    """
+    from .color_space import srgb8_to_oklab
+
+    if passable is not None:
+        return _flood_fill_bool(passable, seed)
+    sy, sx = seed
+    seed_lab = srgb8_to_oklab(tuple(int(v) for v in rgba[sy, sx, :3]))
+    small = _flood_small(rgba, seed, seed_lab, tau)
+    if small is not None:
+        return small
+    key = tuple(int(v) for v in rgba[sy, sx, :3])
+    if passable_cache is not None and key in passable_cache:
+        passable = passable_cache[key]
+    else:
+        passable = _bg_passable(rgba, seed_lab, tau)
+        if passable_cache is not None:
+            passable_cache[key] = passable
+    return _flood_fill_bool(passable, seed)
+
+
 def _flood_fill_bool(passable: np.ndarray, seed: tuple[int, int]) -> np.ndarray:
-    """4-connected flood fill over a precomputed passable mask."""
+    """4-connected flood fill over a precomputed passable mask (span fill, v0.5.6).
+
+    Same result as the per-pixel stack fill but each pop fills a whole horizontal
+    run at once (the prior pixel loop took ~2.4 s on a 1344x756 image).
+    """
     h, w = passable.shape
     sy, sx = seed
     out = np.zeros((h, w), dtype=bool)
     if not passable[sy, sx]:
         return out
-    out[sy, sx] = True
     stack = [(sy, sx)]
     while stack:
         y, x = stack.pop()
-        for ny, nx in ((y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)):
-            if 0 <= ny < h and 0 <= nx < w and passable[ny, nx] and not out[ny, nx]:
-                out[ny, nx] = True
-                stack.append((ny, nx))
+        if out[y, x] or not passable[y, x]:
+            continue
+        row = passable[y] & ~out[y]
+        if x > 0:
+            fl = np.flatnonzero(~row[:x])
+            l = int(fl[-1]) + 1 if fl.size else 0
+        else:
+            l = 0
+        fr = np.flatnonzero(~row[x:])
+        r = x + int(fr[0]) - 1 if fr.size else w - 1
+        out[y, l:r + 1] = True
+        for ny in (y - 1, y + 1):
+            if 0 <= ny < h:
+                sub = passable[ny, l:r + 1] & ~out[ny, l:r + 1]
+                if sub.any():
+                    pad = np.concatenate(([False], sub[:-1]))
+                    for st in np.flatnonzero(sub & ~pad):
+                        stack.append((ny, l + int(st)))
     return out
 
 
@@ -396,11 +489,13 @@ def step_a0(rgba: np.ndarray, tau_bg: float = 0.06, alpha_threshold: int = ALPHA
             return A0Result(rgba, fg, "needs_hitl", 0.5, None, warns)
         return A0Result(rgba, fg, "checker", 0.9, None, warns)
 
-    # solid chroma key: try corners
+    # solid chroma key: try corners  (v0.5.6: the passable mask depends only on the
+    # seed colour, so corners that share a colour reuse one vectorised mask)
     best_mask = None
     best_area = -1
+    _p_masks: dict[tuple[int, int, int], np.ndarray] = {}
     for seed in ((0, 0), (0, w - 1), (h - 1, 0), (h - 1, w - 1)):
-        m = _flood_fill_bg(rgba, seed, tau_bg)
+        m = _flood_fill_bg(rgba, seed, tau_bg, passable_cache=_p_masks)
         area = int(m.sum())
         if area > best_area:
             best_area = area

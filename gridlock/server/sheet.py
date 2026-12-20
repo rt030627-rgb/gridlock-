@@ -286,14 +286,19 @@ def frame_payload(store, pid: str, fid: str) -> dict[str, Any] | None:
 
 def add_frames(store, pid: str, files: list[tuple[bytes, str, str]],
                cancel_event=None, mode: str = "snap",
-               target_size: int | None = None) -> dict[str, Any]:
+               target_size: int | None = None,
+               force_snap: bool = False) -> dict[str, Any]:
     """Add uploaded files as sheet frames (main frame "0" untouched).
 
     v0.4.1: cooperative cancel between files and inside each frame's A1 search
     (``cancel_event``); the index write re-checks the cancel flag under the
     commit lock so a cancelled add leaves no partial frame list change.
+    v0.5.6: a Snap file with max(w, h) > 1024 is added in Pixelize mode at once
+    (target = the given slider value, default 64); the ``added`` entry carries
+    ``auto_pixelized = {w, h, target_size}``.  ``force_snap=True`` keeps Snap
+    with its 6 s budget.
     """
-    from ..cancel import check_cancel
+    from ..cancel import check_cancel, resolve_upload_mode
     from . import compute as compute_mod
 
     if active_lock_job(pid):
@@ -323,9 +328,14 @@ def add_frames(store, pid: str, files: list[tuple[bytes, str, str]],
         _atomic_write(src, data)
         try:
             rgba = load_rgba(src)
+            _fw, _fh = int(rgba.shape[1]), int(rgba.shape[0])
+            f_mode, f_ts, f_auto = resolve_upload_mode(
+                mode, _fw, _fh, target_size, force_snap=force_snap)
+            auto_info = ({"w": _fw, "h": _fh, "target_size": int(f_ts or 0)}
+                         if f_auto else None)
             res = compute_frame_result(rgba, cancel_event=cancel_event,
-                                       mode=mode, target_size=target_size)
-            if str(mode) == "pixelize":
+                                       mode=f_mode, target_size=f_ts)
+            if str(f_mode) == "pixelize":
                 # one candidate card: the pixelized result itself
                 cands = [{
                     "index": 0,
@@ -342,7 +352,10 @@ def add_frames(store, pid: str, files: list[tuple[bytes, str, str]],
             shutil.rmtree(d, ignore_errors=True)
             raise
         meta = _write_frame_result(d, res, filename, candidates=cands,
-                                   mode=mode, target_size=target_size)
+                                   mode=f_mode, target_size=f_ts)
+        if auto_info is not None:
+            meta["auto_pixelized"] = dict(auto_info)
+            _atomic_write(d / "meta.json", json.dumps(meta, ensure_ascii=False).encode())
         try:
             from . import cache as cache_mod
             from . import studio as studio_mod
@@ -351,8 +364,11 @@ def add_frames(store, pid: str, files: list[tuple[bytes, str, str]],
         except Exception:
             pass
         idx["frames"].append({"fid": fid, "filename": filename, "kind": "frame"})
-        added.append({"fid": fid, "filename": filename, "cols": meta["cols"], "rows": meta["rows"],
-                      "ambiguous": meta["ambiguous"], "thumb_b64": meta["thumb_b64"]})
+        entry = {"fid": fid, "filename": filename, "cols": meta["cols"], "rows": meta["rows"],
+                 "ambiguous": meta["ambiguous"], "thumb_b64": meta["thumb_b64"]}
+        if auto_info is not None:
+            entry["auto_pixelized"] = dict(auto_info)
+        added.append(entry)
         del rgba, res
         maybe_malloc_trim()
     with compute_mod.commit_lock(pid):

@@ -68,6 +68,8 @@
     // v0.4.5: held files for the "+ Add frame" E_HIGH_RES_SNAP → Pixelize retry
     pendingAddFiles: null,
     pendingAddNames: null,
+    // v0.5.6: high-res Snap upload auto-switched to Pixelize — banner + retry
+    autoPz: null,
     lang: "en",
   };
 
@@ -134,6 +136,7 @@
     }
     if (state.result) { updateStatusBadge(); renderCandidates(); renderPalette(); renderInfo(); renderHitlBanner(); }
     else setBadge(t("badge.idle"), "muted");
+    renderAutoPzBanner();
     updateManualUi();
     updateTargetSizeMax();
     renderFilmstrip();
@@ -376,6 +379,44 @@
       if (auto) auto.disabled = true;
     }
   }
+  // ---- v0.5.6: auto-Pixelize banner (high-res Snap → Pixelize at once) ----
+  function hideAutoPzBanner() {
+    state.autoPz = null;
+    const b = $("auto-pixelize-banner");
+    if (b) b.hidden = true;
+  }
+  function renderAutoPzBanner() {
+    const b = $("auto-pixelize-banner"), txt = $("auto-pixelize-text");
+    if (!b || !txt) return;
+    const a = state.autoPz;
+    if (!a) { b.hidden = true; return; }
+    txt.textContent = t("autoPz.text", {w: a.w, h: a.h});
+    const rb = $("auto-pixelize-retry");
+    if (rb) rb.hidden = (a.kind === "frame");
+    b.hidden = false;
+  }
+  function showAutoPzBanner(kind, info, payload) {
+    state.autoPz = {kind: kind, w: info.w, h: info.h,
+                    targetSize: info.target_size || state.targetSize,
+                    payload: payload};
+    if (kind !== "frame") {
+      // the result is pixelize output: switch the toolbar + size slider to match
+      state.targetSize = state.autoPz.targetSize;
+      const ts = $("target-size");
+      if (ts) ts.value = String(state.targetSize);
+      setModeUi("pixelize");
+    }
+    renderAutoPzBanner();
+  }
+  function retryAutoPzWithSnap() {
+    const a = state.autoPz;
+    if (!a || a.kind === "frame") return;
+    hideAutoPzBanner();
+    setModeUi("snap");
+    if (a.kind === "add") addSheetFiles(Array.prototype.slice.call(a.payload || []), false, true);
+    else if (a.payload && a.payload.blob) uploadBlob(a.payload.blob, a.payload.name || "upload.png", true);
+  }
+
   function updateBanner() {
     const b = $("ambiguous-banner");
     if (!b) return;
@@ -890,11 +931,12 @@
     addSheetFiles(files, true);
   }
 
-  async function uploadBlob(blob, filename) {
+  async function uploadBlob(blob, filename, forceSnap) {
     if (state.uploading) return;
     if (state.lockBusy) { toast(t("film.busy"), true); return; }
     clearPendingFile();                 // v0.4.2: a new upload drops the held File
     hideToast();                        // and the stale Pixelize button goes with it
+    hideAutoPzBanner();                 // v0.5.6: a new upload clears the old banner
     state.uploading = true;
     if (!state.pid) await ensureProject();
     if (!state.pid) { state.uploading = false; toast(t("toast.projectFail"), true); return; }
@@ -912,6 +954,8 @@
     if (state.paletteSize !== "auto") q += "&palette_size=" + state.paletteSize;
     q += "&orphan_max_delta_e=" + state.orphanDe;
     if (state.mode === "pixelize") q += "&mode=pixelize&target_size=" + state.targetSize;
+    else q += "&target_size=" + state.targetSize;   // v0.5.6: high-res auto-Pixelize size
+    if (forceSnap) q += "&force_snap=1";
     try {
       const r = await api("/api/projects/" + state.pid + "/image?x=1" + q,
         { method: "POST", body: fd, signal: job.ctrl.signal });
@@ -943,6 +987,12 @@
       $("dropzone").hidden = true;
       $("workspace").hidden = false;
       state.activeFid = "0";
+      // v0.5.6: a high-res Snap upload came back as Pixelize — switch the UI
+      // and show the "opened in Pixelize" banner with a Snap retry button.
+      if (payload.auto_pixelized && state.mode === "snap") {
+        showAutoPzBanner("upload", payload.auto_pixelized,
+                         {blob: blob, name: filename || "upload.png"});
+      }
       applyResult(payload);
       await loadSheet();
       updateTargetSizeMax();
@@ -1173,6 +1223,13 @@
       state.candidates = j.candidates || [];
       state.ambiguous = !!j.ambiguous;
       restoreFrameUi(fid);                    // v0.4.1: this frame's undo/palette/manual/mode
+      if (j.auto_pixelized) {
+        // v0.5.6: the frame we just added in this action keeps its retry banner
+        const keep = state.autoPz && state.autoPz.kind === "add" && state.autoPz.fid === fid;
+        if (!keep) showAutoPzBanner("frame", j.auto_pixelized, null);
+      } else {
+        hideAutoPzBanner();
+      }
       await loadBeforeImage(j.image);
       if (seq !== state.frameSeq) return;
       applyResult(j);
@@ -1217,11 +1274,12 @@
     } catch (e) { toast(t("toast.frameDeleteError"), true); }
   }
 
-  async function addSheetFiles(files, pixelize) {
+  async function addSheetFiles(files, pixelize, forceSnap) {
     if (!state.pid || !files || !files.length) return;
     if (state.lockBusy) { toast(t("film.busy"), true); return; }
     clearPendingFile();                 // v0.4.2: another upload drops the held File
     state.pendingAddFiles = null; state.pendingAddNames = null;
+    hideAutoPzBanner();                 // v0.5.6: a new add clears the old banner
     snapshotFrameUi();                    // v0.4.1: keep the current frame's edits
     const jb = beginLoadJob("frames");
     updateLoadOverlay("step.frames", 20);
@@ -1231,7 +1289,10 @@
     let addQ = "?job_id=" + encodeURIComponent(jb.jobId);
     if (pixelize || state.mode === "pixelize") {
       addQ += "&mode=pixelize&target_size=" + state.targetSize;
+    } else {
+      addQ += "&target_size=" + state.targetSize;   // v0.5.6: high-res auto-Pixelize size
     }
+    if (forceSnap) addQ += "&force_snap=1";
     try {
       const r = await sheetApi("/sheet/frames" + addQ, {
         method: "POST", body: fd, headers: { "if-match": '"' + state.revision + '"' },
@@ -1255,6 +1316,12 @@
       state.sheetFrames = j.frames || [];
       renderFilmstrip();
       const added = j.added || [];
+      // v0.5.6: high-res Snap frames came back as Pixelize — banner + retry
+      const autoAdd = added.find(function (a) { return a && a.auto_pixelized; });
+      if (autoAdd && state.mode === "snap") {
+        showAutoPzBanner("add", autoAdd.auto_pixelized, files);
+        state.autoPz.fid = autoAdd.fid;
+      }
       if (added.length) {
         // v0.4.1: always APPEND — activate the newly added frame (last one)
         const newFid = added[added.length - 1].fid;
@@ -1778,6 +1845,11 @@
       state.bannerDismissed = true;
       updateBanner();
     });
+    // v0.5.6: auto-Pixelize banner — "Retry with Snap" (6 s budget) / close
+    const apzRetry = $("auto-pixelize-retry");
+    if (apzRetry) apzRetry.addEventListener("click", retryAutoPzWithSnap);
+    const apzDismiss = $("auto-pixelize-dismiss");
+    if (apzDismiss) apzDismiss.addEventListener("click", hideAutoPzBanner);
 
     // v0.3.0 Step 3: sheet controls
     $("btn-sheet-zip").addEventListener("click", doSheetExport);

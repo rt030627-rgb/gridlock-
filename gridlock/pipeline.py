@@ -158,6 +158,20 @@ def run_stage_a(
             score_dp=float(grid_override.get("score", 0.0)),
             score_uniform=0.0,
         )
+    elif mode == "pixelize" and target_size:
+        # v0.5.6: pixelize overwrites the grid with the target dimensions right
+        # below, so the full A1 search (phase DP over every candidate pitch) is
+        # pure waste — 0.9 s on 1344x756, 2.4 s on 2688x1512.  Build the exact
+        # grid the old code ended up with (aspect-kept dims, phase 0).
+        from .grid_recover import GridResult
+
+        h_im, w_im = rgba.shape[:2]
+        cols_pz, rows_pz = pixelize_dims(w_im, h_im, target_size)
+        grid = GridResult(
+            pitch_x=w_im / float(cols_pz), pitch_y=h_im / float(rows_pz),
+            phase_x=0.0, phase_y=0.0, cols=cols_pz, rows=rows_pz,
+            score_dp=0.0, score_uniform=0.0,
+        )
     else:
         grid = recover_grid(
             rgba, a0.fg, w_alpha=p["w_alpha"], w_e=p["w_e"], w_w=p["w_w"],

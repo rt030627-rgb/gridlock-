@@ -245,3 +245,8 @@ button.danger { color: #ffb3ab; border-color: #7a3d38; }
 .hitl-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
 .hitl-row .hitl-meta { opacity: 0.8; margin-left: 6px; }
 .hitl-row .hitl-actions { display: flex; gap: 4px; flex: 0 0 auto; }
+
+/* v0.5.6: high-res auto-Pixelize banner (Snap retry / dismiss) */
+.banner.autopz { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 10px 0; padding: 8px 12px; background: #1d3a2a; color: #d6f5e0; border: 1px solid #2f6b48; border-radius: 6px; font-size: 13px; }
+.banner.autopz[hidden] { display: none; }
+.banner.autopz .autopz-actions { display: flex; gap: 6px; flex: 0 0 auto; }
