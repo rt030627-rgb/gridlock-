@@ -85,7 +85,7 @@ gridlock snap input.jpg -o output.png   # 0토큰 CLI
 | phase_preview p95 | **29.43 ms** (예산 50 ms) |
 | Stage A 1024px | **942.2 ms** (예산 2000 ms) |
 | 골든 다이제스트 | **168건, 0 diff** |
-| 테스트 | **268 passed** (단위 262 + playwright E2E 6 — 미설치 환경에서는 6건 skip) |
+| 테스트 | **282 passed** (v0.5.5의 268건 — playwright E2E 6 포함, 미설치 환경에서는 6건 skip — + v0.5.6 신규 14건; playwright 설치 환경 282 passed 0 skipped) |
 | 의존성 라이선스 감사 | **0 copyleft** |
 | 패키지 앱 스모크 테스트 | `--smoke-test` (정적 → 세션 교환 → Stage A → PNG 내보내기) |
 
@@ -140,7 +140,7 @@ dist/GridLock/GridLock --smoke-test smoke.json    # 헤드리스 확인
 
 ## 로드맵 및 지원
 
-- **v0.5.6 — 극한 속도 최적화 · 고해상도 자동 Pixelize** — 출력을 1비트도 바꾸지 않고 Stage A 병목을 제거했다: A0 단색 배경 플러드필을 모서리별 OKLab 통과 판정 + 스팬 채우기로(1344×756: 11.0초 → 0.22초), A4 동색 컴포넌트를 행 런 + 벡터 유니온파인드로, 더블픽셀 시험을 제자리(in-place)로(4.3초 → 약 0.3초), A3 k-means 거리를 도트곱으로(1e-9 동점은 정확식으로 재확인), A2 리더 클러스터링은 평탄 정렬 배열로, Pixelize 모드는 A1 격자 탐색 없이 `pixelize_dims`로 격자를 만든다. 골든 168건 0 diff(semantic digest 그대로), Gate A1 8/8, Gate A2 grid_exact 0.8828 · aligned 0.8109 유지. 고해상도 Snap 업로드(장변 > 1024px)는 즉시 Pixelize로 열고 현재 슬라이더 크기(기본 64)를 쓰며, 4개 국어 배너("고해상도라 Pixelize로 빠르게 열었어요")에 **Snap으로 재시도**(기존 6초 예산 경로)와 닫기를 둔다. ≤1024px 업로드는 그대로다. 진행률은 다음 단계까지 서서히 올라가 멈춘 것처럼 보이지 않는다.
+- **v0.5.6 — 극한 속도 최적화 · 고해상도 자동 Pixelize** — 출력을 1비트도 바꾸지 않고 Stage A 병목을 제거했다: A0 단색 배경 플러드필을 모서리별 OKLab 통과 판정 + 스팬 채우기로(1344×756: 11.0초 → 0.22초), A4 동색 컴포넌트를 행 런 + 벡터 유니온파인드로, 더블픽셀 시험을 제자리(in-place)로(448×252: 19.4초 → 1.9초), A3 k-means 거리를 도트곱으로(1e-9 동점은 정확식으로 재확인), A2 리더 클러스터링은 평탄 정렬 배열로, Pixelize 모드는 A1 격자 탐색 없이 `pixelize_dims`로 격자를 만든다. 골든 168건 0 diff(semantic digest 그대로), Gate A1 8/8, Gate A2 grid_exact 0.8828 · aligned 0.8109 유지. 고해상도 Snap 업로드(장변 > 1024px)는 즉시 Pixelize로 열고 현재 슬라이더 크기(기본 64)를 쓰며, 4개 국어 배너("고해상도라 Pixelize로 빠르게 열었어요")에 **Snap으로 재시도**(기존 6초 예산 경로)와 닫기를 둔다. ≤1024px 업로드는 그대로다. 진행률은 다음 단계까지 서서히 올라가 멈춘 것처럼 보이지 않는다.
 - **v0.5.5 — A3 가중치 수정 · A2 소수 피처 · A0 HITL 제안** — `complete_linkage_merge`가 각 클러스터의 실제 누적 가중치를 받도록 고쳤고, `build_ramp`는 관측 셀 색이 실제로 배정되는 팔레트 슬롯만 남긴다(골든 168건 팔레트 색 수 1077 → 941). A2가 선언만 되어 있던 `minority_ratio`/`minority_delta_e`(스펙 §5.2)를 구현해 셀 안 고대비 소수 피처를 대표색으로 보존한다. A0는 워터마크·이중 배경·바닥 반사 3종을 감지만 해 HITL 제안(자동 삭제 금지)으로 띄우고, Studio의 적용/무시와 프레임별 Undo(1회 원복)를 제공한다. 무시한 종류는 프레임별로 기억한다. Gate A1 8/8, Gate A2 grid_exact 평균 0.8828 (aligned 0.7395 → 0.8109), 골든 168건 중 54건 변동(모두 corrupt; 원본 0 diff; 평균 aligned 0.8015 → 0.8559; 최대 −0.016).
 - **v0.5.0 — A1 격자 탐지 ablation** — Step 1: `term2` 0/0 가드(단색 전경은 중립값 0.5) + coarse 표본 32 → 64행; Step 4: `term4` 복잡도 페널티 `T4_SCALE = 0.9`(calibration 2건 구제, 역행 0). Step 2(coarse top3 → top5)·Step 3(비정수 후보 게이트)는 calibration 실측 후 rollback(개선 0; 36% 비용 / 1건 손실). Gate A1 clean_nearest 100%, Gate A2 grid_exact 평균 0.8828(0.875→), 골든 168 중 2건 변동(오답→정답 1, 오답→오답 1), 나머지 0 diff.
 - **v0.4.5 — Pixelize 종횡비 · 고해상도 토스트 통일 · 스튜디오 i18n** — Pixelize가 원본 종횡비를 유지(장변 = 목표, 단변 비례; 16:9 → 64×36, 정사각형 입력은 비트 동일) / `E_HIGH_RES_SNAP`가 첫 업로드와 `+ 프레임 추가` **양쪽**에서 같은 전용 토스트 + 원클릭 Pixelize 버튼을 보임(토스트는 항상 최상단 레이어) / 스튜디오 EN · KO · JA · ZH — 헤더 언어 선택기(즉시 반영·저장·언어 자동 감지), `t(key, params)` 플레이스홀더, 139키 4개 언어 패리티 테스트 / 4개 국어 README.

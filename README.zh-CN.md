@@ -85,7 +85,7 @@ gridlock snap input.jpg -o output.png   # 零令牌 CLI
 | phase_preview p95 | **29.43 ms**（预算 50 ms） |
 | Stage A 1024px | **942.2 ms**（预算 2000 ms） |
 | 黄金摘要 | **168 例，0 diff** |
-| 测试 | **268 passed**（单元 262 + playwright E2E 6，未安装时跳过这 6 项） |
+| 测试 | **282 passed**（v0.5.5 的 268 项 — 含 playwright E2E 6 项，未安装时跳过 — ＋ v0.5.6 新增 14 项；安装 playwright 时 282 passed 0 skipped） |
 | 依赖许可证审计 | **0 copyleft** |
 | 打包应用冒烟测试 | `--smoke-test`（静态 → 会话交换 → Stage A → PNG 导出） |
 
@@ -140,7 +140,7 @@ dist/GridLock/GridLock --smoke-test smoke.json    # 无头检查
 
 ## 路线图与支持
 
-- **v0.5.6 — 极限速度优化 · 高分辨率自动 Pixelize** — 输出一比特不变地移除 Stage A 瓶颈：A0 纯色背景洪泛填充改为逐角 OKLab 通过判定＋跨度填充(1344×756：11.0 秒 → 0.22 秒)，A4 同色连通域改为行游程＋向量化并查集，双像素试改改为原地进行(4.3 秒 → 约 0.3 秒)，A3 k-means 距离改用点积(1e-9 内并列时用精确式复核)，A2 leader 聚类改为平坦排序数组，Pixelize 模式不经 A1 网格搜索直接用 `pixelize_dims` 建网格。金标准 168 例 0 diff(semantic digest 不变)，Gate A1 8/8，Gate A2 grid_exact 0.8828・aligned 0.8109 维持。高分辨率 Snap 上传(长边 > 1024px)立即以 Pixelize 打开并使用当前滑块尺寸(默认 64)，4 语言横幅(「高分辨率图片，已用 Pixelize 快速打开」)提供 **用 Snap 重试**(原 6 秒预算路径)与关闭；≤1024px 不变。进度百分比会缓慢逼近下一步，不再看似卡住。
+- **v0.5.6 — 极限速度优化 · 高分辨率自动 Pixelize** — 输出一比特不变地移除 Stage A 瓶颈：A0 纯色背景洪泛填充改为逐角 OKLab 通过判定＋跨度填充(1344×756：11.0 秒 → 0.22 秒)，A4 同色连通域改为行游程＋向量化并查集，双像素试改改为原地进行(448×252：19.4 秒 → 1.9 秒)，A3 k-means 距离改用点积(1e-9 内并列时用精确式复核)，A2 leader 聚类改为平坦排序数组，Pixelize 模式不经 A1 网格搜索直接用 `pixelize_dims` 建网格。金标准 168 例 0 diff(semantic digest 不变)，Gate A1 8/8，Gate A2 grid_exact 0.8828・aligned 0.8109 维持。高分辨率 Snap 上传(长边 > 1024px)立即以 Pixelize 打开并使用当前滑块尺寸(默认 64)，4 语言横幅(「高分辨率图片，已用 Pixelize 快速打开」)提供 **用 Snap 重试**(原 6 秒预算路径)与关闭；≤1024px 不变。进度百分比会缓慢逼近下一步，不再看似卡住。
 - **v0.5.5 — A3 权值修复 · A2 少数特征 · A0 HITL 建议** — `complete_linkage_merge` 改为接收每个簇自身的累计权值，`build_ramp` 只保留确实被观测单元格颜色映射到的调色板槽位(金标准 168 例颜色数 1077 → 941)。A2 实现了此前仅声明的 `minority_ratio` / `minority_delta_e`(规范 §5.2)，保留单元格内高对比少数特征作为代表色。A0 仅检测水印、双背景、地面反射三类并显示为 HITL 建议(不自动删除)，Studio 提供应用/忽略与逐帧 Undo，忽略种类按帧记忆。Gate A1 8/8，Gate A2 grid_exact 均值 0.8828(aligned 0.7395 → 0.8109)，金标准 168 中 54 例变动(仅 corrupt，原图 0 diff，平均 aligned 0.8015 → 0.8559，最大 −0.016)。
 - **v0.5.0 — A1 网格检测 ablation** — Step 1: `term2` 0/0 防护(纯色前景取中性值 0.5) + coarse 采样 32 → 64 行; Step 4: `term4` 复杂度惩罚 `T4_SCALE = 0.9`(calibration 恢复 2 例，无回归)。Step 2(coarse top3 → top5)与 Step 3(非整数候选门槛)经 calibration 实测后回滚(无改善; 36% 开销 / 损失 1 例)。Gate A1 clean_nearest 100%，Gate A2 grid_exact 均值 0.8828(0.875→)，金标准 168 中 2 例变动(错→对 1，错→错 1)，其余 0 diff。
 - **v0.4.5 — Pixelize 宽高比 · 高分辨率提示统一 · 工作台 i18n** — Pixelize 保持原始宽高比（长边 = 目标，短边按比例；16:9 → 64×36，正方形输入逐位一致）/ `E_HIGH_RES_SNAP` 在首次上传和 `+ 添加帧` **两处**都显示相同的专用提示 + 一键 Pixelize 按钮（提示始终在最上层）/ 工作台 EN · KO · JA · ZH — 顶栏语言选择器（即时生效 · 保存 · 自动检测）、`t(key, params)` 占位符、139 键 4 语言一致性测试 / 4 语言 README。
