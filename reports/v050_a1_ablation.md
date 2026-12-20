@@ -173,7 +173,7 @@ term4 = -0.5 * T4_SCALE * math.log2(max(1, n) * max(1, n)) / math.log2(256.0 * 2
 - **역행 카테고리 0.**
 
 ## 최종 검증 (기타)
-- 전체 `pytest`: **253 passed** (v0.4.5 248 + `tests/test_v050.py` 5).
+- 전체 `pytest`: **247 passed, 6 skipped** (신규 `tests/test_v050.py` 5건 포함). skip 6건은 playwright 미설치로 건너뛴 E2E 테스트이며, playwright 설치 후 해당 6건을 돌리면 5 passed · 1건(`test_v042.py::test_e2e_frame_candidates_and_auto_sync`)은 동시 실행 시 타이밍 플레이크로 실패, 단독 재실행 시 1 passed.
 - `check_golden.py --check`: **168 cases, 0 diff**.
 - `check_licenses.py`: 0 copyleft.
 - `check_version.py`: 0.5.0 단일 소스 일치.

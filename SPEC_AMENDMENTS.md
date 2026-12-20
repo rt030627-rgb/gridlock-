@@ -304,4 +304,4 @@ calibration 272·270 변동 0(구제 0, 역행 0). 골든 5/168 변동(모두 �
   - 8/8 (1.000): clean_nearest·phase_offset·jpeg_q90·jpeg_q60·gaussian_blur·salt_pepper·palette_reduce·contrast_saturation·alpha_blend_checker·alpha_blend_solid·mixed_alpha_edge·pixel_jitter (12개)
   - gaussian_noise 7/8 (0.875) · bilinear 5/8 (0.625; v0.4.5 4/8) · scale_odd 3/8 (0.375) · bicubic 2/8 (0.250)
   - 역행 카테고리 0. aligned_accuracy 평균 0.7395 (보조).
-- **수치 검증:** 전체 pytest 253 passed(신규 5), golden 168 0 diff, check_licenses 0 copyleft, 1024px Stage A < 2.0s, 버전 0.5.0.
+- **수치 검증:** 전체 pytest **247 passed, 6 skipped**(신규 `tests/test_v050.py` 5건 포함; skip 6건은 playwright 미설치로 건너뛴 E2E — 설치 후 실행 5 passed, 1건 타이밍 플레이크로 단독 재실행 1 passed), golden 168 0 diff, check_licenses 0 copyleft, 1024px Stage A < 2.0s, 버전 0.5.0.
