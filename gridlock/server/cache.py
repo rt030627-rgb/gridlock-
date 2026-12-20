@@ -64,18 +64,40 @@ def mask_version(store, pid: str, fid: str) -> str:
     return h.hexdigest()[:16]
 
 
-def frame_key(store, pid: str, fid: str) -> dict[str, str]:
-    """The cache key for one frame: source_hash + mask_version (+ hitl_version)."""
+def bg_remove_mode(store, pid: str, fid: str) -> str:
+    """v0.5.7: the frame's background-removal toggle ("auto" | "off")."""
+    from . import frames as frames_mod
+
+    st = frames_mod.load_state(store, pid, fid)
+    if st is None:
+        return "auto"
+    m = str((st.get("params") or {}).get("bg_remove") or "auto").lower()
+    return "off" if m == "off" else "auto"
+
+
+def frame_key(store, pid: str, fid: str, bg_remove: str | None = None) -> dict[str, str]:
+    """The cache key for one frame: source_hash + mask_version (+ hitl_version, bg_remove)."""
     from . import frames as frames_mod
     from . import hitl as hitl_mod
 
     src = frames_mod.source_path(store, pid, fid)
+    if bg_remove is None:
+        bg_remove = "auto"
+    bg_remove = "off" if str(bg_remove).lower() == "off" else "auto"
     return {"source_hash": source_hash(src), "mask_version": mask_version(store, pid, fid),
             # v0.5.5: applying/undoing an A0 HITL suggestion changes the
             # foreground mask, so the key changes and A0 (and A1) recompute.
-            "hitl_version": hitl_mod.hitl_version(store, pid, fid)}
+            "hitl_version": hitl_mod.hitl_version(store, pid, fid),
+            # v0.5.7: the background-removal toggle changes the A0 foreground
+            "bg_remove": bg_remove}
 
 
 def key_matches(stored: dict[str, Any] | None, key: dict[str, str]) -> bool:
-    return bool(stored) and stored.get("source_hash") == key.get("source_hash") \
-        and stored.get("mask_version") == key.get("mask_version")
+    if not stored or stored.get("source_hash") != key.get("source_hash") \
+            or stored.get("mask_version") != key.get("mask_version"):
+        return False
+    # v0.5.7: older cache entries have no bg_remove → they count as "auto"
+    if "bg_remove" in key:
+        if str(stored.get("bg_remove") or "auto") != str(key.get("bg_remove") or "auto"):
+            return False
+    return True

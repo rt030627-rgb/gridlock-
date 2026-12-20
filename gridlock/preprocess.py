@@ -733,6 +733,76 @@ def _detect_floor_reflection(rgba: np.ndarray, a0: "A0Result",
             "contrast_ratio": round(float(c_refl / c_main), 3), "mask": refl}
 
 
+def _detect_enclosed_bg_holes(rgba: np.ndarray, a0: "A0Result", tau: float = 0.06,
+                              min_frac: float = 0.002, max_frac: float = 0.15) -> dict | None:
+    """v0.5.7: flat background-coloured pockets trapped inside the foreground.
+
+    The corner flood fill cannot reach a hole closed by the outline (between a
+    bow string and the arm, a donut centre...).  Only suggested when the
+    background was detected as a flat ``solid`` colour; the hole must match that
+    colour within ``tau`` OKLab, not touch the image border, and be between
+    ``min_frac`` and ``max_frac`` of the foreground area (tiny dots such as eye
+    highlights are ignored).  Detection only — never changes ``a0.fg``.
+    """
+    if a0.bg_mode != "solid":
+        return None
+    fg = a0.fg
+    if not fg.any() or fg.all():
+        return None
+    from .color_arr import rgb8_to_oklab_arr
+    from .color_space import srgb8_to_oklab
+    from .topology import label_components
+
+    bg = ~fg
+    bg_rgb = rgba[:, :, :3][bg].mean(axis=0)
+    bg_lab = np.array(srgb8_to_oklab((float(bg_rgb[0]), float(bg_rgb[1]), float(bg_rgb[2]))))
+    lab_img = rgb8_to_oklab_arr(rgba[:, :, :3])
+    d = np.sqrt(((lab_img - bg_lab[None, None, :]) ** 2).sum(-1))
+    close = fg & (d <= tau)
+    if not close.any():
+        return None
+    lab_cc, n = label_components(close, conn8=False)
+    if n == 0:
+        return None
+    total = float(fg.sum())
+    h, w = fg.shape
+    areas = np.bincount(lab_cc.reshape(-1), minlength=n + 1)
+    keep: list[int] = []
+    for i in range(1, n + 1):
+        a = int(areas[i])
+        frac = a / max(1.0, total)
+        if frac < min_frac or frac > max_frac:
+            continue
+        ys, xs = np.nonzero(lab_cc == i)
+        if ys.min() == 0 or xs.min() == 0 or ys.max() == h - 1 or xs.max() == w - 1:
+            continue
+        keep.append(i)
+    if not keep:
+        return None
+    mask = np.isin(lab_cc, keep)
+    ys, xs = np.nonzero(mask)
+    area = int(mask.sum())
+    return {"kind": "enclosed_bg_holes", "pixels": area,
+            "bbox": [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1],
+            "ratio": round(area / max(1.0, total), 4),
+            "color": "#%02X%02X%02X" % tuple(int(round(float(v))) for v in bg_rgb[:3]),
+            "mask": mask}
+
+
+def wand_region(rgba: np.ndarray, x: int, y: int, delta_e: float = 0.08) -> np.ndarray:
+    """v0.5.7: 4-connected flood fill from pixel (x, y) within OKLab ``delta_e``.
+
+    Used by the studio's one-click background eraser: the returned bool mask is
+    the region the click selects (pixels close to the clicked colour).
+    """
+    from .color_space import srgb8_to_oklab
+
+    h, w = rgba.shape[:2]
+    seed_lab = srgb8_to_oklab(tuple(int(v) for v in rgba[y, x, :3]))
+    passable = _bg_passable(rgba, seed_lab, float(delta_e))
+    return _flood_fill_bool(passable, (y, x))
+
+
 _SUGGEST_MAX_SIDE = 256
 
 
@@ -763,6 +833,9 @@ def detect_a0_suggestions(rgba: np.ndarray, a0: "A0Result",
     rf = _detect_floor_reflection(small_rgba if step > 1 else rgba, small_a0)
     if rf is not None:
         out.append(rf)
+    eh = _detect_enclosed_bg_holes(small_rgba if step > 1 else rgba, small_a0)
+    if eh is not None:
+        out.append(eh)
     if step > 1:
         for s_ in out:
             m = s_["mask"]

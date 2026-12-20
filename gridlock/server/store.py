@@ -63,7 +63,7 @@ class ProjectStore:
 
     def read_meta(self, pid: str) -> dict[str, Any]:
         d = self.project_dir(pid)
-        return json.loads((d / "project_meta.json").read_text())
+        return json.loads((d / "project_meta.json").read_text(encoding="utf-8"))
 
     def write_meta(self, pid: str, meta: dict[str, Any]) -> None:
         d = self.project_dir(pid)
@@ -107,7 +107,7 @@ class ProjectStore:
 
     def load_frame(self, pid: str, fid: str):
         d = self.project_dir(pid) / "frames"
-        meta = json.loads((d / f"{fid}.json").read_text())
+        meta = json.loads((d / f"{fid}.json").read_text(encoding="utf-8"))
         idx = (d / f"{fid}.idx").read_bytes()
         return idx, meta
 
@@ -120,7 +120,7 @@ class ProjectStore:
         p = self.project_dir(pid) / "palette.json"
         if not p.exists():
             return []
-        return json.loads(p.read_text()).get("palette_hex", [])
+        return json.loads(p.read_text(encoding="utf-8")).get("palette_hex", [])
 
     def save_mask(self, pid: str, fid: str, mask: bytes, w: int, h: int) -> None:
         d = self.project_dir(pid) / "masks"
@@ -133,7 +133,7 @@ class ProjectStore:
         p = d / f"{fid}.mask"
         if not p.exists():
             return None
-        return p.read_bytes(), json.loads((d / f"{fid}.mask.json").read_text())
+        return p.read_bytes(), json.loads((d / f"{fid}.mask.json").read_text(encoding="utf-8"))
 
     def clear_mask(self, pid: str, fid: str) -> None:
         d = self.project_dir(pid) / "masks"
@@ -161,7 +161,7 @@ class ProjectStore:
         p = self.project_dir(pid) / "source" / "source.json"
         if not p.exists():
             return None
-        meta = json.loads(p.read_text())
+        meta = json.loads(p.read_text(encoding="utf-8"))
         f = self.project_dir(pid) / "source" / meta.get("path", "")
         return f if f.exists() else None
 
@@ -174,7 +174,7 @@ class ProjectStore:
         p = self.project_dir(pid) / "stage_a" / "state.json"
         if not p.exists():
             return None
-        return json.loads(p.read_text())
+        return json.loads(p.read_text(encoding="utf-8"))
 
     def save_exported(self, pid: str, name: str, data: bytes) -> None:
         d = self.project_dir(pid) / "export"
@@ -185,7 +185,7 @@ class ProjectStore:
     def _load_jobs(self) -> None:
         for jf in self.root.glob("*/jobs/*.json"):
             try:
-                j = json.loads(jf.read_text())
+                j = json.loads(jf.read_text(encoding="utf-8"))
             except Exception:
                 continue
             if j.get("state") == "RUNNING":

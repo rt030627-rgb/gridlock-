@@ -194,7 +194,7 @@ def cmd_bench(args) -> int:
     payload = {"split": args.split or "all", "n": len(results), "summary": summary, "results": results}
     out = args.out or "reports/bench.json"
     Path(out).parent.mkdir(parents=True, exist_ok=True)
-    Path(out).write_text(json.dumps(payload, ensure_ascii=False, indent=2))
+    Path(out).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(summary["overall"], ensure_ascii=False))
     return EXIT_OK
 
@@ -319,6 +319,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    # v0.5.7: a Windows cp949 console must not crash on Korean/emoji paths
+    from .filename_safety import ensure_utf8_stdio
+
+    ensure_utf8_stdio()
     parser = build_parser()
     try:
         args = parser.parse_args(argv)

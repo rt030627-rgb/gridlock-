@@ -12,6 +12,7 @@ from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect, 
 from fastapi.responses import JSONResponse, FileResponse
 
 from .security import Security
+from ..filename_safety import content_disposition, ensure_utf8_stdio
 from .store import ProjectStore
 from . import sheet as sheet_mod
 from . import studio
@@ -412,7 +413,7 @@ def create_app(project_root: str | Path, security: Security | None = None,
         store.save_exported(pid, fname, data)
         store.append_event(pid, {"type": "sheet_export", "scale": scale, "at": time.time()})
         return Response(content=data, media_type="application/zip", headers={
-            "Content-Disposition": f'attachment; filename="{fname}"',
+            "Content-Disposition": content_disposition(fname),
             "ETag": sec.etag(rev)})
 
     # --- A-17 studio: upload / preview / export / source ------------------------
@@ -606,6 +607,65 @@ def create_app(project_root: str | Path, security: Security | None = None,
             return JSONResponse(status_code=400, content=upload_error_body(code, job.get("error") or ""))
         return JSONResponse(job["result"])
 
+    @app.post("/api/projects/{pid}/frames/{fid}/a0-wand")
+    async def a0_wand(pid: str, fid: str, request: Request):
+        """v0.5.7: one-click background eraser — erase the 4-connected region
+        around the clicked source pixel (OKLab ΔE <= 0.08), on the undo stack."""
+        from . import frames as frames_mod
+        from . import studio as studio_mod
+
+        if not frames_mod.valid_fid(fid):
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_FRAME_ID"})
+        body = await request.json()
+        body = body or {}
+        try:
+            x = int(body.get("x"))
+            y = int(body.get("y"))
+        except (TypeError, ValueError):
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_REQUEST",
+                                                          "message": "x and y required"})
+        try:
+            de = float(body.get("delta_e", 0.08))
+        except (TypeError, ValueError):
+            de = 0.08
+        if not (0.0 < de <= 0.5):
+            de = 0.08
+        st = frames_mod.load_state(store, pid, fid)
+        src = frames_mod.source_path(store, pid, fid)
+        img = (st or {}).get("image") or {}
+        iw, ih = int(img.get("w") or 0), int(img.get("h") or 0)
+        if st is None or src is None:
+            return JSONResponse(status_code=404, content={"error_code": "E_NO_IMAGE"})
+        if iw <= 0 or ih <= 0:
+            # v0.5.7: a sheet frame's image dict may lack w/h — read the source
+            from ..preprocess import load_rgba
+
+            try:
+                shp = load_rgba(src).shape
+                ih, iw = int(shp[0]), int(shp[1])
+            except Exception:
+                iw = ih = 0
+        if iw <= 0 or ih <= 0 or not (0 <= x < iw and 0 <= y < ih):
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_REQUEST",
+                                                          "message": "coordinates outside the image"})
+        import asyncio
+
+        from . import compute as compute_mod
+
+        def _do(ev):
+            entry = studio_mod.apply_wand(store, pid, fid, x, y, de)
+            if entry is None:
+                return None
+            return _render_after_hitl(store, pid, fid, ev)
+
+        job = await asyncio.to_thread(compute_mod.run, pid, "preview", _do, None, None, fid)
+        if job["status"] != "done":
+            code = job.get("error_code") or "E_BAD_REQUEST"
+            return JSONResponse(status_code=400, content=upload_error_body(code, job.get("error") or ""))
+        res = dict(job["result"])
+        res["hitl_undo"] = int(res.get("hitl_undo", 0))
+        return JSONResponse(res)
+
     def _render_after_hitl(store, pid: str, fid: str, ev):
         """Re-run the frame's preview with its last params after a HITL change."""
         from . import frames as frames_mod
@@ -626,6 +686,7 @@ def create_app(project_root: str | Path, security: Security | None = None,
             "orphan_max_delta_e": float(params.get("orphan_max_delta_e", 0.15) or 0.15),
             "mode": params.get("mode", "snap"),
             "target_size": int(params.get("target_size", 32) or 32),
+            "bg_remove": params.get("bg_remove", "auto"),
             "manual": st.get("manual"),
         }
         if frames_mod.edited_palette(store, pid, fid, st) is not None:
@@ -704,7 +765,7 @@ def create_app(project_root: str | Path, security: Security | None = None,
             store.save_exported(pid, fname, data)
             store.append_event(pid, {"type": "export", "format": fmt, "at": time.time()})
             return Response(content=data, media_type=media, headers={
-                "Content-Disposition": f'attachment; filename="{fname}"',
+                "Content-Disposition": content_disposition(fname),
                 "ETag": sec.etag(rev)})
         store.append_event(pid, {"type": "export", "format": "json", "at": time.time()})
         return JSONResponse({"exported": True, "revision": rev},

@@ -322,3 +322,31 @@ calibration 272·270 변동 0(구제 0, 역행 0). 골든 5/168 변동(모두 �
 5. **골든 168건** — 54건 변동, 전부 `corrupt/*`(bicubic 8, jpeg_q90 8, jpeg_q60 8, gaussian_blur 8, gaussian_noise 8, scale_odd 6, bilinear 5, salt_pepper 3). `orig/*` 40건 변동 0. 정렬 정확도(aligned) 168건 평균 **0.8015 → 0.8559**, exact(≥0.9999) 77 → 83, exact 상실 0, 개선 36건·악화 3건(최대 −0.0156 `bilinear/tile_16_156`). `reports/golden_digests_v020.json`(8케이스) 중 `gaussian_noise_k8`·`pixelize_t16` 2건도 같은 이유로 갱신(digest·palette_hex). `reports/golden_digests.json` 갱신, `--check` 0 diff.
 
 **검증:** `tests/test_v055.py` 15건 신규 + `tests/test_v042.py` E2E 시간 행 검사 1건 수정("0 ms" 부분문자열이 "80 ms"에도 걸리던 것 → 시간 행 정수 값 검사). 전체 pytest **268 passed, 0 skipped, 0 failed** — 수집 268 = v0.5.0 수집 253(247 passed + 6 skipped, E2E playwright 미설치) + 신규 `tests/test_v055.py` 15건(`test_v042.py` 1건 수정은 건수 불변); playwright 설치 후 실행 `pytest -q` 268 passed(150.61s). Gate A1 8/8, Gate A2 0.8828(변동 없음). 골든 168 0 diff, check_licenses 0 copyleft, 버전 0.5.5. 속도 — v0.5.0 태그 worktree 와 같은 조건 A/B(유휴, 교대 4회×3반복 중앙값) 256/512/1024px **266→283 / 528→553 / 1586→1627 ms (1.06× / 1.05× / 1.03×)**; 증가분은 A2 셀 분산 계산이다. 성능 예산 Stage A 1024px < 2.0s: `perf_budget.py` 5회 1032~1382 ms 전부 PASS.
+
+## v0.5.7 · CJK 파일명 · 배경 제거 토글 · 배경 지우개 · 활 구멍 HITL
+
+**요청:** Windows 실기 마무리 3건 — (1) 한국어/CJK 파일명 cp949 깨짐·오류 (2) 배경 하늘 투명 양방향(`배경 제거 On/Off` 토글 + 1클릭 `배경 지우개` 매직 완드) (3) 활 안쪽 흰 구멍 `enclosed_bg_holes` A0 HITL 4번째 제안.
+
+**제약:** `step_a0` 기본 동작·A1~A4 기본 경로 무변경, 골든 168건 0 diff, Gate A1 8/8, Gate A2 0.8828 / aligned 0.8109, `1×` Indexed PNG(`mode=P`, `tRNS=0`) 유지, `check_licenses.py` 0 copyleft. `enclosed_bg_holes`는 감지만(자동 삭제 금지). 4개 국어 i18n 패리티.
+
+### 1. 파일명·인코딩 (v0.5.3 §7.4 확장)
+- 모든 다운로드 응답(PNG·`.gpl`·ZIP·Sheet ZIP·JSON)의 `Content-Disposition`은 `attachment; filename="<ASCII 폴백>"; filename*=UTF-8''<percent-encoded UTF-8>`(RFC 5987) 형식이다. `gridlock/filename_safety.py`의 `ascii_fallback()`·`content_disposition()`이 단일 구현.
+- 내보내기 파일 이름은 업로드 원본의 줄기(stem)를 쓰고, 줄기가 generic(`upload`·`frame`·`image`·`source`·`blob`·`crop`·`file`)이거나 비어 있으면 프로젝트 ID를 쓴다(`studio.export_base_name`).
+- ZIP(`studio.build_export_zip`)은 비ASCII 이름에 UTF-8 플래그(`ZipInfo.flag_bits |= 0x800`)를 세운다. `sheet.json`·메타 JSON은 `ensure_ascii=False`, `encoding="utf-8"`.
+- CLI(`gridlock`, `gridlock batch`)와 스튜디오 서버는 `filename_safety.ensure_utf8_stdio()`로 stdout/stderr를 UTF-8(`errors="replace"`)로 재설정해 cp949 콘솔에서 비ASCII 경로를 출력해도 크래시하지 않는다.
+
+### 2. `bg_remove` 토글 (`auto | off`) — 프레임 파라미터
+- `FrameState.params["bg_remove"]`(기본 `"auto"`). `off`면 A0의 배경 투명화를 하지 않고 알파를 전부 불투명(1)으로 두며 `bg_mode="off"`로 보고한다.
+- 프리뷰 캐시 키(`cache.frame_key`)에 `bg_remove`가 들어가 값 전환 시 A0가 즉시 다시 계산된다. 저장된 키에 값이 없으면 `"auto"`로 간주해 기존 캐시와 호환.
+- Studio 도구 패널의 `배경 제거` 토글이 `state.bgRemove`를 따라가고 프리뷰 payload에 `bg_remove`를 싣는다.
+
+### 3. `POST /api/projects/{pid}/frames/{fid}/a0-wand` — 매직 완드
+- JSON body `{x, y, delta_e?}`(정수 좌표, `delta_e` 0~0.5 기본 0.08). 원본 이미지 좌표에서 `preprocess.wand_region(rgba, x, y, delta_e)`로 배경 대표색 기준 4-연결 flood fill 영역을 구해 투명 마스크에 추가한다.
+- 결과는 기존 HITL undo 스택(`hitl.push_applied(kind="magic_wand")`)에 쌓여 `배경 되돌리기` 1회로 원복되고 프레임 격리를 유지한다.
+- 좌표가 이미지 밖이거나 정수가 아니면 400, 이미지가 없으면 404.
+
+### 4. `enclosed_bg_holes` — A0 HITL 4번째 제안
+- `preprocess._detect_enclosed_bg_holes(rgba, a0, tau=0.06, min_frac=0.002, max_frac=0.15)`: 1차 배경이 `solid`일 때만, 배경 평균색과 OKLab ΔE ≤ 0.06이면서 `fg`에 속하고 이미지 경계에 닿지 않는 4-연결 컴포넌트를 찾는다. 면적이 전경의 0.2%~15%인 것만 후보(눈동자·작은 하이라이트 제외).
+- `detect_a0_suggestions`가 `floor_reflection` 다음에 반환한다. 자동 삭제하지 않고 Studio HITL 배너에 기존 3종과 같은 `적용`/`무시`/`배경 되돌리기` UX로 띄운다. 무시는 프레임별로 기억한다.
+
+**검증:** `tests/test_v057.py` 14건 신규 → 전체 `pytest -q` **296 passed, 0 skipped, 0 failed**(v0.5.6 282 + 14). `check_golden.py --check` 168건 0 diff, Gate A1 8/8, Gate A2 0.8828(aligned 0.8109) 무퇴행, `check_licenses.py` 0 copyleft. i18n 163키 × 4개 언어(키·플레이스홀더 패리티 테스트 통과).

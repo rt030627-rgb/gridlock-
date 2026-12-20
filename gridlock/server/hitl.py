@@ -26,7 +26,8 @@ import numpy as np
 from .store import _atomic_write
 from .frames import state_dir
 
-KINDS = ("corner_watermark", "double_background", "floor_reflection")
+KINDS = ("corner_watermark", "double_background", "floor_reflection", "enclosed_bg_holes")
+WAND_KIND = "magic_wand"
 
 
 def _dir(store, pid: str, fid: str):

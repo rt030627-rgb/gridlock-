@@ -740,14 +740,10 @@ def sheet_export_bytes(store, pid: str, scale: int = 1) -> tuple[bytes, str]:
     js_bytes = (json.dumps(js, ensure_ascii=False, indent=1) + "\n").encode("utf-8")
     gpl = _gpl_text(pid, ["#000000"] + target_hex).encode("utf-8")
 
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for name, content in (("sheet.png", png), ("sheet.json", js_bytes), ("palette.gpl", gpl)):
-            zi = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
-            zi.compress_type = zipfile.ZIP_DEFLATED
-            zi.external_attr = 0o644 << 16
-            zf.writestr(zi, content)
-    data = buf.getvalue()
+    from .studio import build_export_zip
+
+    data = build_export_zip([("sheet.png", png), ("sheet.json", js_bytes),
+                             ("palette.gpl", gpl)])
     if len(data) > MAX_SHEET_ZIP_BYTES:
         raise ValueError("E_EXPORT_TOO_LARGE")
     suffix = "" if scale == 1 else f"@{scale}x"

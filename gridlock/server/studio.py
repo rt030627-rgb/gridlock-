@@ -102,20 +102,23 @@ def invalidate_a0(store, pid: str, fid: str = "0") -> None:
 
 
 def get_a0(store, pid: str, rgba: np.ndarray, fid: str = "0",
-           key: dict[str, str] | None = None) -> A0Result:
+           key: dict[str, str] | None = None, bg_remove: str = "auto") -> A0Result:
     """A0 result for one frame, cached on disk.
 
     v0.4.2: the cache entry carries the frame's ``source_hash`` +
     ``mask_version`` (``key``).  When either changed the entry misses and A0 is
     recomputed, so a replaced source or a new protection mask never reuses the
     previous background mask.
+    v0.5.7: ``bg_remove="off"`` keeps the whole image opaque (fg all True) and
+    is part of the cache key ("auto" | "off"), so toggling it re-runs A0.
     """
     from . import cache as cache_mod
 
+    bg_off = str(bg_remove).lower() == "off"
     jp, bp = _a0_paths(store, pid, fid)
     h, w = rgba.shape[:2]
     if jp.exists() and bp.exists():
-        meta = json.loads(jp.read_text())
+        meta = json.loads(jp.read_text(encoding="utf-8"))
         if (meta.get("w") == w and meta.get("h") == h
                 and (key is None or cache_mod.key_matches(meta, key))):
             cache_mod.COUNTERS["a0_hit"] += 1
@@ -131,14 +134,16 @@ def get_a0(store, pid: str, rgba: np.ndarray, fid: str = "0",
     warns: list[str] = []
     a0 = step_a0(rgba, tau_bg=DEFAULT_PARAMS["tau_bg"],
                  alpha_threshold=DEFAULT_PARAMS["alpha_threshold"], warnings_out=warns)
+    fg = np.ones((h, w), dtype=bool) if bg_off else a0.fg
+    bg_mode = "off" if bg_off else a0.bg_mode
     jp.parent.mkdir(parents=True, exist_ok=True)
-    bp.write_bytes(np.packbits(a0.fg.reshape(-1)).tobytes())
-    meta_out = {"w": w, "h": h, "bg_mode": a0.bg_mode,
+    bp.write_bytes(np.packbits(fg.reshape(-1)).tobytes())
+    meta_out = {"w": w, "h": h, "bg_mode": bg_mode,
                 "bg_confidence": a0.bg_confidence, "warnings": warns}
     if key is not None:
         meta_out.update(key)
-    jp.write_text(json.dumps(meta_out, ensure_ascii=False))
-    base = A0Result(rgba, a0.fg, a0.bg_mode, a0.bg_confidence, None, warns)
+    jp.write_text(json.dumps(meta_out, ensure_ascii=False), encoding="utf-8")
+    base = A0Result(rgba, fg, bg_mode, a0.bg_confidence, None, warns)
     return _apply_hitl_mask(store, pid, fid, base)
 
 
@@ -152,7 +157,7 @@ def save_a1(store, pid: str, fid: str, key: dict[str, str], candidates: list[dic
     """v0.4.2: cache the frame's A1 candidate cards under its cache key."""
     p = _a1_path(store, pid, fid)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({"key": key, "candidates": candidates}, ensure_ascii=False))
+    p.write_text(json.dumps({"key": key, "candidates": candidates}, ensure_ascii=False), encoding="utf-8")
 
 
 def get_a1(store, pid: str, fid: str, key: dict[str, str]) -> list[dict[str, Any]] | None:
@@ -233,7 +238,7 @@ def get_a0_suggestions(store, pid: str, fid: str, rgba: np.ndarray,
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(json.dumps({"source_hash": sh, "w": w, "h": h, "items": items},
-                                ensure_ascii=False))
+                                ensure_ascii=False), encoding="utf-8")
     except Exception:
         pass
     return raw
@@ -259,6 +264,35 @@ def apply_a0_suggestion(store, pid: str, fid: str, kind: str) -> dict[str, Any] 
         if s.get("kind") == kind and s.get("mask") is not None:
             return hitl_mod.push_applied(store, pid, fid, kind, s["mask"], s)
     return None
+
+
+def apply_wand(store, pid: str, fid: str, x: int, y: int,
+               delta_e: float = 0.08) -> dict[str, Any] | None:
+    """v0.5.7: one-click background eraser (magic wand).
+
+    Flood-fills the frame's SOURCE image 4-connected from the clicked source
+    pixel within OKLab ``delta_e`` and pushes the region on the frame's undo
+    stack (kind ``magic_wand``), exactly like an applied A0 suggestion — one
+    Undo restores it and the frame stays isolated.
+    """
+    from . import frames as frames_mod
+    from . import hitl as hitl_mod
+    from ..preprocess import wand_region
+
+    state = frames_mod.load_state(store, pid, fid)
+    src = frames_mod.source_path(store, pid, fid)
+    if state is None or src is None:
+        raise InputError("E_NO_IMAGE", "no image uploaded")
+    rgba = load_rgba_cached(store, pid, src)
+    h, w = rgba.shape[:2]
+    if not (0 <= x < w and 0 <= y < h):
+        return None
+    mask = wand_region(rgba, int(x), int(y), float(delta_e))
+    area = int(mask.sum())
+    ys, xs = np.nonzero(mask)
+    info = {"bbox": [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1],
+            "ratio": round(area / max(1.0, float(h * w)), 4)}
+    return hitl_mod.push_applied(store, pid, fid, hitl_mod.WAND_KIND, mask, info)
 
 
 def _a0_base(store, pid: str, fid: str, rgba: np.ndarray) -> A0Result:
@@ -457,8 +491,8 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
     progress_mod.set_progress(pid, "a0")
     from . import cache as cache_mod
 
-    fkey0 = cache_mod.frame_key(store, pid, "0")
-    a0 = get_a0(store, pid, rgba, "0", key=fkey0)
+    fkey0 = cache_mod.frame_key(store, pid, "0", bg_remove="auto")
+    a0 = get_a0(store, pid, rgba, "0", key=fkey0, bg_remove="auto")
     rgba = a0.rgba  # v0.2.5 Step 3: A0 may have denoised the source
     check_cancel(cancel_event)
     budget = snap_time_budget(rgba.shape[1], rgba.shape[0]) if str(mode) != "pixelize" else None
@@ -481,7 +515,7 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
         params = {"candidate_index": 0, "palette_size": palette_size, "outline": "none",
                   "dither": False, "phase_dx": 0.0, "phase_dy": 0.0,
                   "orphan_max_delta_e": float(orphan_max_delta_e),
-                  "mode": "pixelize", "target_size": pz_size}
+                  "mode": "pixelize", "target_size": pz_size, "bg_remove": "auto"}
         cand = [{"index": 0, "pitch_x": float(res.grid.pitch_x), "pitch_y": float(res.grid.pitch_y),
                  "phase_x": float(res.grid.phase_x), "phase_y": float(res.grid.phase_y),
                  "cols": cols, "rows": rows, "score": float(res.grid.score_dp),
@@ -557,7 +591,7 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
              "filename": filename, "url": f"/api/projects/{pid}/source"}
     params = {"candidate_index": 0, "palette_size": ps, "outline": "none",
               "dither": False, "phase_dx": 0.0, "phase_dy": 0.0,
-              "orphan_max_delta_e": float(orphan_max_delta_e)}
+              "orphan_max_delta_e": float(orphan_max_delta_e), "bg_remove": "auto"}
     state = {
         "image": image,
         "ambiguous": bool(grid.ambiguous) or _pair_gap_ambiguous(pairs),
@@ -623,9 +657,11 @@ def handle_preview(store, pid: str, body: dict[str, Any], fid: str = "0",
 
     # v0.4.2: the per-frame stage cache is keyed by source_hash + mask_version,
     # so a replaced source or an edited protection mask forces a miss.
-    fkey = cache_mod.frame_key(store, pid, fid)
+    bg_raw = body.get("bg_remove", state.get("params", {}).get("bg_remove", "auto"))
+    bg_remove = "off" if str(bg_raw).lower() == "off" else "auto"
+    fkey = cache_mod.frame_key(store, pid, fid, bg_remove=bg_remove)
     rgba = load_rgba_cached(store, pid, src)
-    a0 = get_a0(store, pid, rgba, fid, key=fkey)
+    a0 = get_a0(store, pid, rgba, fid, key=fkey, bg_remove=bg_remove)
     rgba = a0.rgba  # v0.2.5 Step 3: A0 may have denoised the source
 
     # v0.4.2: A1 candidate cards come from the frame's keyed cache; the saved
@@ -776,6 +812,7 @@ def handle_preview(store, pid: str, body: dict[str, Any], fid: str = "0",
               "phase_dy": float(body.get("phase_dy", 0.0)),
               "orphan_max_delta_e": orph, "mode": mode,
               "target_size": int(body.get("target_size", 32) or 32),
+              "bg_remove": bg_remove,
               "protected_cells": int(prot.sum()) if prot is not None else 0,
               "manual": manual if mode == "snap" else None}
     rev = int(store.read_meta(pid).get("revision", 1))
@@ -863,6 +900,27 @@ def _nearest_upscale_bytes(idx: np.ndarray, k: int) -> np.ndarray:
     return np.repeat(np.repeat(idx, k, axis=0), k, axis=1)
 
 
+_GENERIC_STEMS = {"", "upload", "frame", "image", "source", "blob", "crop", "file"}
+
+
+def export_base_name(state: dict[str, Any], pid: str) -> str:
+    """v0.5.7: download base name — the uploaded file's stem when it is a real
+    name (Korean/CJK included), else the project id.
+
+    A raw-body upload (no filename) is stored as ``upload.png``; those generic
+    stems fall back to ``pid`` so existing exports keep their ``{pid}.png`` name.
+    """
+    from pathlib import PurePosixPath
+
+    from ..filename_safety import sanitize_filename
+
+    raw = str((state.get("image") or {}).get("filename") or "")
+    stem = PurePosixPath(sanitize_filename(raw, "")).stem if raw else ""
+    if not stem or stem.lower() in _GENERIC_STEMS:
+        return pid
+    return sanitize_filename(stem, pid)
+
+
 def export_bytes(store, pid: str, fmt: str, scale: int = 1,
                  fid: str = "0") -> tuple[bytes, str, str]:
     from . import frames as frames_mod
@@ -884,21 +942,23 @@ def export_bytes(store, pid: str, fmt: str, scale: int = 1,
     pal_rgb = [hex_to_rgb(h) for h in pal_hex]
 
     suffix = "" if scale == 1 else f"@{scale}x"
+    # v0.5.7: UTF-8 download name (Korean/CJK source name) via RFC 5987 header
+    base = export_base_name(state, pid)
     if fmt == "png":
         big = _nearest_upscale_bytes(idx, scale)
         data = encode_indexed_png(cols * scale, rows * scale, pal_rgb, big.tobytes(),
                                   deterministic=True)
-        return data, f"{pid}{suffix}.png", "image/png"
+        return data, f"{base}{suffix}.png", "image/png"
     if fmt == "gpl":
         # index 0 (transparent) is prepended so indices line up with the PNG
         gpl_hex = ["#000000"] + pal_hex
-        return _gpl_text(pid, gpl_hex).encode("utf-8"), f"{pid}.gpl", "text/plain; charset=utf-8"
+        return _gpl_text(pid, gpl_hex).encode("utf-8"), f"{base}.gpl", "text/plain; charset=utf-8"
     if fmt == "aseprite_json":
         frames = [idx]
         placements = [{"x": 0, "y": 0, "w": cols, "h": rows}]
         js = aseprite_json(frames, placements, [h for h in pal_hex], tag="snap")
         return (json.dumps(js, ensure_ascii=False, indent=1) + "\n").encode("utf-8"), \
-            f"{pid}.json", "application/json"
+            f"{base}.json", "application/json"
     if fmt == "zip":
         big = _nearest_upscale_bytes(idx, scale)
         png = encode_indexed_png(cols * scale, rows * scale, pal_rgb, big.tobytes(),
@@ -907,16 +967,29 @@ def export_bytes(store, pid: str, fmt: str, scale: int = 1,
         gpl = _gpl_text(pid, gpl_hex).encode("utf-8")
         js = json.dumps(aseprite_json([idx], [{"x": 0, "y": 0, "w": cols, "h": rows}],
                                       pal_hex, tag="snap"), ensure_ascii=False, indent=1) + "\n"
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-            for name, content in ((f"{pid}.png", png), (f"{pid}.gpl", gpl),
-                                  (f"{pid}.json", js.encode("utf-8"))):
-                zi = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
-                zi.compress_type = zipfile.ZIP_DEFLATED
-                zi.external_attr = 0o644 << 16
-                zf.writestr(zi, content)
-        return buf.getvalue(), f"{pid}{suffix}.zip", "application/zip"
+        data = build_export_zip([(f"{base}.png", png), (f"{base}.gpl", gpl),
+                                 (f"{base}.json", js.encode("utf-8"))])
+        return data, f"{base}{suffix}.zip", "application/zip"
     raise ValueError("bad_format")
+
+
+def build_export_zip(members: list[tuple[str, bytes]]) -> bytes:
+    """v0.5.7: deterministic ZIP whose member names are UTF-8 (flag 0x800 set).
+
+    ``zipfile`` sets the UTF-8 EFS flag for non-ASCII names automatically; the
+    helper makes the intent explicit and keeps timestamps fixed so archives stay
+    byte-reproducible.
+    """
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, content in members:
+            zi = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            zi.compress_type = zipfile.ZIP_DEFLATED
+            zi.external_attr = 0o644 << 16
+            if any(ord(c) > 127 for c in name):
+                zi.flag_bits |= 0x800
+            zf.writestr(zi, content)
+    return buf.getvalue()
 
 
 def state_summary(state: dict[str, Any]) -> dict[str, Any]:

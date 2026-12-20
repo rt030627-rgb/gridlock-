@@ -38,6 +38,8 @@
     outline: "none",
     paletteSize: "auto",
     maskOn: false,
+    bgRemove: "auto",     // v0.5.7: "auto" = remove background, "off" = keep opaque
+    wandOn: false,        // v0.5.7: one-click background eraser mode
     mask: new Set(),
     maskTimer: null,
     undo: [],
@@ -137,6 +139,7 @@
     if (state.result) { updateStatusBadge(); renderCandidates(); renderPalette(); renderInfo(); renderHitlBanner(); }
     else setBadge(t("badge.idle"), "muted");
     renderAutoPzBanner();
+    renderBgRemoveToggle();
     updateManualUi();
     updateTargetSizeMax();
     renderFilmstrip();
@@ -328,7 +331,9 @@
     if (payload.params) {
       state.selectedCandidate = payload.params.candidate_index || 0;
       state.outline = payload.params.outline || "none";
+      if (payload.params.bg_remove) state.bgRemove = payload.params.bg_remove === "off" ? "off" : "auto";
     }
+    renderBgRemoveToggle();
     if ("manual" in payload) state.manual = payload.manual || null;
     // v0.5.5: A0 HITL suggestions travel with the payload
     if (Array.isArray(payload.a0_suggestions)) state.a0Suggestions = payload.a0_suggestions;
@@ -429,6 +434,7 @@
     if (s.kind === "corner_watermark") return t("hitl.cornerWatermark");
     if (s.kind === "double_background") return t("hitl.doubleBackground");
     if (s.kind === "floor_reflection") return t("hitl.floorReflection");
+    if (s.kind === "enclosed_bg_holes") return t("hitl.enclosedBgHoles");
     return s.kind || "";
   }
   function renderHitlBanner() {
@@ -510,6 +516,52 @@
       if (j.size) applyResult(j);
       toast(t("hitl.undone"));
     } catch (e) { toast(t("hitl.failed", {msg: e.message}), true); }
+  }
+
+  // ---- v0.5.7: background removal toggle + magic wand --------------------
+  function renderBgRemoveToggle() {
+    const b = $("bg-remove-toggle");
+    if (!b) return;
+    b.textContent = t(state.bgRemove === "off" ? "tools.bgRemoveOff" : "tools.bgRemoveOn");
+    b.classList.toggle("primary", state.bgRemove !== "off");
+  }
+  function toggleBgRemove() {
+    state.bgRemove = state.bgRemove === "off" ? "auto" : "off";
+    renderBgRemoveToggle();
+    toast(t(state.bgRemove === "off" ? "toast.bgRemoveOff" : "toast.bgRemoveOn"));
+    if (state.result) requestPreview();
+  }
+  function renderWandToggle() {
+    const b = $("wand-toggle");
+    if (b) b.classList.toggle("primary", !!state.wandOn);
+  }
+  function toggleWand() {
+    state.wandOn = !state.wandOn;
+    if (state.wandOn) { state.maskOn = false; const mt = $("mask-toggle"); if (mt) mt.classList.remove("primary"); }
+    renderWandToggle();
+    toast(t(state.wandOn ? "toast.wandOn" : "toast.wandOff"));
+  }
+  function wandClick(e) {
+    if (!state.pid || !state.result) return;
+    const vp = $("viewport").getBoundingClientRect();
+    const x = Math.floor((e.clientX - vp.left - state.panX) / state.zoom);
+    const y = Math.floor((e.clientY - vp.top - state.panY) / state.zoom);
+    if (x < 0 || y < 0 || x >= state.imgW || y >= state.imgH) return;
+    wandAt(x, y);
+  }
+  async function wandAt(x, y) {
+    try {
+      const r = await api("/api/projects/" + state.pid + "/frames/" +
+        encodeURIComponent(state.activeFid) + "/a0-wand", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ x: x, y: y }),
+      });
+      const j = await r.json().catch(function () { return {}; });
+      if (!r.ok) { toast(t("toast.wandFail", {msg: errText(j, r.status)}), true); return; }
+      if (j.size) applyResult(j);
+      toast(t("toast.wandDone"));
+    } catch (err) { toast(t("toast.wandFail", {msg: err.message}), true); }
   }
 
   // ---- drawing ----------------------------------------------------------
@@ -771,6 +823,7 @@
       orphan_max_delta_e: state.orphanDe,
       mode: state.mode,
       target_size: state.targetSize,
+      bg_remove: state.bgRemove,
       palette_lock: state.paletteEdited,
     };
   }
@@ -872,6 +925,8 @@
     state.paletteEdited = false;
     state.phaseDx = 0; state.phaseDy = 0;
     state.a0Suggestions = []; state.hitlUndo = 0; state.hitlApplied = [];
+    state.bgRemove = "auto"; state.wandOn = false;
+    renderBgRemoveToggle(); renderWandToggle();
     if (state.previewAbort) { state.previewAbort.abort(); state.previewAbort = null; }
     clearTimeout(state.previewTimer);
     clearTimeout(state.maskTimer);
@@ -1109,6 +1164,7 @@
       a0Suggestions: (state.a0Suggestions || []).slice(),
       hitlUndo: state.hitlUndo,
       hitlApplied: (state.hitlApplied || []).slice(),
+      bgRemove: state.bgRemove,
     };
   }
 
@@ -1182,6 +1238,8 @@
       state.a0Suggestions = (f.a0Suggestions || []).slice();
       state.hitlUndo = f.hitlUndo || 0;
       state.hitlApplied = (f.hitlApplied || []).slice();
+      state.bgRemove = f.bgRemove === "off" ? "off" : "auto";
+      renderBgRemoveToggle();
       setModeUi(f.mode);
     } else {
       state.undo = []; state.redo = [];
@@ -1190,6 +1248,8 @@
       state.phaseDx = 0; state.phaseDy = 0;
       state.bannerDismissed = false;
       state.a0Suggestions = []; state.hitlUndo = 0; state.hitlApplied = [];
+      state.bgRemove = "auto";
+      renderBgRemoveToggle();
     }
     // reflect restored controls in the panel
     const ps = $("palette-size"); if (ps) ps.value = state.paletteSize;
@@ -1340,6 +1400,17 @@
     } finally { setLoading(false); hideLoadOverlay(); }
   }
 
+  // v0.5.7: RFC 5987 filename* carries the UTF-8 name (Korean/CJK sources);
+  // the ASCII filename="..." fallback is only for old clients.
+  function downloadName(cd, fallback) {
+    let m = cd.match(/filename\*\s*=\s*UTF-8''([^;]+)/i);
+    if (m) {
+      try { return decodeURIComponent(m[1].trim()); } catch (e) { /* fall through */ }
+    }
+    m = cd.match(/filename="([^"]+)"/);
+    return m ? m[1] : fallback;
+  }
+
   async function doSheetExport() {
     if (!state.pid || !state.result) return;
     if (state.lockBusy) { toast(t("film.busy"), true); return; }
@@ -1356,8 +1427,7 @@
       }
       const blob = await r.blob();
       const cd = r.headers.get("content-disposition") || "";
-      const m = cd.match(/filename="([^"]+)"/);
-      const name = m ? m[1] : "sheet.zip";
+      const name = downloadName(cd, "sheet.zip");
       const bridge = window.pywebview && window.pywebview.api && window.pywebview.api.save_file;
       if (typeof bridge === "function") {
         const b64 = await blobToB64(blob);
@@ -1487,8 +1557,7 @@
       }
       const blob = await r.blob();
       const cd = r.headers.get("content-disposition") || "";
-      const m = cd.match(/filename="([^"]+)"/);
-      const name = m ? m[1] : ("gridlock." + fmt);
+      const name = downloadName(cd, "gridlock." + fmt);
       // A-19: inside the packaged desktop app use the native SAVE_DIALOG bridge
       const bridge = window.pywebview && window.pywebview.api && window.pywebview.api.save_file;
       if (typeof bridge === "function") {
@@ -1740,6 +1809,7 @@
 
     vp.addEventListener("pointerdown", function (e) {
       if (e.target.closest("#split-handle")) { state.draggingSplit = true; return; }
+      if (state.wandOn && state.result) { wandClick(e); return; }
       if (state.maskOn && state.result) { maskClick(e); return; }
       state.draggingPan = true;
       vp.classList.add("panning");
@@ -1873,9 +1943,14 @@
     // mask + undo/redo
     $("mask-toggle").addEventListener("click", function () {
       state.maskOn = !state.maskOn;
+      if (state.maskOn) { state.wandOn = false; renderWandToggle(); }
       $("mask-toggle").classList.toggle("primary", state.maskOn);
       toast(t(state.maskOn ? "toast.maskOn" : "toast.maskOff"));
     });
+    const bgT = $("bg-remove-toggle");
+    if (bgT) bgT.addEventListener("click", toggleBgRemove);
+    const wandT = $("wand-toggle");
+    if (wandT) wandT.addEventListener("click", toggleWand);
     $("undo-btn").addEventListener("click", undoPalette);
     $("redo-btn").addEventListener("click", redoPalette);
     const hitlUndoBtn = $("hitl-undo");

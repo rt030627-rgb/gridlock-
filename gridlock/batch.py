@@ -213,10 +213,13 @@ def run_batch(
 
 
 def write_report(report: dict[str, Any], out: str | Path | None) -> None:
+    from .filename_safety import ensure_utf8_stdio
+
     text = json.dumps(report, ensure_ascii=False, indent=2)
     if out:
         p = Path(out)
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text + "\n", encoding="utf-8")
     else:
+        ensure_utf8_stdio()
         print(text)

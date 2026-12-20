@@ -86,7 +86,7 @@ def _default_params() -> dict[str, Any]:
     return {"candidate_index": 0, "palette_size": None, "outline": "none",
             "dither": False, "phase_dx": 0.0, "phase_dy": 0.0,
             "orphan_max_delta_e": 0.15, "mode": "snap", "target_size": 32,
-            "manual": None}
+            "bg_remove": "auto", "manual": None}
 
 
 def build_state_from_meta(store, pid: str, fid: str) -> dict[str, Any] | None:

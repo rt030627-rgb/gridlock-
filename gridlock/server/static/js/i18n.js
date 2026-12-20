@@ -159,7 +159,17 @@
     "hitl.failed": "Could not apply the hint: {msg}",
     "autoPz.text": "High-resolution image ({w}×{h}) — opened in Pixelize for speed.",
     "autoPz.retrySnap": "Retry with Snap",
-    "autoPz.dismiss": "Dismiss"
+    "autoPz.dismiss": "Dismiss",
+    "tools.bgRemoveOn": "Remove background: On",
+    "tools.bgRemoveOff": "Remove background: Off",
+    "tools.wand": "Background eraser",
+    "hitl.enclosedBgHoles": "Background hole enclosed by the outline",
+    "toast.bgRemoveOn": "Background removal ON",
+    "toast.bgRemoveOff": "Background removal OFF (kept opaque)",
+    "toast.wandOn": "Background eraser ON — click the area to erase",
+    "toast.wandOff": "Background eraser OFF",
+    "toast.wandDone": "Background erased — Undo restores it",
+    "toast.wandFail": "Could not erase: {msg}"
   },
   "ko": {
     "badge.idle": "이미지를 열어주세요",
@@ -314,7 +324,17 @@
     "hitl.failed": "제안을 적용하지 못했어요: {msg}",
     "autoPz.text": "고해상도 이미지({w}×{h})라 Pixelize로 빠르게 열었어요.",
     "autoPz.retrySnap": "Snap으로 재시도",
-    "autoPz.dismiss": "닫기"
+    "autoPz.dismiss": "닫기",
+    "tools.bgRemoveOn": "배경 제거: On",
+    "tools.bgRemoveOff": "배경 제거: Off",
+    "tools.wand": "배경 지우개",
+    "hitl.enclosedBgHoles": "윤곽선 안에 갇힌 배경 구멍",
+    "toast.bgRemoveOn": "배경 제거 ON",
+    "toast.bgRemoveOff": "배경 제거 OFF (전체 불투명 유지)",
+    "toast.wandOn": "배경 지우개 ON — 지울 영역을 클릭하세요",
+    "toast.wandOff": "배경 지우개 OFF",
+    "toast.wandDone": "배경을 지웠어요 — Undo로 되돌릴 수 있어요",
+    "toast.wandFail": "지우지 못했어요: {msg}"
   },
   "ja": {
     "badge.idle": "画像を開いてください",
@@ -469,7 +489,17 @@
     "hitl.failed": "提案を適用できませんでした：{msg}",
     "autoPz.text": "高解像度画像（{w}×{h}）のため、Pixelize で素早く開きました。",
     "autoPz.retrySnap": "Snap で再試行",
-    "autoPz.dismiss": "閉じる"
+    "autoPz.dismiss": "閉じる",
+    "tools.bgRemoveOn": "背景を削除: オン",
+    "tools.bgRemoveOff": "背景を削除: オフ",
+    "tools.wand": "背景消しゴム",
+    "hitl.enclosedBgHoles": "輪郭の内側に閉じ込められた背景の穴",
+    "toast.bgRemoveOn": "背景削除 オン",
+    "toast.bgRemoveOff": "背景削除 オフ（全体を不透明のまま維持）",
+    "toast.wandOn": "背景消しゴム オン — 消す領域をクリックしてください",
+    "toast.wandOff": "背景消しゴム オフ",
+    "toast.wandDone": "背景を消しました — 元に戻すで復元できます",
+    "toast.wandFail": "消せませんでした：{msg}"
   },
   "zh": {
     "badge.idle": "请打开一张图片",
@@ -624,7 +654,17 @@
     "hitl.failed": "无法应用建议：{msg}",
     "autoPz.text": "高分辨率图片（{w}×{h}），已用 Pixelize 快速打开。",
     "autoPz.retrySnap": "用 Snap 重试",
-    "autoPz.dismiss": "关闭"
+    "autoPz.dismiss": "关闭",
+    "tools.bgRemoveOn": "移除背景: 开",
+    "tools.bgRemoveOff": "移除背景: 关",
+    "tools.wand": "背景橡皮",
+    "hitl.enclosedBgHoles": "被轮廓封闭的背景孔",
+    "toast.bgRemoveOn": "移除背景 开",
+    "toast.bgRemoveOff": "移除背景 关（保持整体不透明）",
+    "toast.wandOn": "背景橡皮 开 — 点击要擦除的区域",
+    "toast.wandOff": "背景橡皮 关",
+    "toast.wandDone": "已擦除背景 — 可用撤销恢复",
+    "toast.wandFail": "无法擦除：{msg}"
   }
 };
   function detectLang(navLang) {
