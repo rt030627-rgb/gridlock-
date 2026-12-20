@@ -270,3 +270,38 @@ v0.8/v0.9 스펙 문서는 개정하지 않는다. 아래는 구현·실측 근�
 4. **문서** — `README.md`·`README.ko.md`·`README.ja.md`·`README.zh-CN.md` 4개 국어를 v0.4.x 기준으로 현행화(공통 언어 전환 바, Windows 압축 해제 전 차단 해제, 벤치마크 248 passed · 골든 168건).
 
 검증: `tests/test_v045.py` 11건(Pixelize 종횡비 단위·API, i18n 패리티·정적 훅·서빙, 프레임 추가 pixelize, 헤드리스 Chromium E2E 언어 전환·저장 2건, E2E 고해상도 토스트 2경로), **248 passed**, 골든 168 0 diff, 0 copyleft, 버전 0.4.5.
+
+## v0.5.0 · A1 격자 탐지 4단계 ablation (Step 1·4 채택, Step 2·3 기각)
+
+**범위:** `gridlock/grid_recover.py` (A1)만. A0/A2/A3/A4/Studio 무변경.
+**데이터 격리:** 모든 판단은 `split=calibration`(320케이스 = 16카테고리 × 20원본). `split=evaluation`은 4단계 확정 후 최종 1회만 측정(`reports/gate_a2_eval.json`). `split=real`은 관측 전용(변동 없음).
+**판정 기준:** 공식 `grid_exact` = `cols∈{W,W+1} ∧ rows∈{H,H+1}` (A-14). 보조로 strict `ε(p)=max(0.05px, 1%×p)`를 병기(게이트 아님).
+**기준선(Step 0):** calibration official 268/320 (83.75%), strict 266/320 (83.1%). 실패 54/320 — (c)앨리어싱 31, (b)역전 12, (a)누락 11, (d)0. 진단: `reports/v050_step0_diagnosis.md`.
+
+### 채택 1 — `term2` 0/0 가드 + coarse 표본 64행 (Step 1)
+- **증상(진단):** `term2 = 1 − min(1, wvar/total_var) if total_var > 0 else 0.0` (L546)에서 전경이 단색(`total_var == 0`)이면 k=3.0 후보(wvar=0)는 term2=1.0, 정답 k=6.0은 total_var==0이라 term2=0.0. `item_128_159`(128px, 전경 7.1%) 7케이스가 모두 1/2 다운샘플(3.0←6.0)로 선택됐다.
+- **조치:** `total_var > 1e-9`면 기존 비율, 아니면 `term2 = 0.5`(중립값 — 순도 정보 없음). coarse 스크리닝 표본 `rows_max` 32 → **64**(refine은 128 유지; 128로 올리면 golden 1건 추가 개선되지만 1024px Stage A 약 10% 느려짐).
+- **실측(calibration):** official 268→272 (+4), strict 266→270 (+4). 구제 `item_128_159` 4카테고리(clean_nearest·phase_offset·mixed_alpha_edge·pixel_jitter). 역행 0. `clean_nearest` 19→20 → **20/20 (100%)**.
+- **골든 168:** diff 0/168 (Step 1 단독) → rows_max=64 추가 후 1/168 개선(`corrupt/bilinear/character_32_292` 10×7 → 33×33, 정답). 정답 케이스의 변동 0.
+- **속도:** 256/512/1024px Stage A 중앙값 220→241 / 492→469 / 1374→1447 ms (변동 범위 내, 회귀 없음).
+
+### 채택 2 — `term4` 복잡도 페널티 0.9배 (Step 4)
+- **증상(진단):** `term4 = −0.5·log2(n²)/log2(256²)`. (c)앨리어싱 54축 중 4항 분해 가능한 32축에서 굵은(배수) 쪽 13축은 t1~t3만 보면 정답이 12/13 우세였는데 t4가 10축을 뒤집었다.
+- **조치:** `T4_SCALE = 0.9` 상수 도입, `term4 = −0.5·T4_SCALE·log2(n²)/log2(256²)`. 스캔으로 0.5/0.25/0.0은 각각 4축/… 손실 발생(역행: bicubic item_16_071·tile_16_139, gaussian_noise background_48_751, alpha_blend_checker character_128_091), 0.85에서 1건 손실 → **0.9가 gained 2 / lost 0인 최대 효과 지점**(0.95는 gained 1).
+- **실측(calibration, Step 1 위에서 누적):** official 272→274 (85.62%), strict 270→272 (85.0%). 구제 `scale_odd/item_64_887`, `bilinear/tile_48_683`. 역행 0, `clean_nearest` 20/20 유지.
+- **골든 168:** Step 1·4 누적 diff **2/168** — `corrupt/bilinear/character_32_292`(이미 오답 10×7 → 정답 33×33), `corrupt/bicubic/character_32_292`(오답 17×17 → 오답 10×13, 변경). 기존 정답 변동 0. `reports/golden_digests.json` 갱신, `--check` 0 diff.
+- **속도:** 변화 없음(같은 연산량).
+
+### 기각 — coarse top3 → top5 (Step 2)
+calibration 272·270 변동 0(구제 0, 역행 0). 골든 5/168 변동(모두 기존 오답 → 다른 오답, 정답 파괴 0). 1024px Stage A 중앙값 1.68→2.28s(+36%), 최소 1.42→1.54s. **개선 없이 비용만 늘어 rollback.** (진단의 19/31 coarse 탈락은 top5로 6축만 들어오고 그 6축도 t4에 져서 순위가 안 바뀜.)
+
+### 기각 — 비정수 후보 게이트 완화 (Step 3)
+두 변형 모두 실패. ① `ff_flt[:3]` 확장 + `/2,/3,/4` 약수: calibration official 272(변동 0), strict 269 (−1: `bicubic/tile_16_139` y 6.0→5.8353). ② 추가로 기존 정수 약수 체인과의 근접(±0.35) 허용: official 267 (−5), strict 267. **`scale_odd` 구제 0.** 원인: scale_odd 다수(16/32/64px tile·background)는 `ff_flt`가 6.3 근처에 없고 25.19/12.62 같은 배수 피크만 나온다(그 배수는 이미 정수 약수 후보 25→12가 풀에 있음). rollback.
+
+### 최종 `split=evaluation` (1회 측정, `reports/gate_a2_eval.json`)
+- **Gate A1:** `clean_nearest` grid_exact **8/8 (100%)** — Hard Gate 유지.
+- **Gate A2:** 16카테고리 평균 grid_exact **0.8828** (v0.4.5: 0.875). 최저 bicubic 0.250.
+  - 8/8 (1.000): clean_nearest·phase_offset·jpeg_q90·jpeg_q60·gaussian_blur·salt_pepper·palette_reduce·contrast_saturation·alpha_blend_checker·alpha_blend_solid·mixed_alpha_edge·pixel_jitter (12개)
+  - gaussian_noise 7/8 (0.875) · bilinear 5/8 (0.625; v0.4.5 4/8) · scale_odd 3/8 (0.375) · bicubic 2/8 (0.250)
+  - 역행 카테고리 0. aligned_accuracy 평균 0.7395 (보조).
+- **수치 검증:** 전체 pytest 253 passed(신규 5), golden 168 0 diff, check_licenses 0 copyleft, 1024px Stage A < 2.0s, 버전 0.5.0.

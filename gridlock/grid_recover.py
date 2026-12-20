@@ -16,6 +16,9 @@ import numpy as np
 from .cancel import BudgetExceeded, check_cancel
 from .color_arr import rgb8_to_oklab_arr
 
+# v0.5.0 Step 4: scale of the complexity penalty (term4). 1.0 = v0.4.x behaviour.
+T4_SCALE = 0.9
+
 
 @dataclass
 class GridResult:
@@ -543,9 +546,16 @@ def recover_grid(
             de = np.sqrt((d ** 2).sum(axis=2))[fg_a]
             wde = float(de.mean()) if de.size else 0.0
             total_var = float(L.var()) if L.size else 0.0
-            term2 = 1.0 - min(1.0, wvar / total_var) if total_var > 0 else 0.0
+            # v0.5.0 Step 1: a non-varying foreground (uniform colour, so total_var is
+            # numerically zero) gives no purity information — use the neutral value
+            # instead of an arbitrary 1.0 (k divides the constant) or 0.0.  ratio
+            # wvar/total_var on float noise used to strip term2 of its meaning.
+            if total_var > 1e-9:
+                term2 = 1.0 - min(1.0, wvar / total_var)
+            else:
+                term2 = 0.5
             term3 = 1.0 - min(1.0, wde / 0.2)
-        term4 = -0.5 * math.log2(max(1, n) * max(1, n)) / math.log2(256.0 * 256.0)
+        term4 = -0.5 * T4_SCALE * math.log2(max(1, n) * max(1, n)) / math.log2(256.0 * 256.0)
         return term1, term2, term3, term4, x0, n, bnds
 
     def _share(k: float, P: np.ndarray, length: int) -> float:
@@ -569,7 +579,7 @@ def recover_grid(
             _budget()
             t1, t2, t3, t4, x0, n, bnds = score_candidate(
                 float(k), axis, P, length,
-                step=max(0.5, float(k) / 8.0), rows_max=32, lab_cache=lab_cache)
+                step=max(0.5, float(k) / 8.0), rows_max=64, lab_cache=lab_cache)
             coarse.append((t1 + t2 + t3 + t4, float(k)))
         coarse.sort(key=lambda t: (-t[0], t[1]))
         # 2) refine the top 3: 0.5px full scan then 0.25px in a ±0.5 window around the

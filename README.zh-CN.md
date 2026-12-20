@@ -140,6 +140,7 @@ dist/GridLock/GridLock --smoke-test smoke.json    # 无头检查
 
 ## 路线图与支持
 
+- **v0.5.0 — A1 网格检测 ablation** — Step 1: `term2` 0/0 防护(纯色前景取中性值 0.5) + coarse 采样 32 → 64 行; Step 4: `term4` 复杂度惩罚 `T4_SCALE = 0.9`(calibration 恢复 2 例，无回归)。Step 2(coarse top3 → top5)与 Step 3(非整数候选门槛)经 calibration 实测后回滚(无改善; 36% 开销 / 损失 1 例)。Gate A1 clean_nearest 100%，Gate A2 grid_exact 均值 0.8828(0.875→)，金标准 168 中 2 例变动(错→对 1，错→错 1)，其余 0 diff。
 - **v0.4.5 — Pixelize 宽高比 · 高分辨率提示统一 · 工作台 i18n** — Pixelize 保持原始宽高比（长边 = 目标，短边按比例；16:9 → 64×36，正方形输入逐位一致）/ `E_HIGH_RES_SNAP` 在首次上传和 `+ 添加帧` **两处**都显示相同的专用提示 + 一键 Pixelize 按钮（提示始终在最上层）/ 工作台 EN · KO · JA · ZH — 顶栏语言选择器（即时生效 · 保存 · 自动检测）、`t(key, params)` 占位符、139 键 4 语言一致性测试 / 4 语言 README。
 - **v0.4.2 — 预览提速 · UX 修复** — `E_HIGH_RES_SNAP` 专用提示 + 一键 Pixelize 重试（保留的 `File` 在重试、提示关闭或新上传时释放）/ 添加或切换的帧同时显示 3 张候选卡、`bg`、耗时 / `自动恢复` 将网格输入框同步为自动结果 / 每帧 A0 + A1 阶段缓存（键 `source_hash` + `mask_version`）/ 新预览仅抢占同一帧正在运行的预览 / A4 拓扑向量化（256px 精灵 1460 → ~295ms，黄金 168 例 0 diff）。
 - **v0.4.1 — 热修复：帧隔离 · 取消** — preview/palette/mask/export 读写请求的 `frame_id` 帧状态（每帧状态、undo/redo 栈、手动网格、模式）/ `+ 添加帧` 与胶片条拖放始终追加，`打开文件` 新建项目 / 协作式取消（`threading.Event`、`POST /jobs/{id}/cancel`，在 A0–A4 与 A1 搜索循环内检查，在提交锁内再次检查）/ Snap 高分辨率（`max(w,h)>1024`）A1 时间预算 6 秒 — 1024 及以下路径逐位不变 / Pixelize 尺寸滑块上限 `min(256, 原始长边)`，在 Pixelize 中应用网格时自动切换到 Snap。

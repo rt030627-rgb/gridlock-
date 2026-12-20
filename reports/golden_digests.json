@@ -484,10 +484,10 @@
    ]
   },
   "corrupt/bilinear/character_32_292": {
-   "digest": "5d3ccf00a0e6c440d1a1b8c000bc02b45bff9328239a590f3b3a0512e68b71b0",
+   "digest": "379ef0948056c221d16ffb8f76262095d7d6d00d03ce9a721bcd7b5e32d757b7",
    "shape": [
-    10,
-    7
+    33,
+    33
    ]
   },
   "corrupt/bilinear/item_32_360": {
@@ -540,10 +540,10 @@
    ]
   },
   "corrupt/bicubic/character_32_292": {
-   "digest": "9008fc666ec98059aafc01ffacf052328fcf03112370e2864eb3b81b883e3f46",
+   "digest": "847970f8c53558478b92386b54c9a7ce9b6164a51a679162987df3bb879b2270",
    "shape": [
-    17,
-    17
+    10,
+    13
    ]
   },
   "corrupt/bicubic/item_32_360": {

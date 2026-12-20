@@ -140,6 +140,7 @@ dist/GridLock/GridLock --smoke-test smoke.json    # 헤드리스 확인
 
 ## 로드맵 및 지원
 
+- **v0.5.0 — A1 격자 탐지 ablation** — Step 1: `term2` 0/0 가드(단색 전경은 중립값 0.5) + coarse 표본 32 → 64행; Step 4: `term4` 복잡도 페널티 `T4_SCALE = 0.9`(calibration 2건 구제, 역행 0). Step 2(coarse top3 → top5)·Step 3(비정수 후보 게이트)는 calibration 실측 후 rollback(개선 0; 36% 비용 / 1건 손실). Gate A1 clean_nearest 100%, Gate A2 grid_exact 평균 0.8828(0.875→), 골든 168 중 2건 변동(오답→정답 1, 오답→오답 1), 나머지 0 diff.
 - **v0.4.5 — Pixelize 종횡비 · 고해상도 토스트 통일 · 스튜디오 i18n** — Pixelize가 원본 종횡비를 유지(장변 = 목표, 단변 비례; 16:9 → 64×36, 정사각형 입력은 비트 동일) / `E_HIGH_RES_SNAP`가 첫 업로드와 `+ 프레임 추가` **양쪽**에서 같은 전용 토스트 + 원클릭 Pixelize 버튼을 보임(토스트는 항상 최상단 레이어) / 스튜디오 EN · KO · JA · ZH — 헤더 언어 선택기(즉시 반영·저장·언어 자동 감지), `t(key, params)` 플레이스홀더, 139키 4개 언어 패리티 테스트 / 4개 국어 README.
 - **v0.4.2 — 프리뷰 속도 · UX 수정** — `E_HIGH_RES_SNAP` 전용 안내 + 원클릭 Pixelize 재시도(보관 `File`은 재시도·토스트 닫힘·새 업로드에서 해제) / 추가·전환한 프레임이 후보 카드 3개·`bg`·시간을 함께 표시 / `자동 복귀`가 격자 입력칸을 자동 결과로 동기화 / 프레임별 A0 + A1 단계 캐시(`source_hash` + `mask_version` 키) / 새 프리뷰는 같은 프레임의 진행 중 프리뷰만 선점 취소 / A4 토폴로지 벡터화(256px 스프라이트 1460 → ~295ms, 골든 168건 0 diff).
 - **v0.4.1 — 핫픽스: 프레임 격리 · 취소** — preview/palette/mask/export가 요청한 `frame_id`의 프레임 상태를 읽고 씀(프레임별 상태·undo/redo 스택·manual·mode) / `+ 프레임 추가`·필름스트립 드롭은 항상 append, `파일 열기`는 새 프로젝트 / 협력적 취소(`threading.Event`, `POST /jobs/{id}/cancel`, A0~A4·A1 탐색 루프 안 검사, 커밋 락 안 재확인) / Snap 고해상도(`max(w,h)>1024`) A1 시간 예산 6초 — 1024 이하 경로는 1비트 동일 / Pixelize 크기 슬라이더 최대값 `min(256, 원본 장변)`, Pixelize에서 격자 적용 시 Snap 자동 전환.
