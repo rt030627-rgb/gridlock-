@@ -450,7 +450,8 @@ def load_protected(store, pid: str, rows: int, cols: int, fid: str = "0") -> np.
 def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
                   palette_size: int | None = None, orphan_max_delta_e: float = 0.15,
                   mode: str = "snap", target_size: int | None = None,
-                  cancel_event=None, force_snap: bool = False) -> dict[str, Any]:
+                  cancel_event=None, force_snap: bool = False,
+                  snap_max_pixels: int | None = None) -> dict[str, Any]:
     """Save the source image, run A0+A1 once and render the top-3 candidates.
 
     v0.4.0: ``mode="pixelize"`` skips the heavy Snap A1 recovery entirely and
@@ -481,7 +482,8 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
     # v0.5.6: high-res Snap → Pixelize (before A0 so the mode is fixed early)
     _w0, _h0 = int(rgba.shape[1]), int(rgba.shape[0])
     mode, target_size, auto_pz = resolve_upload_mode(
-        mode, _w0, _h0, target_size, force_snap=force_snap)
+        mode, _w0, _h0, target_size, force_snap=force_snap,
+        snap_max_pixels=snap_max_pixels)
     auto_info = ({"w": _w0, "h": _h0, "target_size": int(target_size or 0)}
                  if auto_pz else None)
     invalidate_a0(store, pid)

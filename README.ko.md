@@ -156,7 +156,7 @@ v0.5.7부터 다운로드 헤더가 RFC 5987(`filename` ASCII 폴백 + UTF-8 `fi
 | phase_preview p95 | **29.43 ms** (예산 50 ms) |
 | Stage A 1024px | **942.2 ms** (예산 2000 ms) |
 | 골든 다이제스트 | **168 cases (0 diff)** |
-| 테스트 | **314 passed** (0 skipped, 0 failed; `python3 -m pytest tests -q`) |
+| 테스트 | **319 passed** (0 skipped, 0 failed; `python3 -m pytest tests -q`) |
 | 의존성 라이선스 감사 | **0 copyleft** |
 | 패키지 앱 스모크 테스트 | `--smoke-test` (정적 → 세션 교환 → Stage A → PNG 내보내기) |
 
@@ -211,7 +211,7 @@ dist/GridLock/GridLock --smoke-test smoke.json    # 헤드리스 확인
 
 ## 로드맵 및 지원
 
-- **v0.5.9 — MotW 대화상자 로케일화 · 브라우저 데모(GitHub Pages + Pyodide)** — Windows `Python.Runtime.dll` Mark-of-the-Web 시작 오류 대화상자가 OS UI 로케일을 따릅니다(기본 영어, `ko`일 때만 한국어). 제로서버 웹 데모가 같은 스튜디오를 Pyodide(314.0.8 고정, Python 3.14 + NumPy + Pillow WASM)로 브라우저에서 돌립니다: 같은 API의 인메모리 `WebBridge`(업로드, Snap/Pixelize, A0 HITL, 지우개, 마스크, 팔레트, 프레임 + Sheet ZIP, 팔레트 락, PNG/.gpl/ZIP 내보내기, 4개 국어), 첫 로드에 ~25–40MB 다운로드·로컬 처리만 한다는 안내, 웹 모드 배너·미세 피치 토스트(데스크톱 Releases 링크), SharedArrayBuffer 없이 단일 Web Worker에 `postMessage`, `scripts/build_web.py`와 GitHub Pages 워크플로. 코어: wasm32 numpy용 `topology.py` 런 길이 `np.intp` 캐스팅(골든 168건 0 diff). 테스트 301 → 314.
+- **v0.5.9 — MotW 대화상자 로케일화 · 브라우저 데모(GitHub Pages + Pyodide)** — Windows `Python.Runtime.dll` Mark-of-the-Web 시작 오류 대화상자가 OS UI 로케일을 따릅니다(기본 영어, `ko`일 때만 한국어). 제로서버 웹 데모가 같은 스튜디오를 Pyodide(314.0.8 고정, Python 3.14 + NumPy + Pillow WASM)로 브라우저에서 돌립니다: 같은 API의 인메모리 `WebBridge`(업로드, Snap/Pixelize, A0 HITL, 지우개, 마스크, 팔레트, 프레임 + Sheet ZIP, 팔레트 락, PNG/.gpl/ZIP 내보내기, 4개 국어), 첫 로드에 ~25–40MB 다운로드·로컬 처리만 한다는 안내, 웹 모드 배너·미세 피치 토스트(데스크톱 Releases 링크), SharedArrayBuffer 없이 단일 Web Worker에 `postMessage`, `scripts/build_web.py`와 GitHub Pages 워크플로. 코어: wasm32 numpy용 `topology.py` 런 길이 `np.intp` 캐스팅(골든 168건 0 diff). 테스트 301 → 319.
 - **v0.5.8 — 결과 도트 클릭 → 팔레트 스와치 하이라이트** — `보호 마스크`·`배경 지우개`가 꺼져 있을 때 Split(오른쪽 After)/After/Grid 뷰의 결과 도트를 **4px 이하 순수 클릭**으로 누르면, 오프스크린 캔버스에서 그 1× 픽셀을 즉시 샘플링해(서버 왕복 없음) `alpha=0`이면 `#0`(투명), 아니면 RGB가 일치하는 팔레트 인덱스(없으면 최소 거리) 스와치에 `.picked` 테두리를 두르고 팔레트 아래에 `선택: #7 · #8A2B1F`처럼 표시한다. 드래그/팬·분할 핸들·Before 영역 클릭은 무시하고, `Esc`·새 업로드·프레임 전환·팔레트 Undo/Redo에서 초기화된다. i18n 4개 국어 165키.
 - **v0.5.7 — CJK 파일명 · 배경 제거 토글 · 배경 지우개 · 활 구멍 HITL** — Windows cp949에서 한국어/중국어/일본어 파일명이 깨지지 않게 다운로드 헤더를 RFC 5987(`filename` ASCII 폴백 + `filename*=UTF-8''…`)로 통일하고 내보내기 이름은 원본 파일 줄기를 쓰며, ZIP은 UTF-8 플래그(0x800)를 명시하고, CLI·배치의 stdout을 UTF-8(`errors="replace"`)로 재설정해 cp949 콘솔에서 크래시하지 않는다. `배경 제거` 토글(`bg_remove: auto | off`)은 프레임별로 저장되고 캐시 키에 들어가 off면 전체를 불투명 유지한다. `배경 지우개`(매직 완드, `POST /frames/{fid}/a0-wand`)는 클릭한 원본 좌표에서 ΔE ≤ 0.08 4-연결 영역을 지워 같은 Undo 스택에 쌓고 1회 Undo로 원복한다. A0 HITL 4번째 제안 `enclosed_bg_holes`(윤곽선 안에 갇힌 단색 배경 구멍, 전경의 0.2%~15%)는 감지만 하고 적용/무시/Undo를 제공한다. i18n 4개 국어 163키.
 - **v0.5.6 — 극한 속도 최적화 · 고해상도 자동 Pixelize** — 출력을 1비트도 바꾸지 않고 Stage A 병목을 제거했다: A0 단색 배경 플러드필을 모서리별 OKLab 통과 판정 + 스팬 채우기로(1344×756: 11.0초 → 0.22초), A4 동색 컴포넌트를 행 런 + 벡터 유니온파인드로, 더블픽셀 시험을 제자리(in-place)로(448×252: 19.4초 → 1.9초), A3 k-means 거리를 도트곱으로(1e-9 동점은 정확식으로 재확인), A2 리더 클러스터링은 평탄 정렬 배열로, Pixelize 모드는 A1 격자 탐색 없이 `pixelize_dims`로 격자를 만든다. 골든 168건 0 diff(semantic digest 그대로), Gate A1 8/8, Gate A2 grid_exact 0.8828 · aligned 0.8109 유지. 고해상도 Snap 업로드(장변 > 1024px)는 즉시 Pixelize로 열고 현재 슬라이더 크기(기본 64)를 쓰며, 4개 국어 배너("고해상도라 Pixelize로 빠르게 열었어요")에 **Snap으로 재시도**(기존 6초 예산 경로)와 닫기를 둔다. ≤1024px 업로드는 그대로다. 진행률은 다음 단계까지 서서히 올라가 멈춘 것처럼 보이지 않는다.

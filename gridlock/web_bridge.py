@@ -20,6 +20,7 @@ import re
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from .cancel import WEB_SNAP_MAX_PIXELS
 from .server import compute as compute_mod
 from .server import frames as frames_mod
 from .server import hitl as hitl_mod
@@ -209,6 +210,8 @@ class WebBridge:
                 add_ts = None
             add_force = q.get("force_snap") in ("1", "true", "yes")
             kw = {"force_snap": True} if add_force else {}
+            # v0.5.9 hotfix: WASM is slow/memory-capped — large Snap → Pixelize
+            kw["snap_max_pixels"] = WEB_SNAP_MAX_PIXELS
             job = compute_mod.run(pid, "add-frames",
                                   lambda ev: sheet_mod.add_frames(self.store, pid, files,
                                                                   cancel_event=ev, mode=add_mode,
@@ -331,6 +334,8 @@ class WebBridge:
                 up_ts = None
             up_force = q.get("force_snap") in ("1", "true", "yes")
             kw = {"force_snap": True} if up_force else {}
+            # v0.5.9 hotfix: WASM is slow/memory-capped — large Snap → Pixelize
+            kw["snap_max_pixels"] = WEB_SNAP_MAX_PIXELS
             job = compute_mod.run(pid, "upload",
                                   lambda ev: studio.handle_upload(self.store, pid, data, filename, mime,
                                                                   palette_size=ps, orphan_max_delta_e=orph,

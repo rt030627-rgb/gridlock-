@@ -136,7 +136,9 @@ def sample_cells(
             # column sums for this strip, then one reduceat over the cell edges
             col_w = w.sum(axis=0)                                     # (W,)
             col_lab = (strip_lab * w[..., None]).sum(axis=0)          # (W, 3)
-            starts = np.where(valid, x0c, 0)
+            # v0.5.9: reduceat needs an intp index on 32-bit numpy (Pyodide/wasm32);
+            # an int64 index raises TypeError there.
+            starts = np.where(valid, x0c, 0).astype(np.intp)
             if valid.all():
                 seg_w = np.add.reduceat(col_w, starts)
                 seg_lab = np.add.reduceat(col_lab, starts, axis=0)

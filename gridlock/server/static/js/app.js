@@ -99,10 +99,47 @@
     if (window.__GRIDLOCK_WEB_MODE__) return webFetch(path, opts);
     return fetch(path, opts);
   }
+  // v0.5.9 hotfix: in the web demo, normalize any non-PNG image the browser
+  // can decode (JPEG / WebP / AVIF / GIF frame ...) to lossless PNG bytes via
+  // createImageBitmap before it reaches Pyodide.  Pillow's WebAssembly codecs
+  // are a subset of the browser's, so this makes every browser-supported
+  // image upload reliably.  Returns the original blob when it is already PNG
+  // or when the browser cannot decode it (the worker then reports the error).
+  async function toPngBlobIfNeeded(blob) {
+    if (!blob) return blob;
+    const t = (blob.type || "").toLowerCase();
+    const nm = (blob.name || "").toLowerCase();
+    if (t === "image/png" || (!t && /\.png$/.test(nm))) return blob;
+    try {
+      if (typeof createImageBitmap !== "function") return blob;
+      const bmp = await createImageBitmap(blob);
+      const w = bmp.width, h = bmp.height;
+      let outBlob = null;
+      if (typeof OffscreenCanvas === "function") {
+        const oc = new OffscreenCanvas(w, h);
+        const ctx = oc.getContext("2d");
+        if (!ctx) return blob;
+        ctx.drawImage(bmp, 0, 0);
+        if (bmp.close) bmp.close();
+        outBlob = await oc.convertToBlob({ type: "image/png" });
+      } else {
+        const cv = document.createElement("canvas");
+        cv.width = w; cv.height = h;
+        const ctx = cv.getContext("2d");
+        if (!ctx) return blob;
+        ctx.drawImage(bmp, 0, 0);
+        if (bmp.close) bmp.close();
+        outBlob = await new Promise(function (res) { cv.toBlob(res, "image/png"); });
+      }
+      if (outBlob && outBlob.size > 0) return outBlob;
+    } catch (e) { /* fall through: let the worker try the original bytes */ }
+    return blob;
+  }
   async function uploadFileToWorker(url, blob, filename) {
     // asked in web mode: hand the File to the worker (it lives in the page,
     // not in the worker) so the body is a plain Uint8Array over postMessage.
-    const buf = await blob.arrayBuffer();
+    const src = await toPngBlobIfNeeded(blob);
+    const buf = await src.arrayBuffer();
     return apiFetch(url, { method: "POST", body: buf, webFileName: filename || blob.name || "upload.png" });
   }
 
@@ -1505,8 +1542,10 @@
         // web mode: send each file's bytes to the worker (no FormData transport)
         const parts = [];
         for (let i = 0; i < files.length; i++) {
+          // v0.5.9 hotfix: browser-side PNG normalization for non-PNG frames
+          const pngBlob = await toPngBlobIfNeeded(files[i]);
           parts.push({ name: "files", filename: files[i].name || ("frame" + i + ".png"),
-            content_type: files[i].type || "image/png", bytes: await files[i].arrayBuffer() });
+            content_type: "image/png", bytes: await pngBlob.arrayBuffer() });
         }
         r = await apiFetch("/api/projects/" + state.pid + "/sheet/frames" + addQ, {
           method: "POST", headers: { "if-match": '"' + state.revision + '"' }, webFiles: parts,

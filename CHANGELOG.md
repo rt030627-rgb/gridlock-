@@ -31,7 +31,25 @@ byte-stable since v0.1.0 and every release keeps the golden corpus at 0 diff.
   - No SharedArrayBuffer / COOP-COEP: plain `postMessage` to a single Web Worker.
   - Core fix for 32-bit numpy (wasm32): `topology.py` run lengths cast to `np.intp` so
     `np.repeat` works on Pyodide; desktop numbers unchanged (golden 168 cases 0 diff).
-- Tests 301 → **314 passed** (13 new, `tests/test_v059.py`).
+- **Web demo upload hotfix** (found in the real browser on the live demo):
+  - Any non-PNG image the browser can decode (JPEG / WebP / AVIF / GIF frame …) is now
+    normalized to lossless PNG bytes in the browser (`createImageBitmap` +
+    `OffscreenCanvas` → PNG) before it reaches Pyodide, so uploads no longer depend on
+    the WebAssembly codec subset. Non-ASCII / Korean filenames (e.g. `이미지_c4d02464.jpg`)
+    work end to end (upload → frame list → PNG / .gpl / ZIP / Sheet ZIP downloads).
+  - Snap on a photo-sized image (e.g. 715×1024 JPEG) could pick a very dense grid
+    (358×512 cells) and its A4 topology pass ran for minutes / exhausted WASM memory,
+    surfacing as "could not read the image". In the web demo a Snap upload above
+    **400,000 px** now switches to Pixelize at once (same banner + "Retry with Snap" as
+    the >1024 px guard); desktop / CLI paths are unchanged.
+  - wasm32-only fix in the A2 blocker sampler: `np.add.reduceat` indices are now `np.intp`
+    (an int64 index raised `TypeError` on 32-bit numpy for images over 1 MP).
+  - New tests: wasm32 intp guard (incl. a >1 MP streaming sample), web Snap pixel limit,
+    `WebBridge` JPEG + Korean filename + WebP, static UI PNG normalization, and a
+    local-Pyodide browser E2E (skipped when no local copy is present).
+- Tests 314 → **319 passed** locally (5 new in `tests/test_v059.py`, 0 skipped, 0 failed). The
+  browser E2E needs a local Pyodide copy (or `GL_WEB_PYODIDE_DIR`) and skips where there is
+  none, e.g. on CI (318 passed, 1 skipped there).
 
 ## [v0.5.8] — 2026-12-21
 
