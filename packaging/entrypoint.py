@@ -104,16 +104,73 @@ def _is_motw_error(exc: BaseException) -> bool:
     return "Python.Runtime" in text or "LoadLibrary" in text or "Zone.Identifier" in text
 
 
-def _motw_message(folder: str, log_path: str) -> str:
+def _ui_locale() -> str:
+    """OS UI locale tag (e.g. ``ko-KR``); never raises, ``en`` on any failure.
+
+    v0.5.9: Windows uses ``GetUserDefaultUILanguage`` (the language the OS
+    dialogs are shown in, not the ANSI code page), other platforms fall back
+    to ``locale.getlocale()`` / ``LC_ALL``.  Anything that is not Korean is
+    reported as English.
+    """
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            lcid = ctypes.windll.kernel32.GetUserDefaultUILanguage()
+            if lcid:
+                import locale as _locale
+
+                name = _locale.windows_locale.get(lcid)
+                if name:
+                    return name
+                return "ko-KR" if (lcid & 0x3FF) == 0x12 else "en-US"
+    except Exception:
+        pass
+    try:
+        import locale as _locale
+
+        loc = _locale.getlocale()[0] or _locale.getdefaultlocale()[0] or ""
+        if loc:
+            return loc
+    except Exception:
+        pass
+    return os.environ.get("LC_ALL") or os.environ.get("LANG") or "en"
+
+
+def _is_korean_locale(locale_name: str | None) -> bool:
+    """True only when the OS locale tag starts with ``ko`` (Korean UI)."""
+    return str(locale_name or "").strip().lower().replace("_", "-").startswith("ko")
+
+
+def _motw_message(folder: str, log_path: str, locale_name: str | None = None) -> str:
+    """Mark-of-the-Web startup dialog text (v0.5.9: locale-aware).
+
+    Korean only when the OS UI locale is Korean; every other locale gets the
+    English text (previously the Korean text confused an English Windows user).
+    """
+    if locale_name is None:
+        locale_name = _ui_locale()
+    cmd = _unblock_command(folder)
+    if _is_korean_locale(locale_name):
+        return (
+            "GridLock이 Python.Runtime.dll을 불러오지 못했습니다.\n"
+            "대부분 압축 파일에 붙은 '차단(Mark-of-the-Web)' 때문입니다.\n\n"
+            "해결 방법 (둘 중 하나):\n"
+            "  1) ZIP 파일 속성 → '차단 해제'에 체크 → 다시 압축 풀기\n"
+            "  2) PowerShell에서 아래 명령 실행 후 다시 시작:\n\n"
+            f"{cmd}\n\n"
+            f"압축을 푼 폴더: {folder}\n"
+            f"로그: {log_path}"
+        )
     return (
-        "GridLock이 Python.Runtime.dll을 불러오지 못했습니다.\n"
-        "대부분 압축 파일에 붙은 '차단(Mark-of-the-Web)' 때문입니다.\n\n"
-        "해결 방법 (둘 중 하나):\n"
-        "  1) ZIP 파일 속성 → '차단 해제'에 체크 → 다시 압축 풀기\n"
-        "  2) PowerShell에서 아래 명령 실행 후 다시 시작:\n\n"
-        f"{_unblock_command(folder)}\n\n"
-        f"압축을 푼 폴더: {folder}\n"
-        f"로그: {log_path}"
+        "GridLock could not load Python.Runtime.dll.\n"
+        "This is usually caused by the 'Mark-of-the-Web' flag Windows adds to downloaded files.\n\n"
+        "How to fix (do one of these):\n"
+        "  1) Right-click the .zip file → Properties → check 'Unblock' → extract it again\n"
+        "  2) In PowerShell, run the command below inside the extracted folder, then start GridLock again:\n\n"
+        f"{cmd}\n\n"
+        f"Extracted folder: {folder}\n"
+        f"Log: {log_path}"
     )
 
 

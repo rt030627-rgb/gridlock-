@@ -366,3 +366,33 @@ calibration 272·270 변동 0(구제 0, 역행 0). 골든 5/168 변동(모두 �
 - 신규 i18n 키 2개 × 4개 국어 → 총 **165키**.
 
 **검증:** `tests/test_v058.py` 5건 신규 (E2E 불투명 도트→스와치·`#idx · #hex`·Esc 해제, E2E 투명 `#0`·Before 뷰 무시·드래그 무시·마스크/완드 모드 비간섭·프레임 전환 해제, E2E Split 오른쪽만 발동, i18n 패리티, 정적 훅). 전체 `pytest -q` **301 passed, 0 skipped, 0 failed**(296 + 5). 골든 168 0 diff, Gate A1 8/8, Gate A2 0.8828/0.8109, 라이선스 0 copyleft.
+
+## v0.5.9 · Windows MotW 대화상자 로케일화 + 제로서버 웹 데모(Pyodide)
+
+**요청:** ① Windows `Python.Runtime.dll` Mark-of-the-Web 시작 오류 팝업이 한국어로만 박혀 영어 사용자가 혼란스러웠다 → OS UI 로케일을 따르게(영어 기본, `ko`일 때만 한국어). ② 서명 없는 `.exe`/`.dll` zip을 꺼리는 사용자들을 위해 브라우저에서 바로 쓰는 웹 버전 → 서버 비용 0(GitHub Pages), 이미지는 브라우저 밖으로 나가지 않음.
+
+**제약:** 코어 Stage A/B 수치 무변경(골든 168건 0 diff), 0 copyleft·새 무거운 코어 의존 없음, 데스크톱 `.exe`/`.app`·`gridlock batch`·로컬 HTTP 서버 그대로, `SharedArrayBuffer`/COOP-COEP 의존 없음, 태그·릴리스는 아직 만들지 않음.
+
+### 1. `packaging/entrypoint.py` — 로케일 인식 MotW 메시지
+- `_ui_locale()`: Windows는 `GetUserDefaultUILanguage()` → `locale.windows_locale`, 실패 시 `ko-KR`/`en-US`; 그 외 `locale.getlocale()` → `LC_ALL`/`LANG` → `"en"`.
+- `_is_korean_locale(name)`: `ko`/`ko-KR`/`KO`만 True.
+- `_motw_message(folder, log_path, locale_name=None)`: None이면 `_ui_locale()`. 한국어일 때만 기존 한국어 문구("차단 해제"), 그 외는 영어(오른쪽 클릭 `.zip` → 속성 → `Unblock` → 다시 풀기, 또는 PowerShell `Get-ChildItem -Recurse | Unblock-File`). 둘 다 `Python.Runtime.dll`·폴더·로그 경로 포함.
+
+### 2. 인메모리 백엔드 — `gridlock/web_bridge.py`
+- `WebBridge(data_dir="/data/projects")`, `handle(method, path, headers, body, form)` → `{status, json, body, headers}`. HTTP 서버 없이 Studio API 전체를 메모리/가상 FS에서 처리: session(exchange/logout no-op), projects 생성·조회, palette PATCH(If-Match), mask PUT, blueprint, sheet GET / frames POST·GET·DELETE·order·apply-lock, jobs GET·cancel, sheet/export, image 업로드(stage-a/progress), source/frames, a0-suggestions apply·ignore·undo, a0-wand, stage-a/preview, export.
+- 공유 헬퍼로 추출: `gridlock/server/errors.py`(`UPLOAD_ERRORS`, `upload_error_body`), `gridlock/server/studio.py`(`render_after_hitl`), `gridlock/server/sheet.py`(`_resolve_lock_palette`/`_new_lock_job`/`_run_lock_job`/`apply_lock_sync`). 기존 `start_apply_lock`·`_render_after_hitl` 시그니처·동작 유지.
+- Pyodide 진입점 `handle(req_json, raw) -> (json_str, bytes)`; `raw`는 JS `Uint8Array`(JsProxy)로 와서 `_as_bytes()`가 `to_py()`로 실제 bytes로 바꾼다(슬라이싱 불가 문제 해결). `set_progress_hook(fn)`가 `progress_mod.set_progress`를 감싸 `fn(pid, step, pct, label)`로 진행률을 보낸다. `threading.Thread`는 Pyodide에서 못 쓰므로 `compute_mod.run`/`apply_lock_sync`를 동기 실행.
+- wasm32 numpy 호환: `gridlock/topology.py`의 런 길이를 `np.intp`로 캐스팅(데스크톱 결과 불변, 골든 168건 0 diff).
+
+### 3. 프런트엔드 전송 어댑터 + 웹 셸
+- `gridlock/server/static/js/app.js`: `apiFetch(path, opts)` — `window.__GRIDLOCK_WEB_MODE__`면 `window.__GL_WEB__.request()`, 아니면 `fetch`(데스크톱은 그대로). `uploadFileToWorker`(FormData 대신 ArrayBuffer + `webFileName`), `addSheetFiles`의 `webFiles`, `loadBeforeImage`(blob→objectURL), 진행률 폴링은 `window.__GL_WEB_PROGRESS__`, `ensureProject` 404 시 재생성, `warnSlowWebPitch(payload)`(min pitch ≤ 2.5 → `toast.webSlow` sticky).
+- `gridlock/web/gridlock_worker.js`: **module worker**(Pyodide 314는 classic worker를 거부). `import(CFG.cdnBase + "pyodide.mjs")` → `loadPyodide({indexURL})` → `loadPackage(["numpy","pillow"])` → `gridlock.zip`을 `/gl_gridlock.zip`에 쓰고 `sys.path.insert` zipimport → `_gl_handle` 호출 → `(json, bytes)`를 `postMessage`(Transferable)로 반환. 설정은 `fetch("web_config.json")`.
+- `gridlock/web/web_client.js`: `window.__GL_WEB__ = {request, waitReady, status, onStatus}`. `new Worker("gridlock_worker.js", {type:"module"})`, `postMessage` 한 번에 하나, fetch Response 유사 객체(ok/status/json/text/arrayBuffer/blob/headers.get).
+- `gridlock/web/web_boot.js`: `__GRIDLOCK_WEB_MODE__ = true`, 첫 로드 오버레이(4개 국어, ~25–40MB 다운로드·로컬 처리만 안내), Web 모드 배너(WASM 속도 한계·데스크톱 Releases 링크), sessionStorage `gl_web_banner`.
+- i18n 키 9개 × 4개 언어 추가(`web.bannerText`, `web.bannerDismiss`, `web.desktopLink`, `web.loadTitle`, `web.loadSize`, `web.loadHint`, `web.modeBadge`, `toast.webSlow`).
+
+### 4. 빌드·배포
+- `scripts/build_web.py`: `dist-web/`에 index.html, styles.css, js/{i18n,app,web_client,web_boot,web_config}.js, gridlock_worker.js, web_config.js, **web_config.json**(워커용), gridlock.zip(순수 .py). `--out`, `--pyodide-version`(기본 314.0.8). 상대 경로만(GitHub Pages 프로젝트 사이트 `/repo/`).
+- `.github/workflows/deploy-pages.yml`: push main + workflow_dispatch, `permissions: pages: write, id-token: write`, build → `actions/upload-pages-artifact@v3` → `actions/deploy-pages@v4`. `.gitignore`에 `dist-web/`.
+
+**검증:** `tests/test_v059.py` 13건 신규 → 전체 `pytest -q` **314 passed, 0 skipped, 0 failed**(301 + 13). `check_golden.py --check` 168건 0 diff, `check_licenses.py` 0 copyleft. 실브라우저(Playwright Chromium) E2E: 로컬 Pyodide(314.0.8) 번들로 부팅 → 64×64 PNG 업로드 → 16×16 결과 → 1× PNG 다운로드 → `+ Add frame`으로 시트 2프레임 → KO 전환 배너 확인. 샌드박스 프록시가 CDN을 막아 E2E는 로컬 Pyodide 사본으로 검증(배포 빌드는 CDN 설정 그대로).

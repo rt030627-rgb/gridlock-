@@ -856,6 +856,35 @@ def handle_preview(store, pid: str, body: dict[str, Any], fid: str = "0",
     return payload
 
 
+# --- v0.5.9: shared HITL re-render (HTTP app + Pyodide web bridge) -----------
+
+def render_after_hitl(store, pid: str, fid: str, ev=None) -> dict[str, Any]:
+    """Re-run the frame's preview with its last params after a HITL change."""
+    from . import frames as frames_mod
+
+    st = frames_mod.load_state(store, pid, fid)
+    if st is None:
+        raise InputError("E_NOT_FOUND", "frame not found")
+    params = st.get("params") or {}
+    body = {
+        "frame_id": fid,
+        "candidate_index": int(params.get("candidate_index", st.get("selected", {}).get("index", 0)) or 0),
+        "palette_size": params.get("palette_size"),
+        "outline": params.get("outline", "none"),
+        "dither": bool(params.get("dither", False)),
+        "phase_dx": float(params.get("phase_dx", 0.0) or 0.0),
+        "phase_dy": float(params.get("phase_dy", 0.0) or 0.0),
+        "orphan_max_delta_e": float(params.get("orphan_max_delta_e", 0.15) or 0.15),
+        "mode": params.get("mode", "snap"),
+        "target_size": int(params.get("target_size", 32) or 32),
+        "bg_remove": params.get("bg_remove", "auto"),
+        "manual": st.get("manual"),
+    }
+    if frames_mod.edited_palette(store, pid, fid, st) is not None:
+        body["palette_lock"] = True
+    return handle_preview(store, pid, body, fid=fid, cancel_event=ev)
+
+
 # --- export ------------------------------------------------------------------
 
 def _gpl_text(pid: str, pal_hex: list[str]) -> str:

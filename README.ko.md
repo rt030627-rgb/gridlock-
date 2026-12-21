@@ -67,6 +67,10 @@ gridlock snap input.jpg -o output.png   # 0토큰 CLI
 
 **그 밖의 플랫폼.** Intel Mac·Linux: 소스에서 `pip install -e ".[web,app]"` 후 `gridlock app`.
 
+### 브라우저 데모 (설치·서버 불필요)
+
+같은 스튜디오가 <https://rt030627-rgb.github.io/gridlock-/> 에서 **브라우저 안에서만** 돕니다 — GitHub Pages + Pyodide(Python·NumPy·Pillow를 WebAssembly로). 이미지는 브라우저 밖으로 나가지 않으며 서버도 업로드도 없습니다. 첫 방문에 ~25–40MB 런타임을 내려받고(10–20초), 이후엔 브라우저 캐시에서 불러옵니다. 브라우저 WASM은 네이티브보다 느려서 미세 피치(≤ 2.5px) 결과는 오래 걸리거나 웹 시간 제한에 걸릴 수 있고 `gridlock batch`는 데스크톱 전용입니다 — 전체 속도는 단독 앱을 쓰세요.
+
 ### 다운로드 검증
 
 각 릴리스에 `SHA256SUMS.txt`가 첨부됩니다. `sha256sum -c SHA256SUMS.txt`(Linux/macOS) 또는 PowerShell에서 `Get-FileHash .\GridLock-*.zip -Algorithm SHA256`으로 확인하세요.
@@ -147,7 +151,7 @@ v0.5.7부터 다운로드 헤더가 RFC 5987(`filename` ASCII 폴백 + UTF-8 `fi
 | phase_preview p95 | **29.43 ms** (예산 50 ms) |
 | Stage A 1024px | **942.2 ms** (예산 2000 ms) |
 | 골든 다이제스트 | **168 cases (0 diff)** |
-| 테스트 | **301 passed** (0 skipped, 0 failed; `python3 -m pytest tests -q`) |
+| 테스트 | **314 passed** (0 skipped, 0 failed; `python3 -m pytest tests -q`) |
 | 의존성 라이선스 감사 | **0 copyleft** |
 | 패키지 앱 스모크 테스트 | `--smoke-test` (정적 → 세션 교환 → Stage A → PNG 내보내기) |
 
@@ -202,6 +206,7 @@ dist/GridLock/GridLock --smoke-test smoke.json    # 헤드리스 확인
 
 ## 로드맵 및 지원
 
+- **v0.5.9 — MotW 대화상자 로케일화 · 브라우저 데모(GitHub Pages + Pyodide)** — Windows `Python.Runtime.dll` Mark-of-the-Web 시작 오류 대화상자가 OS UI 로케일을 따릅니다(기본 영어, `ko`일 때만 한국어). 제로서버 웹 데모가 같은 스튜디오를 Pyodide(314.0.8 고정, Python 3.14 + NumPy + Pillow WASM)로 브라우저에서 돌립니다: 같은 API의 인메모리 `WebBridge`(업로드, Snap/Pixelize, A0 HITL, 지우개, 마스크, 팔레트, 프레임 + Sheet ZIP, 팔레트 락, PNG/.gpl/ZIP 내보내기, 4개 국어), 첫 로드에 ~25–40MB 다운로드·로컬 처리만 한다는 안내, 웹 모드 배너·미세 피치 토스트(데스크톱 Releases 링크), SharedArrayBuffer 없이 단일 Web Worker에 `postMessage`, `scripts/build_web.py`와 GitHub Pages 워크플로. 코어: wasm32 numpy용 `topology.py` 런 길이 `np.intp` 캐스팅(골든 168건 0 diff). 테스트 301 → 314.
 - **v0.5.8 — 결과 도트 클릭 → 팔레트 스와치 하이라이트** — `보호 마스크`·`배경 지우개`가 꺼져 있을 때 Split(오른쪽 After)/After/Grid 뷰의 결과 도트를 **4px 이하 순수 클릭**으로 누르면, 오프스크린 캔버스에서 그 1× 픽셀을 즉시 샘플링해(서버 왕복 없음) `alpha=0`이면 `#0`(투명), 아니면 RGB가 일치하는 팔레트 인덱스(없으면 최소 거리) 스와치에 `.picked` 테두리를 두르고 팔레트 아래에 `선택: #7 · #8A2B1F`처럼 표시한다. 드래그/팬·분할 핸들·Before 영역 클릭은 무시하고, `Esc`·새 업로드·프레임 전환·팔레트 Undo/Redo에서 초기화된다. i18n 4개 국어 165키.
 - **v0.5.7 — CJK 파일명 · 배경 제거 토글 · 배경 지우개 · 활 구멍 HITL** — Windows cp949에서 한국어/중국어/일본어 파일명이 깨지지 않게 다운로드 헤더를 RFC 5987(`filename` ASCII 폴백 + `filename*=UTF-8''…`)로 통일하고 내보내기 이름은 원본 파일 줄기를 쓰며, ZIP은 UTF-8 플래그(0x800)를 명시하고, CLI·배치의 stdout을 UTF-8(`errors="replace"`)로 재설정해 cp949 콘솔에서 크래시하지 않는다. `배경 제거` 토글(`bg_remove: auto | off`)은 프레임별로 저장되고 캐시 키에 들어가 off면 전체를 불투명 유지한다. `배경 지우개`(매직 완드, `POST /frames/{fid}/a0-wand`)는 클릭한 원본 좌표에서 ΔE ≤ 0.08 4-연결 영역을 지워 같은 Undo 스택에 쌓고 1회 Undo로 원복한다. A0 HITL 4번째 제안 `enclosed_bg_holes`(윤곽선 안에 갇힌 단색 배경 구멍, 전경의 0.2%~15%)는 감지만 하고 적용/무시/Undo를 제공한다. i18n 4개 국어 163키.
 - **v0.5.6 — 극한 속도 최적화 · 고해상도 자동 Pixelize** — 출력을 1비트도 바꾸지 않고 Stage A 병목을 제거했다: A0 단색 배경 플러드필을 모서리별 OKLab 통과 판정 + 스팬 채우기로(1344×756: 11.0초 → 0.22초), A4 동색 컴포넌트를 행 런 + 벡터 유니온파인드로, 더블픽셀 시험을 제자리(in-place)로(448×252: 19.4초 → 1.9초), A3 k-means 거리를 도트곱으로(1e-9 동점은 정확식으로 재확인), A2 리더 클러스터링은 평탄 정렬 배열로, Pixelize 모드는 A1 격자 탐색 없이 `pixelize_dims`로 격자를 만든다. 골든 168건 0 diff(semantic digest 그대로), Gate A1 8/8, Gate A2 grid_exact 0.8828 · aligned 0.8109 유지. 고해상도 Snap 업로드(장변 > 1024px)는 즉시 Pixelize로 열고 현재 슬라이더 크기(기본 64)를 쓰며, 4개 국어 배너("고해상도라 Pixelize로 빠르게 열었어요")에 **Snap으로 재시도**(기존 6초 예산 경로)와 닫기를 둔다. ≤1024px 업로드는 그대로다. 진행률은 다음 단계까지 서서히 올라가 멈춘 것처럼 보이지 않는다.
@@ -212,10 +217,10 @@ dist/GridLock/GridLock --smoke-test smoke.json    # 헤드리스 확인
 - **v0.4.1 — 핫픽스: 프레임 격리 · 취소** — preview/palette/mask/export가 요청한 `frame_id`의 프레임 상태를 읽고 씀(프레임별 상태·undo/redo 스택·manual·mode) / `+ 프레임 추가`·필름스트립 드롭은 항상 append, `파일 열기`는 새 프로젝트 / 협력적 취소(`threading.Event`, `POST /jobs/{id}/cancel`, A0~A4·A1 탐색 루프 안 검사, 커밋 락 안 재확인) / Snap 고해상도(`max(w,h)>1024`) A1 시간 예산 6초 — 1024 이하 경로는 1비트 동일 / Pixelize 크기 슬라이더 최대값 `min(256, 원본 장변)`, Pixelize에서 격자 적용 시 Snap 자동 전환.
 - **v0.4.0 — 실기 버그 6건 수정** — 필름스트립 프레임 전환 시 캔버스·후보·원본 교체(시퀀스 가드) / 최상단 `%` 단계별 로딩 오버레이·취소 / Pixelize 직행 업로드(`mode=pixelize`, Snap A1 생략)·1024 초과 안내 / Pixelize `target_size > 원본` 클램프 / 직접 입력 W×H↔pitch 전환 시 현재 값 자동 채움·소수 입력 / Ctrl+V 오버레이 즉시 표시·다중 프레임 추가, Ctrl+C 결과 PNG 클립보드 복사.
 - **v0.3.5 — 전수 구멍 감사 · 하드닝** — 입력 경계(CLI `--pitch/--grid`, 스튜디오 수동 격자) / `batch` 자기 출력 재탐색 차단·심볼릭 링크 안전·Windows 예약어·대소문자 충돌 `~2` / 서버 동시 락 잡 `409`·커밋 직전 취소 재확인·프레임 ID 검증·`scale` 엄격 검증·ZIP 64MB 상한 / 스튜디오 UI 락 중 편집 잠금·삭제 후 필름스트립 회복·배너 갱신 / 스테이징·fd·RSS 스트레스 재검증.
-- **완료:** M0 베이스라인 · M1 Stage A (Gate A1 100%, Gate A2 87.5%) · M2 로컬 서버 보안 + 성능 예산 · M3 Stage B + 익스포터 · Desktop Studio (A-17) · v0.1.5 스튜디오 안정화 · v0.2.0 단독 `.exe` / `.app` 패키징 + 자동 릴리즈 파이프라인 (A-19) · v0.2.5 A1/A0 벡터화·조건부 노이즈 디노이즈·스튜디오 스트레스 테스트 · v0.3.0 격자 직접 입력, 폴더 배치 CLI, 다중 프레임 시트 스튜디오 + 원자적 팔레트 락, Gate A3 관측 하네스 · v0.3.5 전수 구멍 감사 하드닝 · v0.4.0 실기 버그 6건 수정 · v0.4.1 프레임 격리 + 협력적 취소 · v0.4.2 프리뷰 캐시 · 선점 취소 · A4 가속 · v0.4.5 Pixelize 종횡비 · 고해상도 토스트 통일 · 스튜디오 i18n · v0.5.0 A1 격자 탐지 ablation · v0.5.5 A3 클러스터 가중치 병합 · A2 소수 피처 보존 · A0 HITL 배경 제안 · v0.5.6 비트 동일 속도 최적화 · 고해상도 자동 Pixelize · v0.5.7 CJK 파일명 · 배경 제거 토글 · 배경 지우개 · 활 구멍 HITL · v0.5.8 도트 클릭 팔레트 하이라이트.
+- **완료:** M0 베이스라인 · M1 Stage A (Gate A1 100%, Gate A2 87.5%) · M2 로컬 서버 보안 + 성능 예산 · M3 Stage B + 익스포터 · Desktop Studio (A-17) · v0.1.5 스튜디오 안정화 · v0.2.0 단독 `.exe` / `.app` 패키징 + 자동 릴리즈 파이프라인 (A-19) · v0.2.5 A1/A0 벡터화·조건부 노이즈 디노이즈·스튜디오 스트레스 테스트 · v0.3.0 격자 직접 입력, 폴더 배치 CLI, 다중 프레임 시트 스튜디오 + 원자적 팔레트 락, Gate A3 관측 하네스 · v0.3.5 전수 구멍 감사 하드닝 · v0.4.0 실기 버그 6건 수정 · v0.4.1 프레임 격리 + 협력적 취소 · v0.4.2 프리뷰 캐시 · 선점 취소 · A4 가속 · v0.4.5 Pixelize 종횡비 · 고해상도 토스트 통일 · 스튜디오 i18n · v0.5.0 A1 격자 탐지 ablation · v0.5.5 A3 클러스터 가중치 병합 · A2 소수 피처 보존 · A0 HITL 배경 제안 · v0.5.6 비트 동일 속도 최적화 · 고해상도 자동 Pixelize · v0.5.7 CJK 파일명 · 배경 제거 토글 · 배경 지우개 · 활 구멍 HITL · v0.5.8 도트 클릭 팔레트 하이라이트 · v0.5.9 MotW 로케일 대화상자 · 브라우저 데모.
 - **미채택 (v0.3.0 Stretch):** 2차 도함수 경계 보조 신호 — `bilinear`는 0.5→0.75로 올랐지만 `bicubic`이 0.375→0.25로 하락해 "타 카테고리 하락 없음" 규칙에 따라 기각(캘리브레이션 전용 실험).
 - **계획:** ComfyUI 커스텀 노드.
 
-전체 마일스톤(v0.1.0 → v0.5.8): [`CHANGELOG.md`](CHANGELOG.md).
+전체 마일스톤(v0.1.0 → v0.5.9): [`CHANGELOG.md`](CHANGELOG.md).
 
 *소식이 궁금하면 Star 또는 sponsor를 눌러 주세요.*

@@ -1,4 +1,4 @@
 """GridLock — deterministic pixel-art refinement core."""
-__version__ = "0.5.8"
+__version__ = "0.5.9"
 TOOL_VERSION = __version__
 SPEC_BASELINE = "v0.8+v0.9"

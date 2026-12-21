@@ -98,7 +98,8 @@ def test_motw_helpers_and_popup_path(monkeypatch):
     assert "Get-ChildItem" in ep._unblock_command(r"C:\Users\me\GridLock")
     assert ep._is_motw_error(RuntimeError("Failed to resolve Python.Runtime.Loader.Initialize"))
     assert not ep._is_motw_error(RuntimeError("something else"))
-    msg = ep._motw_message(r"C:\Apps\GridLock", r"C:\Users\me\.gridlock\logs\app.log")
+    # v0.5.9: Korean text only for a Korean OS locale; English is the default
+    msg = ep._motw_message(r"C:\Apps\GridLock", r"C:\Users\me\.gridlock\logs\app.log", "ko_KR")
     assert "Unblock-File" in msg and "차단 해제" in msg and r"C:\Apps\GridLock" in msg
 
     # entrypoint: frozen + MotW RuntimeError -> message box shown, returns 1, no crash path

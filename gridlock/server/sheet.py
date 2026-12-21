@@ -431,8 +431,8 @@ def reorder_frames(store, pid: str, order: list[str]) -> list[str]:
 
 # --- palette-lock job (atomic staging commit) --------------------------------
 
-def start_apply_lock(store, pid: str, palette_hex: list[str] | None = None) -> dict[str, Any]:
-    """Start an all-or-nothing palette-lock job; returns the job record."""
+def _resolve_lock_palette(store, pid: str, palette_hex: list[str] | None) -> list[str]:
+    """Resolve and validate the hex palette a lock job will apply."""
     idx = load_index(store, pid)
     frames = [f["fid"] for f in idx["frames"]]
     if not frames:
@@ -450,8 +450,10 @@ def start_apply_lock(store, pid: str, palette_hex: list[str] | None = None) -> d
         raise ValueError("E_NO_PALETTE")
     if not isinstance(palette_hex, list) or len(palette_hex) > 64:
         raise ValueError("E_BAD_PALETTE")
-    palette_rgb = [tuple(int(h.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4)) for h in palette_hex]
+    return list(palette_hex)
 
+
+def _new_lock_job(pid: str, frames: list[str], palette_hex: list[str]) -> tuple[str, dict[str, Any]]:
     with _JOBS_LOCK:
         if pid in _ACTIVE_LOCK:
             raise ValueError("E_LOCK_RUNNING")
@@ -471,90 +473,120 @@ def start_apply_lock(store, pid: str, palette_hex: list[str] | None = None) -> d
         _JOBS[job_id] = job
         _CANCEL[job_id] = threading.Event()
         _ACTIVE_LOCK[pid] = job_id
+    return job_id, job
+
+
+def _run_lock_job(store, pid: str, job_id: str, frames: list[str],
+                  palette_rgb: list[tuple[int, int, int]], ev, job: dict[str, Any]) -> None:
+    """Body of a palette-lock job (runs in a thread or synchronously on Web)."""
+    staging = sheet_dir(store, pid) / "staging" / job_id
+    staging.mkdir(parents=True, exist_ok=True)
+    try:
+        for i, fid in enumerate(frames):
+            if ev.is_set():
+                job.update(status="cancelled", finished_at=time.time())
+                shutil.rmtree(staging, ignore_errors=True)
+                return
+            try:
+                if fid == "0":
+                    src = store.source_image_path(pid)
+                    if src is None:
+                        raise RuntimeError("no_main_source")
+                    rgba = load_rgba(src)
+                else:
+                    d = sheet_dir(store, pid) / "frames" / fid
+                    srcs = list(d.glob("source.*"))
+                    if not srcs:
+                        raise RuntimeError("no_frame_source")
+                    rgba = load_rgba(srcs[0])
+                res = run_stage_a(rgba, palette_lock=palette_rgb,
+                                  cancel_event=ev)
+                meta = load_frame_meta(store, pid, fid) or {}
+                sd = staging / fid
+                sd.mkdir(parents=True, exist_ok=True)
+                _write_frame_result(sd, res, meta.get("filename", ""))
+                job["done"] = i + 1
+                del rgba, res
+            except CancelledError:
+                # v0.4.1: cooperative cancel inside run_stage_a (A1 search loop)
+                job.update(status="cancelled", finished_at=time.time())
+                shutil.rmtree(staging, ignore_errors=True)
+                return
+            except Exception as e:  # noqa: BLE001
+                job.update(status="failed", error_frame=fid, error=str(e)[:200],
+                           finished_at=time.time())
+                shutil.rmtree(staging, ignore_errors=True)
+                return
+            finally:
+                maybe_malloc_trim()
+        # v0.3.5: re-check the cancel flag INSIDE the commit lock right before
+        # the first live file is replaced — a cancel that lands while the last
+        # frame is being staged must still roll back (nothing is committed).
+        with _COMMIT_LOCK:
+            if ev.is_set():
+                job.update(status="cancelled", finished_at=time.time())
+                shutil.rmtree(staging, ignore_errors=True)
+                return
+            # commit: every frame's staged result replaces the live one (atomic per file)
+            for fid in frames:
+                sd = staging / fid
+                if fid == "0":
+                    # main frame: update the stage_a state's result with the locked idx/palette
+                    _commit_main_frame(store, pid, sd)
+                else:
+                    dd = sheet_dir(store, pid) / "frames" / fid
+                    dd.mkdir(parents=True, exist_ok=True)
+                    for name in ("result.npz", "meta.json"):
+                        if (sd / name).exists():
+                            _atomic_write(dd / name, (sd / name).read_bytes())
+                    # v0.4.1: drop any per-frame state.json written before the lock
+                    (dd / "state.json").unlink(missing_ok=True)
+        shutil.rmtree(staging, ignore_errors=True)
+        meta = store.read_meta(pid)
+        meta["revision"] = int(meta.get("revision", 1)) + 1
+        store.write_meta(pid, meta)
+        store.append_event(pid, {"type": "sheet_lock", "revision": meta["revision"],
+                                 "at": time.time()})
+        job.update(status="done", finished_at=time.time())
+    except Exception as e:  # noqa: BLE001
+        job.update(status="failed", error=str(e)[:200], finished_at=time.time())
+        shutil.rmtree(staging, ignore_errors=True)
+    finally:
+        with _JOBS_LOCK:
+            if _ACTIVE_LOCK.get(pid) == job_id:
+                _ACTIVE_LOCK.pop(pid, None)
+
+
+def start_apply_lock(store, pid: str, palette_hex: list[str] | None = None) -> dict[str, Any]:
+    """Start an all-or-nothing palette-lock job; returns the job record."""
+    idx = load_index(store, pid)
+    frames = [f["fid"] for f in idx["frames"]]
+    hexes = _resolve_lock_palette(store, pid, palette_hex)
+    palette_rgb = [tuple(int(h.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4)) for h in hexes]
+    job_id, job = _new_lock_job(pid, frames, hexes)
     ev = _CANCEL[job_id]
-
-    def run() -> None:
-        staging = sheet_dir(store, pid) / "staging" / job_id
-        staging.mkdir(parents=True, exist_ok=True)
-        try:
-            for i, fid in enumerate(frames):
-                if ev.is_set():
-                    job.update(status="cancelled", finished_at=time.time())
-                    shutil.rmtree(staging, ignore_errors=True)
-                    return
-                try:
-                    if fid == "0":
-                        src = store.source_image_path(pid)
-                        if src is None:
-                            raise RuntimeError("no_main_source")
-                        rgba = load_rgba(src)
-                    else:
-                        d = sheet_dir(store, pid) / "frames" / fid
-                        srcs = list(d.glob("source.*"))
-                        if not srcs:
-                            raise RuntimeError("no_frame_source")
-                        rgba = load_rgba(srcs[0])
-                    res = run_stage_a(rgba, palette_lock=palette_rgb,
-                                      cancel_event=ev)
-                    meta = load_frame_meta(store, pid, fid) or {}
-                    sd = staging / fid
-                    sd.mkdir(parents=True, exist_ok=True)
-                    _write_frame_result(sd, res, meta.get("filename", ""))
-                    job["done"] = i + 1
-                    del rgba, res
-                except CancelledError:
-                    # v0.4.1: cooperative cancel inside run_stage_a (A1 search loop)
-                    job.update(status="cancelled", finished_at=time.time())
-                    shutil.rmtree(staging, ignore_errors=True)
-                    return
-                except Exception as e:  # noqa: BLE001
-                    job.update(status="failed", error_frame=fid, error=str(e)[:200],
-                               finished_at=time.time())
-                    shutil.rmtree(staging, ignore_errors=True)
-                    return
-                finally:
-                    maybe_malloc_trim()
-            # v0.3.5: re-check the cancel flag INSIDE the commit lock right before
-            # the first live file is replaced — a cancel that lands while the last
-            # frame is being staged must still roll back (nothing is committed).
-            with _COMMIT_LOCK:
-                if ev.is_set():
-                    job.update(status="cancelled", finished_at=time.time())
-                    shutil.rmtree(staging, ignore_errors=True)
-                    return
-                # commit: every frame's staged result replaces the live one (atomic per file)
-                for fid in frames:
-                    sd = staging / fid
-                    if fid == "0":
-                        # main frame: update the stage_a state's result with the locked idx/palette
-                        _commit_main_frame(store, pid, sd)
-                    else:
-                        dd = sheet_dir(store, pid) / "frames" / fid
-                        dd.mkdir(parents=True, exist_ok=True)
-                        for name in ("result.npz", "meta.json"):
-                            if (sd / name).exists():
-                                _atomic_write(dd / name, (sd / name).read_bytes())
-                        # v0.4.1: drop any per-frame state.json written before the lock
-                        (dd / "state.json").unlink(missing_ok=True)
-            shutil.rmtree(staging, ignore_errors=True)
-            meta = store.read_meta(pid)
-            meta["revision"] = int(meta.get("revision", 1)) + 1
-            store.write_meta(pid, meta)
-            store.append_event(pid, {"type": "sheet_lock", "revision": meta["revision"],
-                                     "at": time.time()})
-            job.update(status="done", finished_at=time.time())
-        except Exception as e:  # noqa: BLE001
-            job.update(status="failed", error=str(e)[:200], finished_at=time.time())
-            shutil.rmtree(staging, ignore_errors=True)
-        finally:
-            with _JOBS_LOCK:
-                if _ACTIVE_LOCK.get(pid) == job_id:
-                    _ACTIVE_LOCK.pop(pid, None)
-
-    t = threading.Thread(target=run, name=f"sheet-lock-{job_id}", daemon=True)
+    t = threading.Thread(target=_run_lock_job,
+                         args=(store, pid, job_id, frames, palette_rgb, ev, job),
+                         name=f"sheet-lock-{job_id}", daemon=True)
     _THREADS[job_id] = t
     t.start()
     return job
+
+
+def apply_lock_sync(store, pid: str, palette_hex: list[str] | None = None) -> dict[str, Any]:
+    """v0.5.9: run a palette-lock job to completion on the calling thread.
+
+    Used by the Pyodide web bridge where ``threading.Thread.start`` is not
+    available.  Returns the finished job record (same shape as get_job).
+    """
+    idx = load_index(store, pid)
+    frames = [f["fid"] for f in idx["frames"]]
+    hexes = _resolve_lock_palette(store, pid, palette_hex)
+    palette_rgb = [tuple(int(h.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4)) for h in hexes]
+    job_id, job = _new_lock_job(pid, frames, hexes)
+    ev = _CANCEL[job_id]
+    _run_lock_job(store, pid, job_id, frames, palette_rgb, ev, job)
+    return get_job(job_id)
 
 
 def _commit_main_frame(store, pid: str, sd: Path) -> None:

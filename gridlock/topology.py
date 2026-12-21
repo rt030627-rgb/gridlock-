@@ -92,7 +92,8 @@ def label_components(mask: np.ndarray, conn8: bool = True) -> tuple[np.ndarray, 
     rows = sy.astype(np.int64)
     starts = sx.astype(np.int64)
     ends = ex.astype(np.int64)
-    lengths = ends - starts
+    # v0.5.9: intp so np.repeat works on 32-bit numpy too (Pyodide/wasm32)
+    lengths = (ends - starts).astype(np.intp)
 
     # cell -> node id (-1 where False), built without Python loops
     flat_nodes = np.full(h * w, -1, dtype=np.int64)
@@ -266,7 +267,8 @@ def _runs_cc(vals: np.ndarray, conn8: bool = True) -> int:
     ends[-1] = w
     starts = sx.astype(np.int64)
     rows = sy.astype(np.int64)
-    lengths = ends - starts
+    # v0.5.9: intp so np.repeat works on 32-bit numpy too (Pyodide/wasm32)
+    lengths = (ends - starts).astype(np.intp)
     n_runs = len(sy)
     flat = np.full(h * w, -1, dtype=np.int64)
     total = int(lengths.sum())

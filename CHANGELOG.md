@@ -9,6 +9,29 @@ byte-stable since v0.1.0 and every release keeps the golden corpus at 0 diff.
 
 ---
 
+## [v0.5.9] — 2026-12-21
+
+**English MotW startup dialog · Zero-server browser demo (GitHub Pages + Pyodide).**
+
+- Windows `Python.Runtime.dll` Mark-of-the-Web startup dialog is now locale-aware: English
+  by default (2-step fix: right-click the `.zip` → Properties → Unblock → re-extract, or
+  `Get-ChildItem -Recurse | Unblock-File` in PowerShell), Korean only when the OS UI locale
+  starts with `ko`.
+- **Web demo** (`gridlock/web/` + `gridlock/web_bridge.py` + `scripts/build_web.py`): the
+  same Studio UI runs 100% in the browser via Pyodide (Python 3.14 + numpy + Pillow
+  WebAssembly, pinned Pyodide 314.0.8). No server, nothing uploaded; deployable to GitHub
+  Pages (`.github/workflows/deploy-pages.yml`).
+  - Same Studio API in memory (`WebBridge`): upload, Snap / Pixelize / >1024px auto-Pixelize,
+    A0 HITL suggestions, magic wand, protection mask, palette edit, frames + Sheet ZIP,
+    palette lock, PNG / .gpl / ZIP downloads, 4 languages.
+  - Honest first-load overlay: states the ~25–40 MB first-visit download and local-only
+    processing. Web banner notes the WASM speed limit and links to the desktop Releases;
+    a fine-pitch (≤ 2.5 px) result shows a slow-pitch toast.
+  - No SharedArrayBuffer / COOP-COEP: plain `postMessage` to a single Web Worker.
+  - Core fix for 32-bit numpy (wasm32): `topology.py` run lengths cast to `np.intp` so
+    `np.repeat` works on Pyodide; desktop numbers unchanged (golden 168 cases 0 diff).
+- Tests 301 → **314 passed** (13 new, `tests/test_v059.py`).
+
 ## [v0.5.8] — 2026-12-21
 
 **Click a result dot → highlight its palette swatch.**

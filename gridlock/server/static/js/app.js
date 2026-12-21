@@ -85,6 +85,27 @@
   // read-only view of the studio state for headless E2E checks
   window.__gl = state;
 
+  // ---- v0.5.9: transport adapter (desktop HTTP vs web/Pyodide worker) ------
+  // Desktop / local server: plain window.fetch, byte-identical to v0.5.8.
+  // Web mode (window.__GRIDLOCK_WEB_MODE__ = true): every /api/... call goes
+  // to the Pyodide Web Worker (window.__GL_WEB__) and comes back as a
+  // fetch-Response-like object (ok, status, json(), blob(), headers.get).
+  function webFetch(path, opts) {
+    const w = window.__GL_WEB__;
+    if (!w) return Promise.reject(new Error("web worker not ready"));
+    return w.request(path, opts || {});
+  }
+  function apiFetch(path, opts) {
+    if (window.__GRIDLOCK_WEB_MODE__) return webFetch(path, opts);
+    return fetch(path, opts);
+  }
+  async function uploadFileToWorker(url, blob, filename) {
+    // asked in web mode: hand the File to the worker (it lives in the page,
+    // not in the worker) so the body is a plain Uint8Array over postMessage.
+    const buf = await blob.arrayBuffer();
+    return apiFetch(url, { method: "POST", body: buf, webFileName: filename || blob.name || "upload.png" });
+  }
+
   // ---- v0.4.5: i18n (EN / KO / JA / ZH, see js/i18n.js) -------------------
   const I18N = window.GL_I18N;
   const LANG_KEY = "gl_lang";
@@ -220,10 +241,20 @@
   }
   function startLoadPoll() {
     if (state.loadPoll) clearInterval(state.loadPoll);
+    if (window.__GRIDLOCK_WEB_MODE__) {
+      // v0.5.9: the Pyodide worker is single-threaded — progress arrives by
+      // postMessage (window.__GL_WEB_PROGRESS__) instead of polling /progress.
+      state.loadPoll = setInterval(function () {
+        const p = window.__GL_WEB_PROGRESS__;
+        if (!state.loadJob || !p) return;
+        updateLoadOverlay(stepLabel(p.step) === p.step ? "load.preparing" : p.step, p.pct || 0);
+      }, 140);
+      return;
+    }
     state.loadPoll = setInterval(async function () {
       if (!state.pid || !state.loadJob) return;
       try {
-        const r = await fetch("/api/projects/" + state.pid + "/progress", { credentials: "same-origin" });
+        const r = await apiFetch("/api/projects/" + state.pid + "/progress", { credentials: "same-origin" });
         if (!r.ok) return;
         const j = await r.json();
         if (!state.loadJob) return;
@@ -244,6 +275,7 @@
   }
   async function cancelServerJob(jobId) {
     if (!jobId || !state.pid) return;
+    if (window.__GRIDLOCK_WEB_MODE__) return;   // v0.5.9: sync worker cannot be preempted
     try {
       await api("/api/projects/" + state.pid + "/jobs/" + encodeURIComponent(jobId) + "/cancel",
         { method: "POST" });
@@ -269,11 +301,12 @@
 
   // ---- session ---------------------------------------------------------
   async function exchange() {
+    if (window.__GRIDLOCK_WEB_MODE__) return true;   // v0.5.9: no session in the web demo
     const m = location.hash.match(/token=([^&]+)/);
     if (!m) return false;
     const token = decodeURIComponent(m[1]);
     history.replaceState(null, "", location.pathname);
-    const r = await fetch("/api/session/exchange", {
+    const r = await apiFetch("/api/session/exchange", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ token }),
@@ -283,7 +316,7 @@
 
   async function api(path, opts) {
     const o = Object.assign({ credentials: "same-origin" }, opts || {});
-    const r = await fetch(path, o);
+    const r = await apiFetch(path, o);
     return r;
   }
 
@@ -307,7 +340,16 @@
     }
     state.pid = pid;
     const g = await api("/api/projects/" + pid);
-    if (g.ok) parseRevision(g);
+    if (g.ok) { parseRevision(g); return pid; }
+    // v0.5.9: web mode has no server-side persistence between reloads —
+    // recreate the project when the remembered id is gone (404).
+    const r2 = await api("/api/projects", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: pid }),
+    });
+    if (!r2.ok) return null;
+    parseRevision(r2);
     return pid;
   }
 
@@ -355,6 +397,17 @@
     updateStatusBadge();
     enableExport(true);
     draw();
+    warnSlowWebPitch(payload);
+  }
+
+  // v0.5.9: WASM is ~2-4x slower than native — warn on fine pitch (<= 2.5 px)
+  function warnSlowWebPitch(payload) {
+    if (!window.__GRIDLOCK_WEB_MODE__ || !payload || !payload.grid) return;
+    const g = payload.grid;
+    const p = Math.min(Number(g.pitch_x) || 99, Number(g.pitch_y) || 99);
+    if (p > 0 && p <= 2.5) {
+      toast(t("toast.webSlow", {pitch: p.toFixed(2)}), false, {sticky: true});
+    }
   }
 
   function updateStatusBadge() {
@@ -1093,8 +1146,10 @@
     else q += "&target_size=" + state.targetSize;   // v0.5.6: high-res auto-Pixelize size
     if (forceSnap) q += "&force_snap=1";
     try {
-      const r = await api("/api/projects/" + state.pid + "/image?x=1" + q,
-        { method: "POST", body: fd, signal: job.ctrl.signal });
+      const r = (window.__GRIDLOCK_WEB_MODE__)
+        ? await uploadFileToWorker("/api/projects/" + state.pid + "/image?x=1" + q, blob, filename || "upload.png")
+        : await api("/api/projects/" + state.pid + "/image?x=1" + q,
+          { method: "POST", body: fd, signal: job.ctrl.signal });
       if (!r.ok) {
         const j = await r.json().catch(function () { return {}; });
         if (isHighResSnap(j, r)) {
@@ -1157,30 +1212,39 @@
     return new Promise(function (resolve) {
       if (state.beforeURL && state.beforeURL.indexOf("blob:") === 0) URL.revokeObjectURL(state.beforeURL);
       const base = (imageMeta && imageMeta.url) ? imageMeta.url : ("/api/projects/" + state.pid + "/source");
-      const url = base + (base.indexOf("?") >= 0 ? "&" : "?") + "t=" + Date.now();
-      state.beforeURL = url;
-      const img = new Image();
-      img.onload = function () {
-        state.before = img;
-        state.imgW = img.naturalWidth;
-        state.imgH = img.naturalHeight;
-        resolve();
+      const loadFromUrl = function (url) {
+        state.beforeURL = url;
+        const img = new Image();
+        img.onload = function () {
+          state.before = img;
+          state.imgW = img.naturalWidth;
+          state.imgH = img.naturalHeight;
+          resolve();
+        };
+        img.onerror = function () { resolve(); };
+        img.src = url;
       };
-      img.onerror = function () { resolve(); };
-      img.src = url;
+      if (window.__GRIDLOCK_WEB_MODE__) {
+        // web mode: the source image lives in the worker's virtual FS
+        apiFetch(base).then(function (r) { return r.blob(); }).then(function (blob) {
+          loadFromUrl(URL.createObjectURL(blob));
+        }).catch(function () { resolve(); });
+        return;
+      }
+      loadFromUrl(base + (base.indexOf("?") >= 0 ? "&" : "?") + "t=" + Date.now());
     });
   }
 
   // ---- v0.3.0 Step 3: multi-frame sheet ---------------------------------
   function sheetApi(path, opts) {
     const o = Object.assign({ credentials: "same-origin" }, opts || {});
-    return fetch("/api/projects/" + state.pid + path, o);
+    return apiFetch("/api/projects/" + state.pid + path, o);
   }
 
   async function loadSheet() {
     if (!state.pid) return;
     try {
-      const r = await fetch("/api/projects/" + state.pid + "/sheet", { credentials: "same-origin" });
+      const r = await apiFetch("/api/projects/" + state.pid + "/sheet", { credentials: "same-origin" });
       if (!r.ok) return;
       const j = await r.json();
       state.sheetFrames = j.frames || [];
@@ -1351,7 +1415,7 @@
     if (state.previewAbort) { state.previewAbort.abort(); state.previewAbort = null; }
     clearTimeout(state.previewTimer);
     try {
-      const r = await fetch("/api/projects/" + state.pid + "/sheet/frames/" + encodeURIComponent(fid),
+      const r = await apiFetch("/api/projects/" + state.pid + "/sheet/frames/" + encodeURIComponent(fid),
         { credentials: "same-origin" });
       if (seq !== state.frameSeq) return;
       if (!r.ok) { toast(t("toast.frameOpenFail"), true); return; }
@@ -1436,9 +1500,22 @@
     }
     if (forceSnap) addQ += "&force_snap=1";
     try {
-      const r = await sheetApi("/sheet/frames" + addQ, {
-        method: "POST", body: fd, headers: { "if-match": '"' + state.revision + '"' },
-      });
+      let r;
+      if (window.__GRIDLOCK_WEB_MODE__) {
+        // web mode: send each file's bytes to the worker (no FormData transport)
+        const parts = [];
+        for (let i = 0; i < files.length; i++) {
+          parts.push({ name: "files", filename: files[i].name || ("frame" + i + ".png"),
+            content_type: files[i].type || "image/png", bytes: await files[i].arrayBuffer() });
+        }
+        r = await apiFetch("/api/projects/" + state.pid + "/sheet/frames" + addQ, {
+          method: "POST", headers: { "if-match": '"' + state.revision + '"' }, webFiles: parts,
+        });
+      } else {
+        r = await sheetApi("/sheet/frames" + addQ, {
+          method: "POST", body: fd, headers: { "if-match": '"' + state.revision + '"' },
+        });
+      }
       if (!r.ok) {
         const j = await r.json().catch(function () { return {}; });
         if (isHighResSnap(j, r)) {
@@ -1608,7 +1685,7 @@
   async function reloadActiveFrame() {
     if (!state.pid) return;
     try {
-      const r = await fetch("/api/projects/" + state.pid + "/sheet/frames/" + encodeURIComponent(state.activeFid),
+      const r = await apiFetch("/api/projects/" + state.pid + "/sheet/frames/" + encodeURIComponent(state.activeFid),
         { credentials: "same-origin" });
       if (r.ok) applyResult(await r.json());
     } catch (e) { /* ignore */ }
@@ -2105,6 +2182,9 @@
   async function main() {
     applyStaticI18n();
     bind();
+    if (window.__GRIDLOCK_WEB_MODE__ && window.__GL_WEB__ && window.__GL_WEB__.waitReady) {
+      try { await window.__GL_WEB__.waitReady(); } catch (e) { /* boot overlay shows the error */ }
+    }
     const ok = await exchange();
     if (!ok) { toast(t("toast.sessionNone"), true); return; }
     await ensureProject();

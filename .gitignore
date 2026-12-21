@@ -10,3 +10,6 @@ build/
 datasets/real/*
 !datasets/real/manifest.schema.json
 !datasets/real/manifest.example.json
+
+# v0.5.9: Pyodide GitHub Pages build output
+dist-web/

@@ -38,25 +38,7 @@ def default_static_dir() -> Path:
     return candidates[-1]
 
 
-# A-18: user-facing upload error messages (plain text for the studio toast)
-UPLOAD_ERRORS = {
-    "E_INPUT_TOO_LARGE": "파일이 너무 커요 (최대 32MB · 1600만 픽셀).",
-    "E_INPUT_ANIMATED": "움직이는 이미지는 아직 지원하지 않아요 — 정지 프레임으로 저장해 주세요.",
-    "E_INPUT_FORMAT": "지원하지 않는 이미지 형식이에요 (PNG · JPEG · WebP만 됩니다).",
-    "E_INPUT_CMYK": "CMYK 이미지는 지원하지 않아요 — RGB로 변환해 주세요.",
-    "E_BAD_REQUEST": "이미지를 읽지 못했어요. 파일이 깨졌거나 이미지가 아닐 수 있어요.",
-    "E_BAD_GRID_OVERRIDE": "격자 값이 올바르지 않아요 — 셀 크기는 1px 이상, 칸 수는 1~1024 사이여야 해요.",
-    # v0.4.2: the high-res Snap 6 s budget was mapped to the generic broken-file
-    # message; it now says what happened and points at Pixelize.
-    "E_HIGH_RES_SNAP": "고해상도 이미지는 Snap 분석 시간(6초)을 넘겼어요. Pixelize 모드로 바로 변환해 보세요.",
-}
-
-
-def upload_error_body(code: str, detail: str = "") -> dict:
-    msg = UPLOAD_ERRORS.get(code, UPLOAD_ERRORS["E_BAD_REQUEST"])
-    if detail and code not in UPLOAD_ERRORS:
-        msg = f"{msg} ({detail[:120]})"
-    return {"error_code": code, "message": msg}
+from .errors import UPLOAD_ERRORS, upload_error_body  # noqa: E402,F401  (v0.5.9 shared)
 
 
 def create_app(project_root: str | Path, security: Security | None = None,
@@ -667,31 +649,7 @@ def create_app(project_root: str | Path, security: Security | None = None,
         return JSONResponse(res)
 
     def _render_after_hitl(store, pid: str, fid: str, ev):
-        """Re-run the frame's preview with its last params after a HITL change."""
-        from . import frames as frames_mod
-        from . import studio as studio_mod
-
-        st = frames_mod.load_state(store, pid, fid)
-        if st is None:
-            raise HTTPException(status_code=404)
-        params = st.get("params") or {}
-        body = {
-            "frame_id": fid,
-            "candidate_index": int(params.get("candidate_index", st.get("selected", {}).get("index", 0)) or 0),
-            "palette_size": params.get("palette_size"),
-            "outline": params.get("outline", "none"),
-            "dither": bool(params.get("dither", False)),
-            "phase_dx": float(params.get("phase_dx", 0.0) or 0.0),
-            "phase_dy": float(params.get("phase_dy", 0.0) or 0.0),
-            "orphan_max_delta_e": float(params.get("orphan_max_delta_e", 0.15) or 0.15),
-            "mode": params.get("mode", "snap"),
-            "target_size": int(params.get("target_size", 32) or 32),
-            "bg_remove": params.get("bg_remove", "auto"),
-            "manual": st.get("manual"),
-        }
-        if frames_mod.edited_palette(store, pid, fid, st) is not None:
-            body["palette_lock"] = True
-        return studio_mod.handle_preview(store, pid, body, fid=fid, cancel_event=ev)
+        return studio.render_after_hitl(store, pid, fid, ev)
 
     @app.post("/api/projects/{pid}/stage-a/preview")
     async def stage_a_preview(pid: str, request: Request):

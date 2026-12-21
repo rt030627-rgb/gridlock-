@@ -171,7 +171,15 @@
     "toast.wandDone": "Background erased — Undo restores it",
     "toast.wandFail": "Could not erase: {msg}",
     "palette.selectedHex": "Selected: #{idx} · {hex}",
-    "palette.selectedTransparent": "Selected: #{idx} · Transparent"
+    "palette.selectedTransparent": "Selected: #{idx} · Transparent",
+    "web.bannerText": "Web demo: 100% in your browser, nothing uploaded. Fine pitch (pitch 2) or big sprites can be slow in WebAssembly — use the desktop app for native speed and batch CLI.",
+    "web.bannerDismiss": "Dismiss",
+    "web.desktopLink": "Desktop app (Releases)",
+    "web.loadTitle": "Loading the Python engine…",
+    "web.loadSize": "First visit downloads ~25–40 MB (Python + NumPy + Pillow WebAssembly). Usually 10–20 seconds, then it loads from the browser cache.",
+    "web.loadHint": "Everything runs locally in your browser — images never leave this device.",
+    "web.modeBadge": "Web demo",
+    "toast.webSlow": "Web demo: pitch {pitch} may be slow in the browser. The desktop app runs it at native speed."
   },
   "ko": {
     "badge.idle": "이미지를 열어주세요",
@@ -338,7 +346,15 @@
     "toast.wandDone": "배경을 지웠어요 — Undo로 되돌릴 수 있어요",
     "toast.wandFail": "지우지 못했어요: {msg}",
     "palette.selectedHex": "선택: #{idx} · {hex}",
-    "palette.selectedTransparent": "선택: #{idx} · 투명"
+    "palette.selectedTransparent": "선택: #{idx} · 투명",
+    "web.bannerText": "웹 데모: 100% 브라우저에서 실행되고 아무것도 업로드되지 않아요. 미세 피치(pitch 2)나 큰 스프라이트는 WebAssembly에서 느릴 수 있어요 — 빠른 속도와 배치 CLI는 데스크톱 앱을 쓰세요.",
+    "web.bannerDismiss": "닫기",
+    "web.desktopLink": "데스크톱 앱 (Releases)",
+    "web.loadTitle": "Python 엔진 불러오는 중…",
+    "web.loadSize": "첫 방문에는 약 25~40MB(Python + NumPy + Pillow WebAssembly)를 내려받아요. 보통 10~20초 걸리고, 다음부터는 브라우저 캐시에서 불러와요.",
+    "web.loadHint": "모든 처리는 브라우저 안에서 돕니다 — 이미지는 기기를 떠나지 않아요.",
+    "web.modeBadge": "웹 데모",
+    "toast.webSlow": "웹 데모: pitch {pitch}는 브라우저에서 느릴 수 있어요. 데스크톱 앱은 원래 속도로 처리해요."
   },
   "ja": {
     "badge.idle": "画像を開いてください",
@@ -505,7 +521,15 @@
     "toast.wandDone": "背景を消しました — 元に戻すで復元できます",
     "toast.wandFail": "消せませんでした：{msg}",
     "palette.selectedHex": "選択: #{idx} · {hex}",
-    "palette.selectedTransparent": "選択: #{idx} · 透明"
+    "palette.selectedTransparent": "選択: #{idx} · 透明",
+    "web.bannerText": "Webデモ: 100%ブラウザ内で実行され、何もアップロードされません。細かいピッチ（pitch 2）や大きなスプライトはWebAssemblyでは遅いことがあります — ネイティブ速度とバッチCLIはデスクトップ版へ。",
+    "web.bannerDismiss": "閉じる",
+    "web.desktopLink": "デスクトップ版 (Releases)",
+    "web.loadTitle": "Pythonエンジンを読み込み中…",
+    "web.loadSize": "初回は約25〜40MB（Python + NumPy + Pillow WebAssembly）をダウンロードします。通常10〜20秒かかり、次回からはブラウザキャッシュから読み込みます。",
+    "web.loadHint": "処理はすべてブラウザ内で行われます — 画像が端末の外に出ることはありません。",
+    "web.modeBadge": "Webデモ",
+    "toast.webSlow": "Webデモ: pitch {pitch} はブラウザでは遅い場合があります。デスクトップ版はネイティブ速度で処理します。"
   },
   "zh": {
     "badge.idle": "请打开一张图片",
@@ -672,7 +696,15 @@
     "toast.wandDone": "已擦除背景 — 可用撤销恢复",
     "toast.wandFail": "无法擦除：{msg}",
     "palette.selectedHex": "已选: #{idx} · {hex}",
-    "palette.selectedTransparent": "已选: #{idx} · 透明"
+    "palette.selectedTransparent": "已选: #{idx} · 透明",
+    "web.bannerText": "Web 演示：100% 在浏览器中运行，不会上传任何内容。细网格（pitch 2）或大精灵图在 WebAssembly 中可能较慢 — 原生速度和批量 CLI 请用桌面版。",
+    "web.bannerDismiss": "关闭",
+    "web.desktopLink": "桌面版 (Releases)",
+    "web.loadTitle": "正在加载 Python 引擎…",
+    "web.loadSize": "首次访问会下载约 25~40MB（Python + NumPy + Pillow WebAssembly）。通常需要 10~20 秒，之后从浏览器缓存加载。",
+    "web.loadHint": "所有处理都在浏览器中完成 — 图片不会离开此设备。",
+    "web.modeBadge": "Web 演示",
+    "toast.webSlow": "Web 演示：pitch {pitch} 在浏览器中可能较慢。桌面版以原生速度处理。"
   }
 };
   function detectLang(navLang) {

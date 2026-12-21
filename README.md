@@ -75,6 +75,16 @@ logs).
 **Other platforms.** Intel Macs and Linux: run from source with
 `pip install -e ".[web,app]"` and `gridlock app`.
 
+### Browser demo (no install, no server)
+
+The same Studio runs **entirely in your browser** at
+<https://rt030627-rgb.github.io/gridlock-/> — GitHub Pages + Pyodide (Python, NumPy and
+Pillow as WebAssembly). Images never leave your browser; there is no server and nothing is
+uploaded. The first visit downloads the ~25–40 MB runtime (10–20 s), then it loads from
+browser cache. Browser WASM is slower than native: fine-pitch results (≤ 2.5 px) may take
+a while or hit Web time limits, and `gridlock batch` is desktop-only — use the standalone
+app for full speed.
+
 ### Verifying downloads
 
 Each release attaches `SHA256SUMS.txt`. Check the archive with
@@ -158,7 +168,7 @@ Since v0.5.7 export headers use RFC 5987 (`filename` ASCII fallback + UTF-8 `fil
 | phase_preview p95 | **29.43 ms** (budget 50 ms) |
 | Stage A 1024 px | **942.2 ms** (budget 2000 ms) |
 | Golden digests | **168 cases (0 diff)** |
-| Tests | **301 passed** (0 skipped, 0 failed; `python3 -m pytest tests -q`) |
+| Tests | **314 passed** (0 skipped, 0 failed; `python3 -m pytest tests -q`) |
 | Dependency licence audit | **0 copyleft** |
 | Packaged app smoke test | `--smoke-test` (static → exchange → Stage A → PNG export) |
 
@@ -216,6 +226,7 @@ GitHub's `macos-15` (Apple Silicon) runner as a best-effort job.
 
 ## Roadmap & Support
 
+- **v0.5.9 — English MotW dialog · browser demo (GitHub Pages + Pyodide)** — the Windows `Python.Runtime.dll` Mark-of-the-Web startup dialog is now locale-aware (English by default with the Unblock steps, Korean only when the OS UI locale is `ko`). A zero-server web demo runs the same Studio in the browser via Pyodide (pinned 314.0.8, Python 3.14 + NumPy + Pillow WASM): in-memory `WebBridge` with the same API (upload, Snap/Pixelize, A0 HITL, wand, mask, palette, frames + Sheet ZIP, palette lock, PNG/.gpl/ZIP exports, 4 languages), an honest first-load overlay (~25–40 MB, local-only), a Web-mode banner + slow-pitch toast linking to the desktop Releases, plain `postMessage` to one Web Worker (no SharedArrayBuffer/COOP-COEP), `scripts/build_web.py` and a GitHub Pages workflow. Core: `topology.py` run lengths cast to `np.intp` for wasm32 numpy (golden 168 cases 0 diff). Tests 301 → 314.
 - **v0.5.8 — click a result dot → highlight its palette swatch** — with Mask and Background eraser off, a pure click (≤ 4 px move) on a result dot in the After side of Split / After / Grid samples that 1× pixel offscreen (no server round-trip) and highlights the matching palette swatch (`.picked`): index 0 for a transparent cell, otherwise the exact RGB or nearest palette entry, with `Selected: #7 · #8A2B1F` shown under the palette. Drags/pans, the split handle and Before-side clicks are ignored; Esc, a new upload, a frame switch and palette undo/redo clear the pick. i18n: 165 keys × 4 languages.
 - **v0.5.7 — CJK filenames · background toggle · background eraser · enclosed-hole hint** — RFC 5987 download headers (ASCII `filename` fallback + UTF-8 `filename*`) on every export, exports named after the source file stem, UTF-8 ZIP flag (0x800), and UTF-8-reconfigured CLI/batch stdout so a Windows cp949 console never crashes on Korean/Japanese/Chinese paths. The `Remove background` toggle (`bg_remove: auto | off`) is stored per frame, part of the cache key, and keeps the image fully opaque when off. The `Background eraser` magic wand (`POST /frames/{fid}/a0-wand`) erases the 4-connected region around the clicked source pixel (ΔE ≤ 0.08) on the same undo stack (one Undo restores it). A fourth A0 HITL hint `enclosed_bg_holes` detects flat background pockets trapped inside the outline (0.2%–15% of foreground) — detection only, with apply / ignore / undo. i18n: 163 keys × 4 languages.
 - **v0.5.6 — extreme speed · high-res auto-Pixelize** — Stage A bottlenecks removed with bit-identical output: A0 solid-background flood fill rewritten as span fills over a per-corner-OKLab passable test (1344×756: 11.0 s → 0.22 s), A4 same-colour components via row-runs + vectorised union-find and in-place double-pixel trials (448×252: 19.4 s → 1.9 s), A3 k-means distances by dot product (with an exact re-check inside 1e-9 ties), A2 leader clustering on a flat sorted array, Pixelize mode builds its grid from `pixelize_dims` without running the A1 search. Golden 168 cases 0 diff (semantic digests unchanged), Gate A1 8/8, Gate A2 grid_exact 0.8828 / aligned 0.8109 unchanged. High-resolution Snap uploads (long edge > 1024 px) now open in Pixelize immediately with the current slider size (default 64) and a 4-language banner ("opened in Pixelize for speed") offering **Retry with Snap** (the old 6 s budget path) or Dismiss; ≤ 1024 px uploads are unchanged. Progress percentages now creep toward the next step so the overlay never looks frozen.
@@ -226,10 +237,10 @@ GitHub's `macos-15` (Apple Silicon) runner as a best-effort job.
 - **v0.4.1 — hotfix: frame isolation · cancel** — preview/palette/mask/export read and write the requested `frame_id`'s state (per-frame state, undo/redo stacks, manual grid, mode) / `+ Add frame` and filmstrip drop always append, `Open file` starts a new project / cooperative cancel (`threading.Event`, `POST /jobs/{id}/cancel`, checked across A0–A4 and inside the A1 search loops, re-checked inside the commit lock) / Snap high-res (`max(w,h)>1024`) A1 time budget 6 s — the ≤1024 px path stays bit-identical / Pixelize size slider max `min(256, max(w,h))`, applying a manual grid in Pixelize switches to Snap.
 - **v0.4.0 — six real-use bug fixes** — filmstrip frame switch swaps canvas/candidates/source (sequence guard) / top-level % step loading overlay with cancel / Pixelize-direct upload (`mode=pixelize`, skips Snap A1) with >1024 hint / Pixelize `target_size > source` clamp / manual W×H↔pitch switch pre-fills current values, decimal input / Ctrl+V shows the overlay at once and adds to multi-frame sheets, Ctrl+C copies the result PNG.
 - **v0.3.5 — hole audit · hardening** — input bounds (CLI `--pitch/--grid`, studio manual grid) / `batch` never re-discovers its own output, symlink-safe, Windows reserved names, case-collision `~2` suffix / server: concurrent lock job `409`, cancel re-checked inside the commit lock, frame-id validation, strict `scale`, 64 MB ZIP cap / studio UI: editing locked during a lock job, filmstrip recovers after deleting the active frame, banner refresh / staging·fd·RSS stress re-checked.
-- **Done:** M0 baseline · M1 Stage A (Gate A1 100%, Gate A2 87.5%) · M2 local server security + perf budget · M3 Stage B + exporter · Desktop Studio (A-17) · v0.1.5 studio stabilization · v0.2.0 standalone `.exe` / `.app` packaging + automated release pipeline (A-19) · v0.2.5 A1/A0 vectorization, conditional noise denoise, studio stress test · v0.3.0 manual grid override, folder batch CLI, multi-frame sheet studio + atomic palette lock, Gate A3 observation harness · v0.3.5 hole-audit hardening · v0.4.0 six real-use bug fixes · v0.4.1 frame isolation + cooperative cancel · v0.4.2 preview cache · preemptive cancel · A4 acceleration · v0.4.5 Pixelize aspect ratio · unified high-res toast · Studio i18n · v0.5.0 A1 grid detection ablation · v0.5.5 A3 cluster-weight merge · A2 minority-feature preservation · A0 HITL background hints · v0.5.6 bit-identical speed-up · high-res auto-Pixelize · v0.5.7 CJK filenames · background toggle · background eraser · enclosed-hole hint · v0.5.8 dot-click palette highlight.
+- **Done:** M0 baseline · M1 Stage A (Gate A1 100%, Gate A2 87.5%) · M2 local server security + perf budget · M3 Stage B + exporter · Desktop Studio (A-17) · v0.1.5 studio stabilization · v0.2.0 standalone `.exe` / `.app` packaging + automated release pipeline (A-19) · v0.2.5 A1/A0 vectorization, conditional noise denoise, studio stress test · v0.3.0 manual grid override, folder batch CLI, multi-frame sheet studio + atomic palette lock, Gate A3 observation harness · v0.3.5 hole-audit hardening · v0.4.0 six real-use bug fixes · v0.4.1 frame isolation + cooperative cancel · v0.4.2 preview cache · preemptive cancel · A4 acceleration · v0.4.5 Pixelize aspect ratio · unified high-res toast · Studio i18n · v0.5.0 A1 grid detection ablation · v0.5.5 A3 cluster-weight merge · A2 minority-feature preservation · A0 HITL background hints · v0.5.6 bit-identical speed-up · high-res auto-Pixelize · v0.5.7 CJK filenames · background toggle · background eraser · enclosed-hole hint · v0.5.8 dot-click palette highlight · v0.5.9 MotW locale dialog · browser demo.
 - **Not adopted (v0.3.0 Stretch):** second-derivative boundary signal — improved `bilinear` (0.5→0.75 at w2=0.2) but regressed `bicubic` (0.375→0.25), so it was rejected per the "no category regression" rule (calibration split only).
 - **Planned:** ComfyUI custom node.
 
-Full milestone history (v0.1.0 → v0.5.8): [`CHANGELOG.md`](CHANGELOG.md).
+Full milestone history (v0.1.0 → v0.5.9): [`CHANGELOG.md`](CHANGELOG.md).
 
 *Want updates? Star or sponsor the project.*

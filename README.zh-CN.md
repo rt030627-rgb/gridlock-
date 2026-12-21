@@ -67,6 +67,10 @@ gridlock snap input.jpg -o output.png   # 零令牌 CLI
 
 **其他平台。** Intel Mac 与 Linux：从源码执行 `pip install -e ".[web,app]"` 后运行 `gridlock app`。
 
+### 浏览器演示（无需安装、无需服务器）
+
+同一工作台在 <https://rt030627-rgb.github.io/gridlock-/> 上**完全在浏览器内**运行 — GitHub Pages + Pyodide（Python、NumPy、Pillow 编译为 WebAssembly）。图片不会离开浏览器，没有服务器也不上传。首次访问下载约 25–40MB 运行时（10–20 秒），之后从浏览器缓存加载。浏览器 WASM 比原生慢，细间距（≤ 2.5px）结果可能较慢或触及 Web 时间限制，`gridlock batch` 仅限桌面 — 要全速请用独立应用。
+
 ### 校验下载
 
 每个发布附带 `SHA256SUMS.txt`。用 `sha256sum -c SHA256SUMS.txt`（Linux/macOS）或在 PowerShell 中执行 `Get-FileHash .\GridLock-*.zip -Algorithm SHA256` 进行核对。
@@ -147,7 +151,7 @@ gridlock snap input.jpg -o output.png   # 零令牌 CLI
 | phase_preview p95 | **29.43 ms**（预算 50 ms） |
 | Stage A 1024px | **942.2 ms**（预算 2000 ms） |
 | 黄金摘要 | **168 cases (0 diff)** |
-| 测试 | **301 passed**（0 skipped, 0 failed; `python3 -m pytest tests -q`） |
+| 测试 | **314 passed**（0 skipped, 0 failed; `python3 -m pytest tests -q`） |
 | 依赖许可证审计 | **0 copyleft** |
 | 打包应用冒烟测试 | `--smoke-test`（静态 → 会话交换 → Stage A → PNG 导出） |
 
@@ -202,6 +206,7 @@ dist/GridLock/GridLock --smoke-test smoke.json    # 无头检查
 
 ## 路线图与支持
 
+- **v0.5.9 — MotW 对话框本地化 · 浏览器演示（GitHub Pages + Pyodide）** — Windows 的 `Python.Runtime.dll` Mark-of-the-Web 启动错误对话框现在遵循 OS UI 区域设置（默认英语，仅 `ko` 时为韩语）。零服务器 Web 演示用 Pyodide（固定 314.0.8，Python 3.14 + NumPy + Pillow WASM）在浏览器中运行同一工作台：相同 API 的内存 `WebBridge`（上传、Snap/Pixelize、A0 HITL、橡皮、蒙版、调色板、帧 + Sheet ZIP、调色板锁定、PNG/.gpl/ZIP 导出、4 种语言）、首次加载约 25–40MB 且仅本地处理的提示、Web 模式横幅与细间距提示（链接到桌面 Releases）、无 SharedArrayBuffer 的单 Web Worker `postMessage`、`scripts/build_web.py` 与 GitHub Pages 工作流。核心：为 wasm32 numpy 将 `topology.py` 游程长度转为 `np.intp`（金标准 168 例 0 diff）。测试 301 → 314。
 - **v0.5.8 — 点击结果像素 → 高亮调色板色块** — 当 `保护蒙版`、`背景橡皮` 关闭时，在 Split（右半 After）/After/Grid 视图中**纯点击（位移 ≤ 4px）**结果像素，会在离屏画布上即时采样该 1× 像素（无服务器往返）：`alpha=0` 高亮 `#0`（透明），否则高亮 RGB 一致的调色板索引（没有则取最近色）的 `.picked` 色块，并在调色板下方显示 `已选: #7 · #8A2B1F`。拖动/平移、分割手柄、Before 侧点击均忽略；`Esc`、新上传、切换帧、调色板撤销/重做时清除。i18n 4 种语言 165 键。
 - **v0.5.7 — CJK 文件名 · 背景移除开关 · 背景橡皮 · 封闭孔洞提示** — 下载头统一为 RFC 5987（ASCII `filename` 回退＋ UTF-8 `filename*`），导出名沿用源文件主名，ZIP 明确 UTF-8 标志(0x800)，CLI·批量 stdout 重设为 UTF-8(`errors="replace"`) 以免 Windows cp949 控制台崩溃。`移除背景` 开关(`bg_remove: auto | off`)按帧保存并进入缓存键，off 时整图保持不透明。`背景橡皮`（魔法棒，`POST /frames/{fid}/a0-wand`）从点击的源坐标擦除 ΔE ≤ 0.08 的四连通区域，进入同一撤销栈（一次撤销还原）。A0 HITL 第 4 项提示 `enclosed_bg_holes`（被轮廓封闭的纯色背景孔，前景的 0.2%〜15%）只检测，提供应用·忽略·撤销。i18n 4 种语言 163 键。
 - **v0.5.6 — 极限速度优化 · 高分辨率自动 Pixelize** — 输出一比特不变地移除 Stage A 瓶颈：A0 纯色背景洪泛填充改为逐角 OKLab 通过判定＋跨度填充(1344×756：11.0 秒 → 0.22 秒)，A4 同色连通域改为行游程＋向量化并查集，双像素试改改为原地进行(448×252：19.4 秒 → 1.9 秒)，A3 k-means 距离改用点积(1e-9 内并列时用精确式复核)，A2 leader 聚类改为平坦排序数组，Pixelize 模式不经 A1 网格搜索直接用 `pixelize_dims` 建网格。金标准 168 例 0 diff(semantic digest 不变)，Gate A1 8/8，Gate A2 grid_exact 0.8828・aligned 0.8109 维持。高分辨率 Snap 上传(长边 > 1024px)立即以 Pixelize 打开并使用当前滑块尺寸(默认 64)，4 语言横幅(「高分辨率图片，已用 Pixelize 快速打开」)提供 **用 Snap 重试**(原 6 秒预算路径)与关闭；≤1024px 不变。进度百分比会缓慢逼近下一步，不再看似卡住。
@@ -212,10 +217,10 @@ dist/GridLock/GridLock --smoke-test smoke.json    # 无头检查
 - **v0.4.1 — 热修复：帧隔离 · 取消** — preview/palette/mask/export 读写请求的 `frame_id` 帧状态（每帧状态、undo/redo 栈、手动网格、模式）/ `+ 添加帧` 与胶片条拖放始终追加，`打开文件` 新建项目 / 协作式取消（`threading.Event`、`POST /jobs/{id}/cancel`，在 A0–A4 与 A1 搜索循环内检查，在提交锁内再次检查）/ Snap 高分辨率（`max(w,h)>1024`）A1 时间预算 6 秒 — 1024 及以下路径逐位不变 / Pixelize 尺寸滑块上限 `min(256, 原始长边)`，在 Pixelize 中应用网格时自动切换到 Snap。
 - **v0.4.0 — 6 项实机缺陷修复** — 胶片条切换帧时替换画布、候选与源图（序列守卫）/ 顶层 `%` 分步加载遮罩与取消 / Pixelize 直达上传（`mode=pixelize`，跳过 Snap A1）及 >1024 提示 / Pixelize `target_size > 原图尺寸` 钳制 / 手动 W×H↔pitch 切换自动填入当前值、支持小数 / Ctrl+V 立即显示遮罩并添加多帧，Ctrl+C 复制结果 PNG。
 - **v0.3.5 — 全面漏洞审计 · 加固** — 输入边界（CLI `--pitch/--grid`、工作台手动网格）/ `batch` 不重复发现自身输出、符号链接安全、Windows 保留名、大小写冲突 `~2` / 服务器并发锁任务 `409`、提交前取消复查、帧 ID 校验、严格校验 `scale`、ZIP 64MB 上限 / 工作台 UI 锁定期间禁止编辑、删除后胶片条恢复、横幅刷新 / 暂存、fd、RSS 压力复测。
-- **已完成：** M0 基线 · M1 Stage A（Gate A1 100%，Gate A2 87.5%）· M2 本地服务器安全 + 性能预算 · M3 Stage B + 导出器 · Desktop Studio (A-17) · v0.1.5 工作台稳定化 · v0.2.0 独立 `.exe` / `.app` 打包 + 自动发布管线 (A-19) · v0.2.5 A1/A0 向量化、条件式噪声去除、工作台压力测试 · v0.3.0 手动网格输入、文件夹批量 CLI、多帧图集工作台 + 原子调色板锁定、Gate A3 观测工具 · v0.3.5 全面审计加固 · v0.4.0 6 项实机缺陷修复 · v0.4.1 帧隔离 + 协作式取消 · v0.4.2 预览缓存 · 抢占取消 · A4 加速 · v0.4.5 Pixelize 宽高比 · 高分辨率提示统一 · 工作台 i18n · v0.5.0 A1 网格检测 ablation · v0.5.5 A3 簇权值合并 · A2 少数特征保留 · A0 HITL 背景建议 · v0.5.6 比特一致提速 · 高分辨率自动 Pixelize · v0.5.7 CJK 文件名 · 背景移除开关 · 背景橡皮 · 封闭孔洞提示 · v0.5.8 点击像素高亮调色板。
+- **已完成：** M0 基线 · M1 Stage A（Gate A1 100%，Gate A2 87.5%）· M2 本地服务器安全 + 性能预算 · M3 Stage B + 导出器 · Desktop Studio (A-17) · v0.1.5 工作台稳定化 · v0.2.0 独立 `.exe` / `.app` 打包 + 自动发布管线 (A-19) · v0.2.5 A1/A0 向量化、条件式噪声去除、工作台压力测试 · v0.3.0 手动网格输入、文件夹批量 CLI、多帧图集工作台 + 原子调色板锁定、Gate A3 观测工具 · v0.3.5 全面审计加固 · v0.4.0 6 项实机缺陷修复 · v0.4.1 帧隔离 + 协作式取消 · v0.4.2 预览缓存 · 抢占取消 · A4 加速 · v0.4.5 Pixelize 宽高比 · 高分辨率提示统一 · 工作台 i18n · v0.5.0 A1 网格检测 ablation · v0.5.5 A3 簇权值合并 · A2 少数特征保留 · A0 HITL 背景建议 · v0.5.6 比特一致提速 · 高分辨率自动 Pixelize · v0.5.7 CJK 文件名 · 背景移除开关 · 背景橡皮 · 封闭孔洞提示 · v0.5.8 点击像素高亮调色板 · v0.5.9 MotW 区域对话框 · 浏览器演示。
 - **未采用（v0.3.0 Stretch）：** 二阶导数边界辅助信号 — `bilinear` 从 0.5 升至 0.75，但 `bicubic` 从 0.375 降至 0.25，依“其他类别不得下降”规则被否决（仅用于校准集的实验）。
 - **计划：** ComfyUI 自定义节点。
 
-完整里程碑（v0.1.0 → v0.5.8）：[`CHANGELOG.md`](CHANGELOG.md)。
+完整里程碑（v0.1.0 → v0.5.9）：[`CHANGELOG.md`](CHANGELOG.md)。
 
 *觉得不错就点 Star 或 sponsor 支持一下吧。*
