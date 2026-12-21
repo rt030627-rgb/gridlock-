@@ -44,6 +44,10 @@ byte-stable since v0.1.0 and every release keeps the golden corpus at 0 diff.
     the >1024 px guard); desktop / CLI paths are unchanged.
   - wasm32-only fix in the A2 blocker sampler: `np.add.reduceat` indices are now `np.intp`
     (an int64 index raised `TypeError` on 32-bit numpy for images over 1 MP).
+  - CI flake fix: the palette-lock job published its terminal status (`failed` /
+    `cancelled`) before deleting its staging directory, so a poller could see the
+    status and still find staging files (hit once on CI Python 3.11). Staging is now
+    removed first.
   - New tests: wasm32 intp guard (incl. a >1 MP streaming sample), web Snap pixel limit,
     `WebBridge` JPEG + Korean filename + WebP, static UI PNG normalization, and a
     local-Pyodide browser E2E (skipped when no local copy is present).

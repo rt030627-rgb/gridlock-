@@ -486,8 +486,8 @@ def _run_lock_job(store, pid: str, job_id: str, frames: list[str],
     try:
         for i, fid in enumerate(frames):
             if ev.is_set():
-                job.update(status="cancelled", finished_at=time.time())
                 shutil.rmtree(staging, ignore_errors=True)
+                job.update(status="cancelled", finished_at=time.time())
                 return
             try:
                 if fid == "0":
@@ -511,13 +511,16 @@ def _run_lock_job(store, pid: str, job_id: str, frames: list[str],
                 del rgba, res
             except CancelledError:
                 # v0.4.1: cooperative cancel inside run_stage_a (A1 search loop)
-                job.update(status="cancelled", finished_at=time.time())
+                # v0.5.9 hotfix: clean the staging dir BEFORE publishing the
+                # terminal job status (a poller that sees "cancelled"/"failed"
+                # must never observe leftover staging files).
                 shutil.rmtree(staging, ignore_errors=True)
+                job.update(status="cancelled", finished_at=time.time())
                 return
             except Exception as e:  # noqa: BLE001
+                shutil.rmtree(staging, ignore_errors=True)
                 job.update(status="failed", error_frame=fid, error=str(e)[:200],
                            finished_at=time.time())
-                shutil.rmtree(staging, ignore_errors=True)
                 return
             finally:
                 maybe_malloc_trim()
@@ -526,8 +529,8 @@ def _run_lock_job(store, pid: str, job_id: str, frames: list[str],
         # frame is being staged must still roll back (nothing is committed).
         with _COMMIT_LOCK:
             if ev.is_set():
-                job.update(status="cancelled", finished_at=time.time())
                 shutil.rmtree(staging, ignore_errors=True)
+                job.update(status="cancelled", finished_at=time.time())
                 return
             # commit: every frame's staged result replaces the live one (atomic per file)
             for fid in frames:
@@ -551,8 +554,8 @@ def _run_lock_job(store, pid: str, job_id: str, frames: list[str],
                                  "at": time.time()})
         job.update(status="done", finished_at=time.time())
     except Exception as e:  # noqa: BLE001
-        job.update(status="failed", error=str(e)[:200], finished_at=time.time())
         shutil.rmtree(staging, ignore_errors=True)
+        job.update(status="failed", error=str(e)[:200], finished_at=time.time())
     finally:
         with _JOBS_LOCK:
             if _ACTIVE_LOCK.get(pid) == job_id:
