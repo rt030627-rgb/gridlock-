@@ -169,7 +169,9 @@
     "toast.wandOn": "Background eraser ON — click the area to erase",
     "toast.wandOff": "Background eraser OFF",
     "toast.wandDone": "Background erased — Undo restores it",
-    "toast.wandFail": "Could not erase: {msg}"
+    "toast.wandFail": "Could not erase: {msg}",
+    "palette.selectedHex": "Selected: #{idx} · {hex}",
+    "palette.selectedTransparent": "Selected: #{idx} · Transparent"
   },
   "ko": {
     "badge.idle": "이미지를 열어주세요",
@@ -334,7 +336,9 @@
     "toast.wandOn": "배경 지우개 ON — 지울 영역을 클릭하세요",
     "toast.wandOff": "배경 지우개 OFF",
     "toast.wandDone": "배경을 지웠어요 — Undo로 되돌릴 수 있어요",
-    "toast.wandFail": "지우지 못했어요: {msg}"
+    "toast.wandFail": "지우지 못했어요: {msg}",
+    "palette.selectedHex": "선택: #{idx} · {hex}",
+    "palette.selectedTransparent": "선택: #{idx} · 투명"
   },
   "ja": {
     "badge.idle": "画像を開いてください",
@@ -499,7 +503,9 @@
     "toast.wandOn": "背景消しゴム オン — 消す領域をクリックしてください",
     "toast.wandOff": "背景消しゴム オフ",
     "toast.wandDone": "背景を消しました — 元に戻すで復元できます",
-    "toast.wandFail": "消せませんでした：{msg}"
+    "toast.wandFail": "消せませんでした：{msg}",
+    "palette.selectedHex": "選択: #{idx} · {hex}",
+    "palette.selectedTransparent": "選択: #{idx} · 透明"
   },
   "zh": {
     "badge.idle": "请打开一张图片",
@@ -664,7 +670,9 @@
     "toast.wandOn": "背景橡皮 开 — 点击要擦除的区域",
     "toast.wandOff": "背景橡皮 关",
     "toast.wandDone": "已擦除背景 — 可用撤销恢复",
-    "toast.wandFail": "无法擦除：{msg}"
+    "toast.wandFail": "无法擦除：{msg}",
+    "palette.selectedHex": "已选: #{idx} · {hex}",
+    "palette.selectedTransparent": "已选: #{idx} · 透明"
   }
 };
   function detectLang(navLang) {

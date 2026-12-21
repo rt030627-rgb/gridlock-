@@ -350,3 +350,19 @@ calibration 272·270 변동 0(구제 0, 역행 0). 골든 5/168 변동(모두 �
 - `detect_a0_suggestions`가 `floor_reflection` 다음에 반환한다. 자동 삭제하지 않고 Studio HITL 배너에 기존 3종과 같은 `적용`/`무시`/`배경 되돌리기` UX로 띄운다. 무시는 프레임별로 기억한다.
 
 **검증:** `tests/test_v057.py` 14건 신규 → 전체 `pytest -q` **296 passed, 0 skipped, 0 failed**(v0.5.6 282 + 14). `check_golden.py --check` 168건 0 diff, Gate A1 8/8, Gate A2 0.8828(aligned 0.8109) 무퇴행, `check_licenses.py` 0 copyleft. i18n 163키 × 4개 언어(키·플레이스홀더 패리티 테스트 통과).
+
+## v0.5.8 · 결과 도트 클릭 → 팔레트 스와치 하이라이트
+
+**요청:** 결과(After) 캔버스에서 도트를 클릭하면 우측 팔레트의 해당 색상 스와치를 즉시 선택·하이라이트(캔버스 ↔ 팔레트 연동).
+
+**제약:** 파이썬 코어 엔진(A0~A4) 무변경, 골든 168건 0 diff, Gate A1 8/8, Gate A2 0.8828 / aligned 0.8109, `1×` Indexed PNG(`mode=P`, `tRNS=0`), `check_licenses.py` 0 copyleft. 4개 국어 i18n 패리티.
+
+### 동작
+- `보호 마스크`·`배경 지우개` 모두 꺼진 상태에서 `Split`(오른쪽 After 영역) / `After` / `Grid` 뷰 클릭 시, `draw()`가 만들어 둔 깨끗한 결과 캔버스(`state.pickCanvas`, 격자선·마스크 마커 없음)에서 해당 1× 픽셀을 `getImageData`로 샘플링한다(서버 왕복 없음).
+- `pointerdown → pointerup` 이동 거리 **4px 이하**의 순수 클릭만 발동(`state._clickStart.moved`). 드래그/팬·분할 핸들·`Before` 뷰·Split 왼쪽 영역은 무시.
+- `alpha === 0`이면 `#0`(투명) 스와치, 불투명이면 `state.palette`의 RGB와 완전 일치하는 인덱스(없으면 최소 RGB 거리)를 찾아 `.swatch.picked`로 강조(테두리 `outline: 2px solid var(--accent-2)`), `scrollIntoView`로 가시성 확보.
+- 팔레트 아래 `#palette-selected`에 `palette.selectedHex` (`선택: #{idx} · {hex}`) / `palette.selectedTransparent` (`선택: #{idx} · 투명`) 표시.
+- 하이라이트된 스와치 클릭은 기존 `pickColour`로 그대로 이어진다. `Esc`·새 이미지 업로드(`resetImageState`)·프레임 전환(`selectSheetFrame`)·팔레트 Undo/Redo에서 `state.pickedIdx = null`로 초기화.
+- 신규 i18n 키 2개 × 4개 국어 → 총 **165키**.
+
+**검증:** `tests/test_v058.py` 5건 신규 (E2E 불투명 도트→스와치·`#idx · #hex`·Esc 해제, E2E 투명 `#0`·Before 뷰 무시·드래그 무시·마스크/완드 모드 비간섭·프레임 전환 해제, E2E Split 오른쪽만 발동, i18n 패리티, 정적 훅). 전체 `pytest -q` **301 passed, 0 skipped, 0 failed**(296 + 5). 골든 168 0 diff, Gate A1 8/8, Gate A2 0.8828/0.8109, 라이선스 0 copyleft.

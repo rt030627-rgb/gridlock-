@@ -40,6 +40,8 @@
     maskOn: false,
     bgRemove: "auto",     // v0.5.7: "auto" = remove background, "off" = keep opaque
     wandOn: false,        // v0.5.7: one-click background eraser mode
+    pickedIdx: null,      // v0.5.8: palette index picked on the After canvas (0 = transparent)
+    pickCanvas: null,     // v0.5.8: offscreen clean copy of the After result for pixel sampling
     mask: new Set(),
     maskTimer: null,
     undo: [],
@@ -628,6 +630,13 @@
         actx.fillRect(ex[c], ey[r], ex[c + 1] - ex[c], ey[r + 1] - ey[r]);
       }
     }
+    // v0.5.8: clean copy for canvas -> palette picking (no grid lines, no mask markers)
+    {
+      const pick = document.createElement("canvas");
+      pick.width = W; pick.height = H;
+      pick.getContext("2d").drawImage(after, 0, 0);
+      state.pickCanvas = pick;
+    }
     // grid overlay
     if (state.view === "overlay") {
       actx.strokeStyle = "rgba(91,157,217,0.55)";
@@ -710,6 +719,58 @@
     updateSplitHandle();
   }
 
+  // ---- v0.5.8: click a result dot → highlight its palette swatch ----------
+  function hexRgb(hex) {
+    const h = String(hex || "").replace("#", "");
+    if (h.length < 6) return null;
+    return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+  }
+  function nearestPaletteIndex(r, g, b) {
+    let best = -1, bestD = Infinity;
+    for (let i = 0; i < state.palette.length; i++) {
+      const c = hexRgb(state.palette[i]);
+      if (!c) continue;
+      const d = (c[0] - r) * (c[0] - r) + (c[1] - g) * (c[1] - g) + (c[2] - b) * (c[2] - b);
+      if (d === 0) return i;
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    return best;
+  }
+  function applyPickAt(x, y) {
+    const pc = state.pickCanvas;
+    if (!pc) return;
+    const d = pc.getContext("2d").getImageData(x, y, 1, 1).data;
+    let idx;
+    if (d[3] === 0) {
+      idx = 0;
+    } else {
+      const i = nearestPaletteIndex(d[0], d[1], d[2]);
+      if (i < 0) return;
+      idx = i + 1;
+    }
+    state.pickedIdx = idx;
+    renderPalette();
+  }
+  function pickClick(e) {
+    if (!state.pid || !state.result || state.wandOn || state.maskOn) return;
+    if (state.view === "before") return;
+    const vp = $("viewport").getBoundingClientRect();
+    const fx = (e.clientX - vp.left - state.panX) / state.zoom;
+    const fy = (e.clientY - vp.top - state.panY) / state.zoom;
+    const x = Math.floor(fx), y = Math.floor(fy);
+    if (x < 0 || y < 0 || x >= state.imgW || y >= state.imgH) return;
+    if (state.view === "split") {
+      const splitX = Math.round(state.imgW * state.splitRatio);
+      if (fx < splitX) return;
+    }
+    applyPickAt(x, y);
+  }
+  function clearPick() {
+    if (state.pickedIdx === null) return;
+    state.pickedIdx = null;
+    renderPalette();
+  }
+
   // ---- palette ----------------------------------------------------------
   function renderPalette() {
     const el = $("palette");
@@ -720,17 +781,36 @@
     if (pc) pc.textContent = t("palette.count", {n: total});
     // index 0 = transparent
     const tsw = document.createElement("div");
-    tsw.className = "swatch transparent";
+    tsw.className = "swatch transparent" + (state.pickedIdx === 0 ? " picked" : "");
     tsw.title = t("palette.transparent");
+    tsw.dataset.idx = "0";
     el.appendChild(tsw);
     state.palette.forEach(function (hex, i) {
       const d = document.createElement("div");
-      d.className = "swatch";
+      d.className = "swatch" + (state.pickedIdx === i + 1 ? " picked" : "");
       d.style.background = hex;
+      d.dataset.idx = String(i + 1);
       d.title = t("palette.swatchTitle", {n: i + 1, hex: hex});
       d.addEventListener("click", function () { pickColour(i, hex); });
       el.appendChild(d);
     });
+    renderPaletteSelected();
+    const pk = el.querySelector(".swatch.picked");
+    if (pk && pk.scrollIntoView) pk.scrollIntoView({block: "nearest"});
+  }
+
+  function renderPaletteSelected() {
+    const el = $("palette-selected");
+    if (!el) return;
+    if (state.pickedIdx === null || state.pickedIdx === undefined) {
+      el.hidden = true; el.textContent = ""; return;
+    }
+    if (state.pickedIdx === 0) {
+      el.textContent = t("palette.selectedTransparent", {idx: 0});
+    } else {
+      el.textContent = t("palette.selectedHex", {idx: state.pickedIdx, hex: state.palette[state.pickedIdx - 1] || ""});
+    }
+    el.hidden = false;
   }
 
   function pickColour(index, cur) {
@@ -926,6 +1006,7 @@
     state.phaseDx = 0; state.phaseDy = 0;
     state.a0Suggestions = []; state.hitlUndo = 0; state.hitlApplied = [];
     state.bgRemove = "auto"; state.wandOn = false;
+    state.pickedIdx = null; state.pickCanvas = null;
     renderBgRemoveToggle(); renderWandToggle();
     if (state.previewAbort) { state.previewAbort.abort(); state.previewAbort = null; }
     clearTimeout(state.previewTimer);
@@ -1283,6 +1364,7 @@
       state.candidates = j.candidates || [];
       state.ambiguous = !!j.ambiguous;
       restoreFrameUi(fid);                    // v0.4.1: this frame's undo/palette/manual/mode
+      state.pickedIdx = null;                 // v0.5.8: a frame switch drops the picked swatch
       if (j.auto_pixelized) {
         // v0.5.6: the frame we just added in this action keeps its retry banner
         const keep = state.autoPz && state.autoPz.kind === "add" && state.autoPz.fid === fid;
@@ -1815,6 +1897,7 @@
       vp.classList.add("panning");
       vp.setPointerCapture(e.pointerId);
       state._px = e.clientX; state._py = e.clientY;
+      state._clickStart = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
     });
     vp.addEventListener("pointermove", function (e) {
       if (state.draggingSplit) {
@@ -1825,15 +1908,22 @@
         return;
       }
       if (state.draggingPan) {
+        if (state._clickStart && Math.hypot(e.clientX - state._clickStart.x, e.clientY - state._clickStart.y) > 4) {
+          state._clickStart.moved = true;
+        }
         state.panX += e.clientX - state._px; state.panY += e.clientY - state._py;
         state._px = e.clientX; state._py = e.clientY;
         applyTransform(); updateSplitHandle();
       }
     });
     ["pointerup", "pointercancel"].forEach(function (ev) {
-      vp.addEventListener(ev, function () {
+      vp.addEventListener(ev, function (e) {
+        const cs = state._clickStart;
+        state._clickStart = null;
         state.draggingPan = false; state.draggingSplit = false;
         vp.classList.remove("panning");
+        // v0.5.8: a pure click (<= 4px) on the After side samples the dot's colour
+        if (ev === "pointerup" && cs && !cs.moved && e.pointerId === cs.id) pickClick(e);
       });
     });
 
@@ -1963,6 +2053,7 @@
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); undoPalette(); }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); redoPalette(); }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" && state.result) { e.preventDefault(); copyResultPng(); }
+      if (e.key === "Escape") clearPick();
       if (e.key === "1") fitZoom();
       if (e.key === "0") { state.zoom = 1; applyTransform(); updateSplitHandle(); }
     });
@@ -1999,12 +2090,14 @@
     if (!state.undo.length) return;
     state.redo.push(state.palette.slice());
     state.palette = state.undo.pop();
+    state.pickedIdx = null;
     renderPalette(); draw(); pushPalette();
   }
   function redoPalette() {
     if (!state.redo.length) return;
     state.undo.push(state.palette.slice());
     state.palette = state.redo.pop();
+    state.pickedIdx = null;
     renderPalette(); draw(); pushPalette();
   }
 
