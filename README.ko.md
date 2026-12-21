@@ -4,10 +4,15 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Latest Release](https://img.shields.io/github/v/release/rt030627-rgb/gridlock-?label=release)](https://github.com/rt030627-rgb/gridlock-/releases/latest)
+[![Try in Browser](https://img.shields.io/badge/Try%20in%20Browser-Web%20Demo-2ea44f.svg)](https://rt030627-rgb.github.io/gridlock-/)
 [![CI](https://github.com/rt030627-rgb/gridlock-/actions/workflows/ci.yml/badge.svg)](https://github.com/rt030627-rgb/gridlock-/actions/workflows/ci.yml)
 [![Zero Copyleft](https://img.shields.io/badge/dependencies-0%20copyleft-brightgreen.svg)](#벤치마크)
 [![4 Languages](https://img.shields.io/badge/i18n-EN%20%7C%20KO%20%7C%20JA%20%7C%20ZH-blue.svg)](#주요-기능)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](https://www.python.org/)
+
+### ▶ [브라우저에서 바로 써보기 — 설치 없는 웹 데모](https://rt030627-rgb.github.io/gridlock-/)
+
+**→ https://rt030627-rgb.github.io/gridlock-/** · Pyodide로 100% 클라이언트 실행(이미지는 브라우저 밖으로 나가지 않음) · 첫 로드에 ~25–40MB 다운로드 · 크거나 촘촘한 스프라이트는 네이티브 데스크톱 앱([Releases](https://github.com/rt030627-rgb/gridlock-/releases))이 더 빠릅니다.
 
 > **AI 이미지를 Aseprite·Pixelorama에 넣기 전에 바로 편집할 수 있는 진짜 도트(1× Indexed PNG · `.gpl` 팔레트 · 스프라이트 시트)로 바꿔줍니다 — 100% 로컬, 0-token.**
 

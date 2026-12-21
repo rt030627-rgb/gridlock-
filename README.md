@@ -4,10 +4,15 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Latest Release](https://img.shields.io/github/v/release/rt030627-rgb/gridlock-?label=release)](https://github.com/rt030627-rgb/gridlock-/releases/latest)
+[![Try in Browser](https://img.shields.io/badge/Try%20in%20Browser-Web%20Demo-2ea44f.svg)](https://rt030627-rgb.github.io/gridlock-/)
 [![CI](https://github.com/rt030627-rgb/gridlock-/actions/workflows/ci.yml/badge.svg)](https://github.com/rt030627-rgb/gridlock-/actions/workflows/ci.yml)
 [![Zero Copyleft](https://img.shields.io/badge/dependencies-0%20copyleft-brightgreen.svg)](#benchmarks)
 [![4 Languages](https://img.shields.io/badge/i18n-EN%20%7C%20KO%20%7C%20JA%20%7C%20ZH-blue.svg)](#key-features)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](https://www.python.org/)
+
+### ▶ [Try in Browser — Zero-Install Web Demo](https://rt030627-rgb.github.io/gridlock-/)
+
+**→ https://rt030627-rgb.github.io/gridlock-/** · 100% client-side via Pyodide (images never leave your browser) · first load downloads ~25–40 MB · large or dense sprites run faster in the native desktop app ([Releases](https://github.com/rt030627-rgb/gridlock-/releases)).
 
 > **Turn AI-generated images into real, editable pixel art before you open Aseprite or Pixelorama — 1× Indexed PNG, `.gpl` palette, and sprite sheets, 100% local & 0-token.**
 

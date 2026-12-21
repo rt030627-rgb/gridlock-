@@ -17,10 +17,11 @@ byte-stable since v0.1.0 and every release keeps the golden corpus at 0 diff.
   by default (2-step fix: right-click the `.zip` → Properties → Unblock → re-extract, or
   `Get-ChildItem -Recurse | Unblock-File` in PowerShell), Korean only when the OS UI locale
   starts with `ko`.
-- **Web demo** (`gridlock/web/` + `gridlock/web_bridge.py` + `scripts/build_web.py`): the
-  same Studio UI runs 100% in the browser via Pyodide (Python 3.14 + numpy + Pillow
-  WebAssembly, pinned Pyodide 314.0.8). No server, nothing uploaded; deployable to GitHub
-  Pages (`.github/workflows/deploy-pages.yml`).
+- **Web demo — [Try in Browser](https://rt030627-rgb.github.io/gridlock-/)**
+  (`gridlock/web/` + `gridlock/web_bridge.py` + `scripts/build_web.py`): the same Studio UI
+  runs 100% in the browser via Pyodide (Python 3.14 + numpy + Pillow WebAssembly, pinned
+  Pyodide 314.0.8). No server, nothing uploaded; deployed to GitHub Pages
+  (`.github/workflows/deploy-pages.yml`).
   - Same Studio API in memory (`WebBridge`): upload, Snap / Pixelize / >1024px auto-Pixelize,
     A0 HITL suggestions, magic wand, protection mask, palette edit, frames + Sheet ZIP,
     palette lock, PNG / .gpl / ZIP downloads, 4 languages.

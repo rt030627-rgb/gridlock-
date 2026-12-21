@@ -4,10 +4,15 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Latest Release](https://img.shields.io/github/v/release/rt030627-rgb/gridlock-?label=release)](https://github.com/rt030627-rgb/gridlock-/releases/latest)
+[![Try in Browser](https://img.shields.io/badge/Try%20in%20Browser-Web%20Demo-2ea44f.svg)](https://rt030627-rgb.github.io/gridlock-/)
 [![CI](https://github.com/rt030627-rgb/gridlock-/actions/workflows/ci.yml/badge.svg)](https://github.com/rt030627-rgb/gridlock-/actions/workflows/ci.yml)
 [![Zero Copyleft](https://img.shields.io/badge/dependencies-0%20copyleft-brightgreen.svg)](#ベンチマーク)
 [![4 Languages](https://img.shields.io/badge/i18n-EN%20%7C%20KO%20%7C%20JA%20%7C%20ZH-blue.svg)](#主な機能)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](https://www.python.org/)
+
+### ▶ [ブラウザで試す — インストール不要の Web デモ](https://rt030627-rgb.github.io/gridlock-/)
+
+**→ https://rt030627-rgb.github.io/gridlock-/** · Pyodide で 100% クライアント実行（画像はブラウザの外に出ません） · 初回は約 25–40MB のダウンロード · 大きい／細かいスプライトはネイティブのデスクトップアプリ（[Releases](https://github.com/rt030627-rgb/gridlock-/releases)）のほうが速いです。
 
 > **AI生成画像をAsepriteやPixeloramaでそのまま編集できる本物のドット絵（1× Indexed PNG・`.gpl`パレット・スプライトシート）に変換 — 完全ローカル・0トークン。**
 

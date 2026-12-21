@@ -4,10 +4,15 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Latest Release](https://img.shields.io/github/v/release/rt030627-rgb/gridlock-?label=release)](https://github.com/rt030627-rgb/gridlock-/releases/latest)
+[![Try in Browser](https://img.shields.io/badge/Try%20in%20Browser-Web%20Demo-2ea44f.svg)](https://rt030627-rgb.github.io/gridlock-/)
 [![CI](https://github.com/rt030627-rgb/gridlock-/actions/workflows/ci.yml/badge.svg)](https://github.com/rt030627-rgb/gridlock-/actions/workflows/ci.yml)
 [![Zero Copyleft](https://img.shields.io/badge/dependencies-0%20copyleft-brightgreen.svg)](#基准测试)
 [![4 Languages](https://img.shields.io/badge/i18n-EN%20%7C%20KO%20%7C%20JA%20%7C%20ZH-blue.svg)](#主要功能)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](https://www.python.org/)
+
+### ▶ [在浏览器中试用 — 无需安装的 Web 演示](https://rt030627-rgb.github.io/gridlock-/)
+
+**→ https://rt030627-rgb.github.io/gridlock-/** · 通过 Pyodide 100% 在客户端运行（图片不会离开浏览器）· 首次加载下载约 25–40MB · 较大或较密的精灵在原生桌面应用（[Releases](https://github.com/rt030627-rgb/gridlock-/releases)）中更快。
 
 > **在导入 Aseprite 或 Pixelorama 之前，把 AI 生成图直接转成可逐像素编辑的真正像素画（1× 索引 PNG、`.gpl` 调色板、精灵表）— 纯本地运行、零 Token。**
 
