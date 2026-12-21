@@ -12,3 +12,6 @@ contact_links:
   - name: 🔒 Report a security vulnerability
     url: https://github.com/rt030627-rgb/gridlock-/security/advisories/new
     about: Please report security issues privately, not as a public issue.
+  - name: 💬 Discussions (Q&A & Show and Tell)
+    url: https://github.com/rt030627-rgb/gridlock-/discussions
+    about: Ask questions, share pixel art made with GridLock, or discuss ideas.
