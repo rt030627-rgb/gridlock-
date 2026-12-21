@@ -2,15 +2,37 @@
 
 [English](README.md) | [한국어](README.ko.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md)
 
-[![CI](https://github.com/rt030627-rgb/gridlock-/actions/workflows/ci.yml/badge.svg)](https://github.com/rt030627-rgb/gridlock-/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Latest Release](https://img.shields.io/github/v/release/rt030627-rgb/gridlock-?label=release)](https://github.com/rt030627-rgb/gridlock-/releases/latest)
+[![CI](https://github.com/rt030627-rgb/gridlock-/actions/workflows/ci.yml/badge.svg)](https://github.com/rt030627-rgb/gridlock-/actions/workflows/ci.yml)
+[![Zero Copyleft](https://img.shields.io/badge/dependencies-0%20copyleft-brightgreen.svg)](#benchmarks)
+[![4 Languages](https://img.shields.io/badge/i18n-EN%20%7C%20KO%20%7C%20JA%20%7C%20ZH-blue.svg)](#main-features)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](https://www.python.org/)
 
-**Zero-token deterministic pixel-art normalizer & local studio.** Recover a clean pixel grid from a blurry, upscaled, or JPEG-crushed image, clean the topology, drop the background, and export game-ready Indexed PNGs, `.gpl` palettes, and Aseprite JSON — entirely offline, with no AI model in the loop.
+> **Turn AI-generated images into real, editable pixel art before you open Aseprite or Pixelorama — 1× Indexed PNG, `.gpl` palette, and sprite sheets, 100% local & 0-token.**
+
+![GridLock Studio — live split view](docs/assets/01_studio_split.png)
+
+**GridLock Studio — live split view.** The high-res red dragon source on the left; the `64×36` 16-colour pixel result on the right — AI original vs 16-colour dot art, compared side by side in real time.
+
+![Pixelorama — 1× Indexed PNG opened](docs/assets/02_pixelorama_full.png)
+
+**Pixelorama, opened straight from the export.** The `1×` Indexed PNG (`672×378`) on a transparent checkerboard — every pixel intact, ready to draw on.
+
+![Pixelorama — 4358% zoom, 1 px grid](docs/assets/03_pixelorama_zoom.png)
+
+**Zoomed to 4358%.** A crisp 1 px grid: the head, eye, neck scales and wing claws stay sharp; the pencil edits one cell at a time.
+
+<details>
+<summary>More screenshots</summary>
 
 ![GridLock Studio — cat Before/After split](docs/assets/studio-cat-split.png)
 
 ![GridLock Studio — chibi Before/After split](docs/assets/studio-chibi-split.png)
+
+![GridLock Studio — empty](docs/assets/studio-empty.png)
+
+</details>
 
 ## Quick Start
 
@@ -65,11 +87,19 @@ with the release notes.
 ### Stage A — deterministic pixel normalization (0 tokens)
 
 - **A0 background key → A1 grid recovery → A2 cell sampling → A3 palette → A4 topology → A5 sel-out**, with byte-identical reproducibility.
+- **A2 minority features · A3 weighted merge** — a high-contrast minority inside a cell (1×1 eyes, highlights) is kept as the cell representative, and palette merging uses each cluster's accumulated weight so small but real colours survive.
 - **Snap — automatic grid recovery** — FFT sub-bin parabolic interpolation finds fractional pitches (e.g. 1024/48 = 21.333); integer-boundary DP with an MDL cell penalty picks the grid; high-contrast orphans (1×1 eyes, cheeks, highlights) are protected by an OKLab ΔE guard; solid-colour and checkerboard keys plus a 1px JPEG ringing-ring stripper leave a transparent index 0.
 - **Pixelize — direct high-resolution path** — skips the heavy Snap search entirely for large illustrations. The long edge is `min(target_size, long edge)` and the short edge keeps the source aspect ratio (16:9 → 64×36, never squashed to a square), with pitch ≥ 1.0 guaranteed. A Snap search that exceeds its 6-second budget on images larger than 1024 px stops with a dedicated message and a one-click **Pixelize** retry.
 - **Manual grid override** — `gridlock snap --pitch K|KX,KY` or `--grid WxH` (and the studio's manual W×H / pitch form) skips the candidate search and runs only the phase scan; an `ambiguous` banner appears when the grid is uncertain. Studio `Auto` returns to the automatic grid and syncs the inputs.
 - **Protection mask** — paint protected cells in the studio so the topology cleanup leaves them untouched.
 - **Game-ready exports** — Indexed PNG (`IHDR` colour type 3 + `tRNS`, mode `P`, index 0 transparent), GIMP/Aseprite `.gpl`, Aseprite JSON, or a `.zip` bundle of all three. Studio export offers 1× / 4× / 8× nearest upscaling (the default 1× is the exact Indexed PNG).
+
+### Background & editing tools
+
+- **A0 HITL hints (4 kinds)** — corner watermark, double background, floor reflection and enclosed background holes (flat background pockets trapped inside the outline, 0.2–15% of the foreground) are detected and offered as suggestions. Nothing is auto-removed: apply, ignore (remembered per frame) or undo.
+- **Remove background toggle** — `bg_remove: auto | off`, stored per frame and part of the cache key; `off` keeps the image fully opaque.
+- **Background eraser (magic wand)** — one click erases the 4-connected region around the clicked pixel (OKLab ΔE ≤ 0.08) into the same undo stack; a single Undo restores it.
+- **Click a result dot → highlight its palette swatch** — with Mask and Background eraser off, a pure click (≤ 4 px) on the After side samples that 1× pixel instantly and highlights the matching swatch (`#0` for transparent), with `Selected: #7 · #8A2B1F` under the palette.
 
 ### Stage B — multi-frame sheets
 
@@ -82,21 +112,53 @@ with the release notes.
 - **Studio in 4 languages (EN / KO / JA / ZH)** — header language selector, applied instantly without reload and saved; auto-detected from `navigator.language` on first visit.
 - **Clipboard round-trip** — `Ctrl+C` copies the result PNG (Indexed, at the selected scale); `Ctrl+V` pastes an image straight into the studio (adds a frame in a multi-frame sheet).
 - **`gridlock batch` CLI** — folder batch: streams one image at a time, preserves relative sub-paths with `--recursive`, skips existing outputs unless `--overwrite`, supports `--palette-lock` / `--palette-file` and `--scale 1|4|8`, and writes a JSON report.
-- **Local-only desktop studio** — a 3-pane vanilla-JS studio served on `127.0.0.1` with a one-time `#token=` session exchange, `If-Match` revisions and an Origin allow-list.
+- **Local-only desktop studio** — a 3-pane vanilla-JS studio served on `127.0.0.1` with a one-time `#token` fragment exchanged for a session cookie, `If-Match` revisions and an Origin allow-list.
 - **No copyleft dependencies** — only Pillow and numpy in the core closure (MIT/BSD/Apache only); `check_licenses.py` audits the full closure.
+
+## Importing into game tools
+
+- **Aseprite** — `File → Open` the `1×` Indexed PNG, then `Palette → Load Palette` the `.gpl`. For a sheet, use the `Sheet ZIP` (`sheet.png` + `sheet.json` + `palette.gpl`) and import it as an Aseprite sheet.
+- **Pixelorama (free, open source)** — Drag the `1×` PNG and the `.gpl` straight into the window. For a sheet, pick `Spritesheet (new project)` and choose `sheet.png`.
+- **Godot / Unity** — Import the `1×` Indexed PNG with a Nearest filter (filter = Point, mipmaps off); read `sheet.json` for the frame rectangles and build the animation from the sheet.
+
+## Troubleshooting
+
+<details>
+<summary>Windows — the app is blocked at first launch</summary>
+
+A downloaded zip inherits the Mark-of-the-Web. Tick **Unblock** in the ZIP's Properties (or run `Unblock-File .\GridLock-v*.zip`) before extracting. If the app still shows "Windows protected your PC" → **More info** → **Run anyway**. If `Python.Runtime.dll` is still blocked after unzip, run `Get-ChildItem -Path "<extracted folder>" -Recurse | Unblock-File` in PowerShell.
+</details>
+
+<details>
+<summary>macOS — Gatekeeper says the app cannot be opened</summary>
+
+The build is ad-hoc signed only (no notarization). On macOS 15 (Sequoia)+: try to open once → *System Settings › Privacy & Security* → **Open Anyway** → confirm. On macOS 14 and earlier: right-click the app → **Open** → **Open**. Or `xattr -dr com.apple.quarantine /Applications/GridLock.app`.
+</details>
+
+<details>
+<summary>A large image opened in Pixelize — how do I force Snap?</summary>
+
+Images with a long edge above 1024 px open in the fast Pixelize path. Click **Retry with Snap** in the banner to run the full grid search (6 s budget), or enter a manual `W×H` / pitch.
+</details>
+
+<details>
+<summary>An export came out with the wrong name or the Korean filename broke</summary>
+
+Since v0.5.7 export headers use RFC 5987 (`filename` ASCII fallback + UTF-8 `filename*`) and ZIP members carry the UTF-8 flag, so Korean/CJK filenames round-trip on Windows. Please open an issue if a name still breaks.
+</details>
 
 ## Benchmarks
 
 | Metric | Result |
 | :--- | :--- |
 | Gate A1 (clean nearest) | **100%** |
-| Gate A2 (`grid_exact`, 16 corruption categories mean) | **88.3%** (0.8828; ≥ 80% pass) |
+| Gate A2 (`grid_exact`, 16 corruption categories mean) | **88.3%** (0.8828) · aligned **81.1%** (0.8109) |
 | 16 MP peak memory | **137.5 MB** (< 150 MB; VmHWM delta 78 MB) |
 | 16 MP elapsed | **12.9 s** |
 | phase_preview p95 | **29.43 ms** (budget 50 ms) |
 | Stage A 1024 px | **942.2 ms** (budget 2000 ms) |
-| Golden digests | **168 cases, 0 diff** |
-| Tests | **301 passed** (296 at v0.5.7 + 5 new in v0.5.8; run: 301 passed, 0 skipped with playwright installed) |
+| Golden digests | **168 cases (0 diff)** |
+| Tests | **301 passed** (0 skipped, 0 failed; `python3 -m pytest tests -q`) |
 | Dependency licence audit | **0 copyleft** |
 | Packaged app smoke test | `--smoke-test` (static → exchange → Stage A → PNG export) |
 
@@ -167,5 +229,7 @@ GitHub's `macos-15` (Apple Silicon) runner as a best-effort job.
 - **Done:** M0 baseline · M1 Stage A (Gate A1 100%, Gate A2 87.5%) · M2 local server security + perf budget · M3 Stage B + exporter · Desktop Studio (A-17) · v0.1.5 studio stabilization · v0.2.0 standalone `.exe` / `.app` packaging + automated release pipeline (A-19) · v0.2.5 A1/A0 vectorization, conditional noise denoise, studio stress test · v0.3.0 manual grid override, folder batch CLI, multi-frame sheet studio + atomic palette lock, Gate A3 observation harness · v0.3.5 hole-audit hardening · v0.4.0 six real-use bug fixes · v0.4.1 frame isolation + cooperative cancel · v0.4.2 preview cache · preemptive cancel · A4 acceleration · v0.4.5 Pixelize aspect ratio · unified high-res toast · Studio i18n · v0.5.0 A1 grid detection ablation · v0.5.5 A3 cluster-weight merge · A2 minority-feature preservation · A0 HITL background hints · v0.5.6 bit-identical speed-up · high-res auto-Pixelize · v0.5.7 CJK filenames · background toggle · background eraser · enclosed-hole hint · v0.5.8 dot-click palette highlight.
 - **Not adopted (v0.3.0 Stretch):** second-derivative boundary signal — improved `bilinear` (0.5→0.75 at w2=0.2) but regressed `bicubic` (0.375→0.25), so it was rejected per the "no category regression" rule (calibration split only).
 - **Planned:** ComfyUI custom node.
+
+Full milestone history (v0.1.0 → v0.5.8): [`CHANGELOG.md`](CHANGELOG.md).
 
 *Want updates? Star or sponsor the project.*

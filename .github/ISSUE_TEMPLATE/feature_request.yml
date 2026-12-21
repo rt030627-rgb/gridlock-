@@ -1,26 +1,46 @@
-name: Feature request
+name: 💡 Feature Request
 description: Suggest a new capability or an improvement
+title: "[Feature] "
 labels: ["enhancement"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Tell us what workflow you are trying to finish — the workflow problem matters more than a specific implementation.
+  - type: dropdown
+    id: tool
+    attributes:
+      label: Which tool / engine do you use with GridLock?
+      description: Pick the one closest to your workflow.
+      options:
+        - Aseprite
+        - Pixelorama
+        - Godot
+        - Unity
+        - GameMaker
+        - RPG Maker
+        - 기타 (other)
+    validations:
+      required: true
   - type: textarea
     id: problem
     attributes:
-      label: What problem does this solve?
-      description: Describe the use case or the friction you hit.
+      label: Workflow problem
+      description: What are you trying to do, and where does GridLock get in your way?
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
-      label: Proposed solution
-      description: What would you like GridLock to do?
+      label: What would you like GridLock to do?
+      description: A feature, an option, an export format, a CLI flag…
     validations:
       required: true
   - type: textarea
     id: alternatives
     attributes:
-      label: Alternatives considered
-      description: Other tools, workarounds or designs you have in mind.
+      label: Alternatives / workarounds you tried
+      description: Other tools, manual steps, or scripts you use today.
   - type: textarea
     id: extra
     attributes:

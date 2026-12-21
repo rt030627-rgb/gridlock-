@@ -2,15 +2,37 @@
 
 [English](README.md) | [한국어](README.ko.md) | [日本語](README.ja.md) | **简体中文**
 
-[![CI](https://github.com/rt030627-rgb/gridlock-/actions/workflows/ci.yml/badge.svg)](https://github.com/rt030627-rgb/gridlock-/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Latest Release](https://img.shields.io/github/v/release/rt030627-rgb/gridlock-?label=release)](https://github.com/rt030627-rgb/gridlock-/releases/latest)
+[![CI](https://github.com/rt030627-rgb/gridlock-/actions/workflows/ci.yml/badge.svg)](https://github.com/rt030627-rgb/gridlock-/actions/workflows/ci.yml)
+[![Zero Copyleft](https://img.shields.io/badge/dependencies-0%20copyleft-brightgreen.svg)](#基准测试)
+[![4 Languages](https://img.shields.io/badge/i18n-EN%20%7C%20KO%20%7C%20JA%20%7C%20ZH-blue.svg)](#主要功能)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](https://www.python.org/)
 
-**零令牌的确定性像素画归一化工具 + 本地工作台。** 从模糊、放大或 JPEG 压缩的图片中恢复干净的像素网格，整理拓扑结构，去掉背景，导出可直接用于游戏的 Indexed PNG、`.gpl` 调色板和 Aseprite JSON —— 全程离线，不使用任何 AI 模型。
+> **在导入 Aseprite 或 Pixelorama 之前，把 AI 生成图直接转成可逐像素编辑的真正像素画（1× 索引 PNG、`.gpl` 调色板、精灵表）— 纯本地运行、零 Token。**
 
-![GridLock 工作台 — 猫 Before/After Split](docs/assets/studio-cat-split.png)
+![GridLock Studio — live split view](docs/assets/01_studio_split.png)
 
-![GridLock 工作台 — Q版角色 Before/After Split](docs/assets/studio-chibi-split.png)
+**GridLock Studio 分屏视图。** 左侧是黑色背景的高分辨率红龙原图，右侧是 `64×36` 16 色像素结果 — AI 原图与 16 色像素实时并排对比。
+
+![Pixelorama — 1× Indexed PNG opened](docs/assets/02_pixelorama_full.png)
+
+**在 Pixelorama 中直接打开。** 透明棋盘格上的 `672×378` `1×` 索引 PNG — 按 1× 原样打开，一个像素都不糊。
+
+![Pixelorama — 4358% zoom, 1 px grid](docs/assets/03_pixelorama_zoom.png)
+
+**放大到 4358% 的特写。** 头部、眼睛、颈部鳞片、翼爪都保持 1px 锐利网格，用铅笔可逐格编辑。
+
+<details>
+<summary>更多截图</summary>
+
+![GridLock Studio — cat Before/After split](docs/assets/studio-cat-split.png)
+
+![GridLock Studio — chibi Before/After split](docs/assets/studio-chibi-split.png)
+
+![GridLock Studio — empty](docs/assets/studio-empty.png)
+
+</details>
 
 ## 快速开始
 
@@ -54,11 +76,19 @@ gridlock snap input.jpg -o output.png   # 零令牌 CLI
 ### Stage A — 确定性像素归一化（零令牌）
 
 - **A0 背景键 → A1 网格恢复 → A2 单元格采样 → A3 调色板 → A4 拓扑整理 → A5 sel-out**，可逐字节复现。
+- **A2 少数特征 · A3 加权合并** — 单元格内高对比度的少数像素（1×1 眼睛、高光）保留为单元代表色；调色板合并使用聚类的累计权重，小而真实的颜色得以保留。
 - **Snap — 自动网格恢复** — FFT 亚 bin 抛物线插值找到小数 pitch（如 1024/48 = 21.333）；带 MDL 单元格惩罚的整数边界 DP 选出网格；高对比度 orphan（1×1 眼睛、腮红、高光）由 OKLab ΔE 保护保留。纯色、棋盘格背景键与 1px JPEG 振铃带去除，使 index 0 透明。
 - **Pixelize — 高分辨率直达路径** — 对大插画完全跳过繁重的 Snap 搜索。长边取 `min(target_size, 原始长边)`，短边保持原始宽高比（16:9 → 64×36，不会被压成正方形），并保证 pitch ≥ 1.0。对于超过 1024px 的图片，若 Snap 搜索超出 6 秒预算，会显示专门提示与一键 **Pixelize** 重试按钮。
 - **手动网格输入** — `gridlock snap --pitch K|KX,KY` 或 `--grid WxH`（含工作台的 W×H / pitch 输入表单）跳过候选搜索，只执行相位扫描；网格不确定时显示 `ambiguous` 横幅。工作台的 `自动恢复` 返回自动网格并同步输入框。
 - **保护蒙版** — 在工作台涂抹要保护的单元格，拓扑整理（clean_topology）不会改动这些单元格。
 - **游戏用导出** — Indexed PNG（`IHDR` 颜色类型 3 + `tRNS`，mode `P`，index 0 透明）、GIMP/Aseprite `.gpl`、Aseprite JSON，或三者打包的 `.zip`。工作台导出支持 1× / 4× / 8× 放大（NEAREST）；默认 1× 即原样 Indexed PNG。
+
+### 背景 & 编辑工具
+
+- **A0 HITL 提示 4 种** — 角落水印、双层背景、地面倒影、封闭背景孔洞（轮廓内被围住的纯色背景，占前景 0.2%〜15%）只做检测并以建议呈现。不会自动删除：可应用、忽略（按帧记忆）或撤销。
+- **移除背景开关** — `bg_remove: auto | off` 按帧保存并进入缓存键；`off` 时整幅图像保持不透明。
+- **背景橡皮（魔法棒）** — 点击位置的 4 连通区域（OKLab ΔE ≤ 0.08）进入同一撤销栈，一次撤销即可还原。
+- **点击结果像素 → 高亮调色板色块** — 保护蒙版与背景橡皮关闭时，纯点击（位移 ≤ 4px）After 侧像素，立即读取该 1× 像素并强调对应色块（`alpha=0` 为 `#0`），调色板下方显示 `已选: #7 · #8A2B1F`。
 
 ### Stage B — 多帧图集
 
@@ -71,21 +101,53 @@ gridlock snap input.jpg -o output.png   # 零令牌 CLI
 - **工作台 4 种语言（EN / KO / JA / ZH）** — 顶栏语言选择器即时切换（无需刷新）并保存；首次访问依据 `navigator.language` 自动判断。
 - **剪贴板往返** — `Ctrl+C` 复制结果 PNG（Indexed，所选倍率）；`Ctrl+V` 将图片直接粘贴到工作台（多帧图集中添加为帧）。
 - **`gridlock batch` CLI** — 文件夹批量：逐张流式处理，`--recursive` 保留相对子路径，默认跳过已有输出（`--overwrite` 覆盖），支持 `--palette-lock` / `--palette-file`、`--scale 1|4|8`，并输出 JSON 报告。
-- **仅本地桌面工作台** — 仅监听 `127.0.0.1` 的三栏原生 JS 工作台，一次性 `#token=` 会话交换、`If-Match` 修订、Origin 白名单。
+- **仅本地桌面工作台** — 仅监听 `127.0.0.1` 的三栏原生 JS 工作台，一次性 `#token` 片段会话交换、`If-Match` 修订、Origin 白名单。
 - **零 copyleft 依赖** — 核心依赖只有 Pillow 与 numpy（仅 MIT/BSD/Apache），`check_licenses.py` 审计完整依赖闭包。
+
+## 游戏工具导入指南
+
+- **Aseprite** — 用 `File → Open` 打开 `1×` 索引 PNG，用 `Palette → Load Palette` 载入 `.gpl`。精灵表用 `Sheet ZIP`（`sheet.png` + `sheet.json` + `palette.gpl`）作为 Aseprite 表导入。
+- **Pixelorama（免费开源）** — 把 `1×` PNG 和 `.gpl` 直接拖入窗口。精灵表用 `Spritesheet (new project)` 选择 `sheet.png`。
+- **Godot / Unity** — 以 Nearest 过滤（Point，关闭 mipmap）导入 `1×` 索引 PNG，用 `sheet.json` 的帧矩形构建动画。
+
+## 常见问题
+
+<details>
+<summary>Windows — 首次启动时被阻止</summary>
+
+下载的 zip 带有 Mark-of-the-Web。请在 ZIP 属性中勾选 **解除锁定**（或运行 `Unblock-File .\GridLock-v*.zip`）后再解压。首次运行若出现“Windows 已保护你的电脑”→ **更多信息** → **仍要运行**。解压后若 `Python.Runtime.dll` 仍被阻止，请在 PowerShell 中运行 `Get-ChildItem -Path "<解压目录>" -Recurse | Unblock-File`。
+</details>
+
+<details>
+<summary>macOS — Gatekeeper 无法打开应用</summary>
+
+仅做 ad-hoc 签名（无公证）。macOS 15（Sequoia）及以上：尝试打开一次 → *系统设置 › 隐私与安全性* → **仍要打开** → 确认密码。macOS 14 及更早：右键点击应用 → **打开** → **打开**。或运行 `xattr -dr com.apple.quarantine /Applications/GridLock.app`。
+</details>
+
+<details>
+<summary>大图以 Pixelize 打开 — 如何强制 Snap</summary>
+
+长边超过 1024px 的图片会走快速的 Pixelize 路径。点击横幅中的 **用 Snap 重试** 可执行完整网格搜索（6 秒预算），或手动输入 `W×H` / pitch。
+</details>
+
+<details>
+<summary>导出文件名乱码或韩文文件名问题</summary>
+
+自 v0.5.7 起下载头使用 RFC 5987（`filename` ASCII 回退 + UTF-8 `filename*`），ZIP 成员带 UTF-8 标志（0x800），Windows 上韩文/CJK 文件名也可正常往返。若仍乱码请提 Issue。
+</details>
 
 ## 基准测试
 
 | 指标 | 结果 |
 | :--- | :--- |
 | Gate A1 (clean nearest) | **100%** |
-| Gate A2（`grid_exact`，16 类退化平均） | **88.3%**（0.8828，≥ 80% 通过） |
+| Gate A2（`grid_exact`，16 类退化平均） | **88.3%** (0.8828) · aligned **81.1%** (0.8109) |
 | 16MP 峰值内存 | **137.5 MB**（< 150 MB，VmHWM 增量 78 MB） |
 | 16MP 耗时 | **12.9 s** |
 | phase_preview p95 | **29.43 ms**（预算 50 ms） |
 | Stage A 1024px | **942.2 ms**（预算 2000 ms） |
-| 黄金摘要 | **168 例，0 diff** |
-| 测试 | **301 passed**（v0.5.7 的 296 项 ＋ v0.5.8 新增 5 项；安装 playwright 时 301 passed 0 skipped） |
+| 黄金摘要 | **168 cases (0 diff)** |
+| 测试 | **301 passed**（0 skipped, 0 failed; `python3 -m pytest tests -q`） |
 | 依赖许可证审计 | **0 copyleft** |
 | 打包应用冒烟测试 | `--smoke-test`（静态 → 会话交换 → Stage A → PNG 导出） |
 
@@ -153,5 +215,7 @@ dist/GridLock/GridLock --smoke-test smoke.json    # 无头检查
 - **已完成：** M0 基线 · M1 Stage A（Gate A1 100%，Gate A2 87.5%）· M2 本地服务器安全 + 性能预算 · M3 Stage B + 导出器 · Desktop Studio (A-17) · v0.1.5 工作台稳定化 · v0.2.0 独立 `.exe` / `.app` 打包 + 自动发布管线 (A-19) · v0.2.5 A1/A0 向量化、条件式噪声去除、工作台压力测试 · v0.3.0 手动网格输入、文件夹批量 CLI、多帧图集工作台 + 原子调色板锁定、Gate A3 观测工具 · v0.3.5 全面审计加固 · v0.4.0 6 项实机缺陷修复 · v0.4.1 帧隔离 + 协作式取消 · v0.4.2 预览缓存 · 抢占取消 · A4 加速 · v0.4.5 Pixelize 宽高比 · 高分辨率提示统一 · 工作台 i18n · v0.5.0 A1 网格检测 ablation · v0.5.5 A3 簇权值合并 · A2 少数特征保留 · A0 HITL 背景建议 · v0.5.6 比特一致提速 · 高分辨率自动 Pixelize · v0.5.7 CJK 文件名 · 背景移除开关 · 背景橡皮 · 封闭孔洞提示 · v0.5.8 点击像素高亮调色板。
 - **未采用（v0.3.0 Stretch）：** 二阶导数边界辅助信号 — `bilinear` 从 0.5 升至 0.75，但 `bicubic` 从 0.375 降至 0.25，依“其他类别不得下降”规则被否决（仅用于校准集的实验）。
 - **计划：** ComfyUI 自定义节点。
+
+完整里程碑（v0.1.0 → v0.5.8）：[`CHANGELOG.md`](CHANGELOG.md)。
 
 *觉得不错就点 Star 或 sponsor 支持一下吧。*

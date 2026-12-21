@@ -53,7 +53,7 @@ case 단위 유형은 그 case의 실패 축 중 가장 우선순위가 높은 �
 
 - `gridlock.pipeline.recover_grid`를 **몽키패치한 계측 사본**으로 후보 풀, coarse 상위 순위, 4항 점수(`t1~t4`), 정밀 재채점 순위를 덤프했다. 엔진 파일은 수정하지 않았다.
 - 셋: calibration 원본 20개 × 16개 손상 카테고리 = **320 케이스** (원본 크기 16·32·48·64·128px 각 4개).
-- 재현 스크립트·원자료 JSON: `~/workspace/v050_step0_diag/` (repo 밖 사본, VM 교체로 `/tmp`가 사라져도 남음).
+- 재현 스크립트·원자료 JSON은 로컬 작업 폴더에만 두었습니다(repo 미포함).
 
 ---
 
@@ -395,13 +395,10 @@ case 단위 유형은 그 case의 실패 축 중 가장 우선순위가 높은 �
 ## 부록 B. 재현
 
 ```
-~/workspace/v050_step0_diag/
-  diag_grid_recover.py · diag2.py · diag3.py   # recover_grid 계측 몽키패치 사본
-  run_diag.py · run_big_diag.py · run_big_fails.py · run_src.py · run_pairs.py
-  a0_probe.py · a2_probe.py · a2b.py · a3_probe.py · pix_eye.py · comp_stats.py
-  cases.json · final.json · strict_fails.json · all_rows.json · bigfail_class.json
-  term_decomp.json · big_b_terms.json · src.json · a0_probe.json
+<로컬 작업 폴더 — repo 미포함: diag_grid_recover.py, diag2.py, diag3.py, run_diag.py, run_big_diag.py,
+ run_big_fails.py, run_src.py, run_pairs.py, a0_probe.py, a2_probe.py, a2b.py, a3_probe.py, pix_eye.py, comp_stats.py,
+ cases.json, final.json, strict_fails.json, all_rows.json, bigfail_class.json, term_decomp.json, big_b_terms.json, src.json, a0_probe.json>
 ```
-- 실행: `cd ~/workspace/v050_step0_diag && python3 run_diag.py` (엔진 경로는 `~/workspace/gridlock`).
-- **엔진 코드 무수정**: `git -C ~/workspace/gridlock status --short` 비어 있음, HEAD `0e7b657 (v0.4.5)`.
+- 실행: 로컬 작업 폴더에서 `python3 run_diag.py` (엔진은 이 저장소).
+- **엔진 코드 무수정**: 측정 시점 `git status --short` 비어 있음, HEAD `0e7b657 (v0.4.5)`.
 - 계측 시 `split=evaluation` 데이터셋은 호출하지 않았다. `build_originals()`에서 `split=='calibration'`만 필터.

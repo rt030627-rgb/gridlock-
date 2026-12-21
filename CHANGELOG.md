@@ -1,0 +1,197 @@
+# Changelog
+
+All notable changes to GridLock, from the user's point of view. The full engineering
+details (spec amendments `A-NN`, measurements, gate numbers) live in
+[`SPEC_AMENDMENTS.md`](SPEC_AMENDMENTS.md) and `reports/`.
+
+Versioning is `v0.MINOR.PATCH` with no unstable 1.0 yet; the core Stage A path has been
+byte-stable since v0.1.0 and every release keeps the golden corpus at 0 diff.
+
+---
+
+## [v0.5.8] — 2026-12-21
+
+**Click a result dot → highlight its palette swatch.**
+
+- With `Protection mask` and `Background eraser` off, a pure click (pointer moves ≤ 4 px) on
+  a result dot in the **After** side of Split, **After** or **Grid** view reads that 1× pixel
+  from an offscreen canvas instantly (no server round-trip).
+- Transparent cell → `#0` (Transparent) swatch; otherwise the exact RGB match (nearest colour
+  as fallback) gets the `.picked` outline and scrolls into view. The line under the palette
+  reads `Selected: #7 · #8A2B1F` / `Selected: #0 · Transparent` (4 languages, 165 keys).
+- Drags/pans, the split handle, the Before side and the Before view are ignored; Esc, a new
+  upload, a frame switch and palette undo/redo clear the pick. Clicking the highlighted swatch
+  still opens the colour picker.
+- No engine change: golden 168 cases 0 diff, Gate A1 8/8, Gate A2 0.8828 / aligned 0.8109.
+- Tests 296 → **301 passed** (5 new, `tests/test_v058.py`).
+
+## [v0.5.7] — 2026-12-21
+
+**CJK filenames on Windows · Background toggle · Background eraser · Enclosed-hole hint.**
+
+- Korean/Chinese/Japanese filenames no longer break on Windows `cp949`: every export sends
+  RFC 5987 `Content-Disposition` (`filename` ASCII fallback + `filename*=UTF-8''…`), ZIP
+  members carry the UTF-8 flag, exports keep the source file stem, and CLI/batch stdout is
+  reconfigured to UTF-8 with `errors="replace"`.
+- `Remove background` toggle (`bg_remove: auto | off`) per frame, part of the cache key; `off`
+  keeps the whole image opaque.
+- `Background eraser` (magic wand, `POST /api/projects/{pid}/frames/{fid}/a0-wand`): click a
+  pixel to erase its 4-connected region (OKLab ΔE ≤ 0.08) into the same undo stack — one Undo
+  restores it.
+- Fourth A0 HITL suggestion `enclosed_bg_holes`: flat background trapped inside an outline
+  (0.2–15% of the foreground) is detected only; apply / ignore (remembered per frame) / undo.
+- Text parity 163 keys × 4 languages; golden 168 0 diff.
+
+## [v0.5.6] — 2026-12-20
+
+**Extreme speed without changing a single bit · High-res auto-Pixelize.**
+
+- Stage A bottlenecks removed with **bit-identical output**: A0 solid-background flood fill
+  rewritten as span fills (1344×756: 11.0 s → 0.22 s), A4 same-colour components via row-runs
+  + vectorised union-find and in-place double-pixel trials (448×252: 19.4 s → 1.9 s), A3
+  k-means distances by dot product, A2 leader clustering on a flat sorted array.
+- Uploads with a long edge over 1024 px open in **Pixelize** immediately with the current
+  slider size (default 64) and a banner offering **Retry with Snap** (the old 6 s budget
+  path) or Dismiss. ≤ 1024 px uploads are unchanged.
+- Golden 168 cases 0 diff (semantic digests unchanged), Gate A1 8/8, Gate A2 unchanged.
+
+## [v0.5.5] — 2026-12-19
+
+**A3 weight fix · A2 minority features · A0 HITL hints.**
+
+- `complete_linkage_merge` now receives each cluster's own accumulated weight, and
+  `build_ramp` keeps only palette slots an observed cell colour actually maps to (golden
+  palette 1077 → 941 colours).
+- A2 implements `minority_ratio` / `minority_delta_e` (spec §5.2): a high-contrast minority
+  inside a cell (1×1 eyes, highlights) is kept as the cell representative.
+- A0 gains three detect-only HITL hints — corner watermark, double background, floor
+  reflection. Nothing is auto-removed; Studio offers Apply / Ignore with a per-frame Undo.
+- Gate A1 8/8, Gate A2 `grid_exact` 0.8828 (aligned 0.7395 → 0.8109).
+
+## [v0.5.0] — 2026-12-18
+
+**A1 grid-detection ablation.**
+
+- Step 1: `term2` 0/0 guard (uniform foreground → neutral 0.5) + coarse sample rows 32 → 64.
+- Step 4: `term4` complexity penalty `T4_SCALE = 0.9` (recovers 2 calibration cases, no
+  regressions).
+- Steps 2 and 3 (coarse top3 → top5, fractional candidate gate) were measured on the
+  calibration split and rolled back.
+- Gate A2 `grid_exact` 0.875 → 0.8828; golden 168 → 2 changed.
+
+## [v0.4.5] — 2026-12-18
+
+**Pixelize aspect ratio · unified high-res toast · Studio i18n.**
+
+- Pixelize keeps the source aspect ratio (16:9 → 64×36, square inputs bit-identical).
+- `E_HIGH_RES_SNAP` shows the same dedicated toast and one-click Pixelize button for the
+  first upload and `+ Add frame`.
+- Studio in **EN · KO · JA · ZH**: header language selector (instant, saved, auto-detected),
+  139 keys with placeholders; 4-language READMEs.
+
+## [v0.4.2] — 2026-12-18
+
+**Preview speed · UX fixes.**
+
+- Per-frame A0 + A1 stage cache keyed by `source_hash` + `mask_version`; a new preview
+  preempts only the same frame's running preview.
+- A4 topology vectorised (256 px sprite 1460 → ~295 ms, golden 0 diff).
+- High-res toast with one-click Pixelize retry; `Auto` syncs the grid inputs; added or
+  switched frames carry candidate cards, `bg` and timings.
+
+## [v0.4.1] — 2026-12-17
+
+**Hotfix: frame isolation · cooperative cancel.**
+
+- Preview / palette / mask / export read and write the requested `frame_id`'s state
+  (per-frame state, undo/redo, manual grid, mode).
+- Cooperative cancel (`POST /api/jobs/{id}/cancel`, checked across A0–A4 and inside the A1
+  search loops, re-checked inside the commit lock).
+- Snap high-res (`max(w, h) > 1024`) A1 time budget 6 s; ≤ 1024 px stays bit-identical.
+
+## [v0.4.0] — 2026-12-17
+
+**Six real-use bug fixes.**
+
+- Filmstrip frame switch swaps canvas / candidates / source with a sequence guard.
+- Top-level `%` step loading overlay with cancel; Pixelize-direct upload (`mode=pixelize`)
+  with a >1024 px hint; `target_size > source` clamp.
+- Manual W×H ↔ pitch switch pre-fills current values and accepts decimals.
+- `Ctrl+V` shows the overlay immediately (adds a frame in multi-frame sheets); `Ctrl+C`
+  copies the result PNG.
+
+## [v0.3.5] — 2026-12-16
+
+**Hole audit · hardening.**
+
+- Input bounds (CLI `--pitch/--grid`, studio manual grid); `batch` never re-discovers its own
+  output, skips symlinks, sanitises Windows reserved names and case-collision `~2` suffixes.
+- Server: concurrent lock job `409`, cancel re-checked inside the commit lock, frame-id
+  validation, strict `scale`, 64 MB ZIP cap.
+- Studio UI: editing locked during a lock job; active-frame delete reloads frame 0;
+  banner refresh; `lockBusy` gates preview/upload/select/delete/add/export.
+
+## [v0.3.0] — 2026-12-16
+
+**Manual grid input · folder batch CLI · multi-frame sheets · Gate A3 harness.**
+
+- Manual grid: `gridlock snap --pitch K|KX,KY` or `--grid WxH` and the studio W×H / pitch
+  form skip the candidate search and run only the phase scan.
+- `gridlock batch`: folder batch with `--recursive`, skip/overwrite, `--palette-lock`,
+  `--scale 1|4|8` and a JSON report.
+- Multi-frame filmstrip, atomic palette lock across frames, Aseprite-compatible `Sheet ZIP`.
+- `scripts/eval_real.py` Gate A3 observation harness (`split=real`, observation only).
+  The 2nd-derivative boundary experiment was rejected (bicubic / scale_odd regressions).
+
+## [v0.2.5] — 2026-12-15
+
+**A1/A0 vectorization · conditional noise denoise · studio stress test.**
+
+- A0 conditional 3×3 median improves `gaussian_noise` and `salt_pepper` to 87.5% / 100%.
+- Packaged-app smoke test (`--smoke-test`); studio stress test.
+
+## [v0.2.0] — 2026-12-15
+
+**Standalone `.exe` / `.app` packaging + automated release pipeline (A-19).**
+
+- PyInstaller bundle (`packaging/gridlock.spec`) with a WebView2 / pywebview window.
+- Tagging `v*` runs CI: version check → tests → licence audit → Windows/macOS builds →
+  built-app smoke test → GitHub Release with zips and `SHA256SUMS.txt`.
+
+## [v0.1.5] — 2026-12-14
+
+**Studio stabilization.**
+
+- Protection mask, preview concurrency, step loading overlay, `_MEIPASS` resource paths,
+  legacy cleanup.
+
+## [v0.1.0] — 2026-12-13
+
+**First tagged release: Stage A + CLI + local studio (M0–M3).**
+
+- A0 background key → A1 grid recovery → A2 cell sampling → A3 palette → A4 topology →
+  A5 sel-out, byte-identical and deterministic (SplitMix64), no AI model.
+- Snap (FFT sub-bin fractional pitch, MDL integer-boundary DP, OKLab ΔE orphan guard) and
+  Pixelize (high-resolution direct path).
+- Indexed PNG (`mode=P`, `tRNS`, index 0 transparent), `.gpl` palette, Aseprite JSON, ZIP.
+- Local FastAPI studio on `127.0.0.1` (one-time `#token` exchange, `If-Match`, Origin
+  allow-list, static allow-list).
+- Baseline: Gate A1 100%, Gate A2 `grid_exact` 83.6% (16 categories), 16 MP memory 137.4 MB.
+
+---
+
+[v0.5.8]: https://github.com/rt030627-rgb/gridlock-/releases/tag/v0.5.8
+[v0.5.7]: https://github.com/rt030627-rgb/gridlock-/releases/tag/v0.5.7
+[v0.5.6]: https://github.com/rt030627-rgb/gridlock-/releases/tag/v0.5.6
+[v0.5.5]: https://github.com/rt030627-rgb/gridlock-/releases/tag/v0.5.5
+[v0.5.0]: https://github.com/rt030627-rgb/gridlock-/releases/tag/v0.5.0
+[v0.4.5]: https://github.com/rt030627-rgb/gridlock-/releases/tag/v0.4.5
+[v0.4.2]: https://github.com/rt030627-rgb/gridlock-/releases/tag/v0.4.2
+[v0.4.1]: https://github.com/rt030627-rgb/gridlock-/releases/tag/v0.4.1
+[v0.4.0]: https://github.com/rt030627-rgb/gridlock-/releases/tag/v0.4.0
+[v0.3.5]: https://github.com/rt030627-rgb/gridlock-/releases/tag/v0.3.5
+[v0.3.0]: https://github.com/rt030627-rgb/gridlock-/releases/tag/v0.3.0
+[v0.2.5]: https://github.com/rt030627-rgb/gridlock-/releases/tag/v0.2.5
+[v0.2.0]: https://github.com/rt030627-rgb/gridlock-/releases/tag/v0.2.0
+[v0.1.5]: https://github.com/rt030627-rgb/gridlock-/releases/tag/v0.1.5
+[v0.1.0]: https://github.com/rt030627-rgb/gridlock-/releases/tag/v0.1.0

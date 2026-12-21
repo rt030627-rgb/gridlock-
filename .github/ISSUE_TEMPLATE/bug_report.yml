@@ -1,47 +1,82 @@
-name: Bug report
-description: Report a problem with grid recovery, background keying, export or the studio
+name: 🐛 Bug Report
+description: Something broke, crashed, or produced the wrong result
+title: "[Bug] "
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time to report a bug. The more we know about the input image, the faster we can reproduce it.
-  - type: textarea
-    id: what-happened
+        Thanks for reporting a bug. The more we know about your environment and the input image, the faster we can reproduce it.
+
+        Please attach the original input image (or a cropped sample) if you can share it.
+  - type: dropdown
+    id: os
     attributes:
-      label: What happened?
-      description: What did you expect, and what did you get instead?
-      placeholder: "Expected 38×26 grid, got 37×25 with ambiguous=true..."
+      label: Operating system
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - Other
     validations:
       required: true
-  - type: textarea
-    id: input-image
-    attributes:
-      label: Input image characteristics
-      description: Size, format (PNG/JPEG/WebP), background (solid/checker/alpha), upscale factor, corruption (blur, JPEG, noise…). Attach a sample if you can share it.
-      placeholder: "547×365 JPEG, white solid background, ~15× nearest upscale, q90"
-  - type: textarea
-    id: command
-    attributes:
-      label: Command / mode
-      description: The exact CLI command or studio setting used.
-      placeholder: "gridlock snap input.jpg -o out.png --palette-size 8 --outline none"
-      render: shell
-    validations:
-      required: true
-  - type: input
-    id: exit-code
-    attributes:
-      label: Exit code
-      placeholder: "0 / 2 / 3 / 4 / 5"
-  - type: textarea
-    id: report-json
-    attributes:
-      label: Diagnostic report JSON
-      description: Paste the `--report` JSON output (or the studio info panel values).
-      render: json
   - type: input
     id: version
     attributes:
-      label: GridLock version / commit
-      placeholder: "v0.1.0 (commit ...)"
+      label: GridLock version
+      description: The version shown in the title bar, `gridlock --version`, or the release tag.
+      placeholder: "v0.5.8"
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      options:
+        - Snap
+        - Pixelize
+        - CLI batch
+        - Other / not sure
+    validations:
+      required: true
+  - type: input
+    id: image
+    attributes:
+      label: Image size and format
+      description: Width × height, file type, and how it was produced (AI output, screenshot, upscaled sprite, JPEG quality…).
+      placeholder: "1024×576 PNG, AI-generated illustration"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What did you do, in order? Include the exact CLI command or studio setting if relevant.
+      placeholder: |
+        1. Open the image in GridLock Studio
+        2. Set W×H to 64×36 and click 적용
+        3. ...
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected-actual
+    attributes:
+      label: Expected vs actual behaviour
+      placeholder: |
+        Expected: ...
+        Actual: ...
+    validations:
+      required: true
+  - type: textarea
+    id: attachments
+    attributes:
+      label: Screenshots / original image
+      description: Drag and drop screenshots of the studio, the exported PNG, or the input image here.
+      placeholder: "Attach images by dragging them into this box."
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Error messages, the `--report` JSON, logs from the app folder, …
+      render: text

@@ -2,15 +2,37 @@
 
 [English](README.md) | **한국어** | [日本語](README.ja.md) | [简体中文](README.zh-CN.md)
 
-[![CI](https://github.com/rt030627-rgb/gridlock-/actions/workflows/ci.yml/badge.svg)](https://github.com/rt030627-rgb/gridlock-/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Latest Release](https://img.shields.io/github/v/release/rt030627-rgb/gridlock-?label=release)](https://github.com/rt030627-rgb/gridlock-/releases/latest)
+[![CI](https://github.com/rt030627-rgb/gridlock-/actions/workflows/ci.yml/badge.svg)](https://github.com/rt030627-rgb/gridlock-/actions/workflows/ci.yml)
+[![Zero Copyleft](https://img.shields.io/badge/dependencies-0%20copyleft-brightgreen.svg)](#벤치마크)
+[![4 Languages](https://img.shields.io/badge/i18n-EN%20%7C%20KO%20%7C%20JA%20%7C%20ZH-blue.svg)](#주요-기능)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](https://www.python.org/)
 
-**0토큰 결정론 픽셀 아트 정규화기 + 로컬 스튜디오.** 흐릿하거나 확대된, JPEG로 뭉개진 이미지에서 깨끗한 픽셀 격자를 복원하고, 위상(topology)을 정리하고, 배경을 지워 게임에 바로 쓰는 Indexed PNG·`.gpl` 팔레트·Aseprite JSON으로 내보냅니다. AI 모델 없이 전부 오프라인에서 돌아갑니다.
+> **AI 이미지를 Aseprite·Pixelorama에 넣기 전에 바로 편집할 수 있는 진짜 도트(1× Indexed PNG · `.gpl` 팔레트 · 스프라이트 시트)로 바꿔줍니다 — 100% 로컬, 0-token.**
 
-![GridLock 스튜디오 — 고양이 Before/After Split](docs/assets/studio-cat-split.png)
+![GridLock Studio — live split view](docs/assets/01_studio_split.png)
 
-![GridLock 스튜디오 — 이터널 리턴 Before/After Split](docs/assets/studio-chibi-split.png)
+**GridLock Studio 반반 분할 화면.** 왼쪽은 검정 배경의 고해상도 레드 드래곤 원본, 오른쪽은 `64×36` 16색 도트 결과 — AI 원본과 16색 도트를 실시간으로 나란히 비교합니다.
+
+![Pixelorama — 1× Indexed PNG opened](docs/assets/02_pixelorama_full.png)
+
+**Pixelorama에 바로 불러온 화면.** 투명 체크보드 위 `672×378`의 `1×` Indexed PNG — 1× 그대로 열려 픽셀이 하나도 뭉개지지 않습니다.
+
+![Pixelorama — 4358% zoom, 1 px grid](docs/assets/03_pixelorama_zoom.png)
+
+**4358%로 확대한 클로즈업.** 머리·눈·목 비늘·날개 발톱이 1px 칼격자로 살아 있어, 연필로 한 칸씩 바로 편집할 수 있습니다.
+
+<details>
+<summary>스크린샷 더 보기</summary>
+
+![GridLock Studio — cat Before/After split](docs/assets/studio-cat-split.png)
+
+![GridLock Studio — chibi Before/After split](docs/assets/studio-chibi-split.png)
+
+![GridLock Studio — empty](docs/assets/studio-empty.png)
+
+</details>
 
 ## 빠른 시작
 
@@ -54,11 +76,19 @@ gridlock snap input.jpg -o output.png   # 0토큰 CLI
 ### Stage A — 결정론적 픽셀 정규화 (0토큰)
 
 - **A0 배경 키 → A1 격자 복원 → A2 셀 샘플링 → A3 팔레트 → A4 위상 정리 → A5 셀아웃**, 바이트 단위로 동일하게 재현됩니다.
+- **A2 소수 피처 · A3 가중치 병합** — 셀 안 고대비 소수(1×1 눈·하이라이트)를 대표색으로 보존하고, 팔레트 병합은 클러스터의 누적 가중치를 써서 작지만 실제인 색이 살아남습니다.
 - **Snap — 자동 격자 복원** — FFT 서브빈 포물선 보간으로 분수 피치(예: 1024/48 = 21.333)를 찾고, MDL 셀 페널티가 붙은 정수 경계 DP가 격자를 고르며, 고대비 orphan(1×1 눈동자·볼터치·하이라이트)은 OKLab ΔE 가드로 보존합니다. 단색·체커보드 배경 키와 1px JPEG 링잉 띠 제거로 index 0을 투명으로 만듭니다.
 - **Pixelize — 고해상도 직행 경로** — 큰 일러스트에서는 무거운 Snap 탐색을 완전히 건너뜁니다. 장변을 `min(target_size, 원본 장변)`으로 맞추고 단변은 원본 종횡비를 지키며(16:9 → 64×36, 정사각형으로 찌그러지지 않음), pitch ≥ 1.0을 보장합니다. 1024px 초과 이미지에서 Snap 탐색이 6초 예산을 넘기면 전용 안내와 원클릭 **Pixelize** 재시도 버튼이 뜹니다.
 - **격자 직접 입력** — `gridlock snap --pitch K|KX,KY` 또는 `--grid WxH`(스튜디오의 W×H / pitch 입력 폼 포함)로 후보 탐색을 건너뛰고 위상 탐색만 실행합니다. 격자가 불확실하면 `ambiguous` 배너가 뜹니다. 스튜디오 `자동 복귀`는 자동 격자로 돌아가며 입력칸을 맞춥니다.
 - **보호 마스크** — 스튜디오에서 보호할 셀을 칠하면 위상 정리(clean_topology)가 그 셀을 건드리지 않습니다.
 - **게임용 내보내기** — Indexed PNG(`IHDR` 컬러 타입 3 + `tRNS`, mode `P`, index 0 투명), GIMP/Aseprite `.gpl`, Aseprite JSON, 또는 셋을 묶은 `.zip`. 스튜디오 내보내기는 1× / 4× / 8× 확대(NEAREST)를 지원합니다(기본 1×는 Indexed PNG 그대로).
+
+### 배경 & 편집 도구
+
+- **A0 HITL 제안 4종** — 코너 워터마크, 이중 배경, 바닥 반사, 닫힌 배경 구멍(윤곽선 안에 갇힌 단색 배경, 전경의 0.2~15%)을 감지해 제안만 띄웁니다. 자동 삭제는 없고 적용/무시(프레임별 기억)/Undo를 제공합니다.
+- **배경 제거 토글** — `bg_remove: auto | off`를 프레임별로 저장하고 캐시 키에 포함합니다. `off`면 이미지 전체를 불투명으로 유지합니다.
+- **배경 지우개(매직 완드)** — 클릭한 지점 기준 4-연결 영역(OKLab ΔE ≤ 0.08)을 같은 Undo 스택에 지우고, Undo 1회로 원복합니다.
+- **결과 도트 클릭 → 팔레트 스와치 하이라이트** — 보호 마스크·배경 지우개가 꺼진 상태에서 After 쪽 도트를 순수 클릭(이동 ≤ 4px)하면 그 1× 픽셀을 즉시 읽어 해당 스와치를 강조하고(`alpha=0`은 `#0`), 팔레트 아래에 `선택: #7 · #8A2B1F`를 표시합니다.
 
 ### Stage B — 멀티 프레임 시트
 
@@ -71,21 +101,53 @@ gridlock snap input.jpg -o output.png   # 0토큰 CLI
 - **스튜디오 4개 국어 (EN / KO / JA / ZH)** — 헤더의 언어 선택기로 즉시(새로고침 없이) 바뀌고 저장되며, 첫 방문에는 `navigator.language`로 자동 감지합니다.
 - **클립보드 왕복** — `Ctrl+C`는 결과 PNG(Indexed, 선택한 배율)를 복사하고, `Ctrl+V`는 이미지를 스튜디오로 붙여넣습니다(다중 프레임 시트에서는 프레임 추가).
 - **`gridlock batch` CLI** — 폴더 배치: 한 장씩 스트리밍, `--recursive`로 상대 하위 경로 보존, 기존 출력은 기본 건너뜀(`--overwrite` 시 덮어쓰기), `--palette-lock` / `--palette-file`, `--scale 1|4|8`, JSON 리포트.
-- **로컬 전용 데스크톱 스튜디오** — `127.0.0.1`에만 열리는 3단 바닐라 JS 스튜디오. 일회용 `#token=` 세션 교환, `If-Match` 리비전, Origin 허용목록.
+- **로컬 전용 데스크톱 스튜디오** — `127.0.0.1`에만 열리는 3단 바닐라 JS 스튜디오. 일회용 `#token` 프래그먼트를 세션 쿠키로 교환, `If-Match` 리비전, Origin 허용목록.
 - **카피레프트 의존성 0개** — 코어 의존성은 Pillow·numpy뿐(MIT/BSD/Apache만), `check_licenses.py`가 전체 의존성 클로저를 감사합니다.
+
+## 게임 툴 연동 가이드
+
+- **Aseprite** — `1×` Indexed PNG를 `File → Open`으로 열고, `Palette → Load Palette`로 `.gpl`을 불러옵니다. 스프라이트 시트는 `Sheet ZIP`(`sheet.png` + `sheet.json` + `palette.gpl`)을 Aseprite 시트로 가져옵니다.
+- **Pixelorama (무료 오픈소스)** — `1×` PNG와 `.gpl`을 창에 드래그 앤 드롭하세요. 시트는 `Spritesheet (new project)`로 `sheet.png`를 불러옵니다.
+- **Godot / Unity** — `1×` Indexed PNG를 Nearest 필터(Point, 밉맵 끄기)로 임포트하고, `sheet.json`의 프레임 좌표로 애니메이션을 구성합니다.
+
+## 트러블슈팅
+
+<details>
+<summary>Windows — 첫 실행에서 앱이 차단될 때</summary>
+
+다운로드한 zip에는 Mark-of-the-Web이 붙습니다. ZIP 파일 속성에서 **차단 해제**를 체크(또는 `Unblock-File .\GridLock-v*.zip`)한 뒤 압축을 푸세요. 첫 실행 때 "Windows에서 PC를 보호했습니다"가 뜨면 **추가 정보** → **실행**. 압축을 푼 뒤 `Python.Runtime.dll`이 차단됐다면 PowerShell에서 `Get-ChildItem -Path "<압축 해제 폴더>" -Recurse | Unblock-File`을 실행하세요.
+</details>
+
+<details>
+<summary>macOS — Gatekeeper가 앱을 열지 못할 때</summary>
+
+ad-hoc 서명만 된 빌드라 공증(notarization)이 없습니다. macOS 15(Sequoia) 이상: 한 번 실행 시도 → *시스템 설정 › 개인정보 보호 및 보안* → **그래도 열기** → 암호 확인. macOS 14 이하: 앱 우클릭 → **열기** → **열기**. 또는 `xattr -dr com.apple.quarantine /Applications/GridLock.app`.
+</details>
+
+<details>
+<summary>고해상도 이미지가 Pixelize로 열렸을 때 Snap으로 강제하려면</summary>
+
+장변이 1024px을 넘는 이미지는 빠른 Pixelize 경로로 열립니다. 배너의 **Snap으로 재시도**를 누르면 전체 격자 탐색(6초 예산)을 돌리고, 수동 `W×H`·pitch를 입력해도 됩니다.
+</details>
+
+<details>
+<summary>내보낸 파일 이름이 깨지거나 한국어 파일명이 문제일 때</summary>
+
+v0.5.7부터 다운로드 헤더가 RFC 5987(`filename` ASCII 폴백 + UTF-8 `filename*`)이고 ZIP 멤버에 UTF-8 플래그(0x800)를 붙여 Windows에서도 한국어/CJK 파일명이 그대로 왕복합니다. 그래도 깨지면 이슈로 알려 주세요.
+</details>
 
 ## 벤치마크
 
 | 지표 | 결과 |
 | :--- | :--- |
 | Gate A1 (clean nearest) | **100%** |
-| Gate A2 (`grid_exact`, 손상 16개 카테고리 평균) | **88.3%** (0.8828, ≥ 80% 통과) |
+| Gate A2 (`grid_exact`, 손상 16개 카테고리 평균) | **88.3%** (0.8828) · aligned **81.1%** (0.8109) |
 | 16MP 피크 메모리 | **137.5 MB** (< 150 MB, VmHWM 증분 78 MB) |
 | 16MP 처리 시간 | **12.9 s** |
 | phase_preview p95 | **29.43 ms** (예산 50 ms) |
 | Stage A 1024px | **942.2 ms** (예산 2000 ms) |
-| 골든 다이제스트 | **168건, 0 diff** |
-| 테스트 | **301 passed** (v0.5.7의 296건 + v0.5.8 신규 5건; playwright 설치 환경 301 passed 0 skipped) |
+| 골든 다이제스트 | **168 cases (0 diff)** |
+| 테스트 | **301 passed** (0 skipped, 0 failed; `python3 -m pytest tests -q`) |
 | 의존성 라이선스 감사 | **0 copyleft** |
 | 패키지 앱 스모크 테스트 | `--smoke-test` (정적 → 세션 교환 → Stage A → PNG 내보내기) |
 
@@ -153,5 +215,7 @@ dist/GridLock/GridLock --smoke-test smoke.json    # 헤드리스 확인
 - **완료:** M0 베이스라인 · M1 Stage A (Gate A1 100%, Gate A2 87.5%) · M2 로컬 서버 보안 + 성능 예산 · M3 Stage B + 익스포터 · Desktop Studio (A-17) · v0.1.5 스튜디오 안정화 · v0.2.0 단독 `.exe` / `.app` 패키징 + 자동 릴리즈 파이프라인 (A-19) · v0.2.5 A1/A0 벡터화·조건부 노이즈 디노이즈·스튜디오 스트레스 테스트 · v0.3.0 격자 직접 입력, 폴더 배치 CLI, 다중 프레임 시트 스튜디오 + 원자적 팔레트 락, Gate A3 관측 하네스 · v0.3.5 전수 구멍 감사 하드닝 · v0.4.0 실기 버그 6건 수정 · v0.4.1 프레임 격리 + 협력적 취소 · v0.4.2 프리뷰 캐시 · 선점 취소 · A4 가속 · v0.4.5 Pixelize 종횡비 · 고해상도 토스트 통일 · 스튜디오 i18n · v0.5.0 A1 격자 탐지 ablation · v0.5.5 A3 클러스터 가중치 병합 · A2 소수 피처 보존 · A0 HITL 배경 제안 · v0.5.6 비트 동일 속도 최적화 · 고해상도 자동 Pixelize · v0.5.7 CJK 파일명 · 배경 제거 토글 · 배경 지우개 · 활 구멍 HITL · v0.5.8 도트 클릭 팔레트 하이라이트.
 - **미채택 (v0.3.0 Stretch):** 2차 도함수 경계 보조 신호 — `bilinear`는 0.5→0.75로 올랐지만 `bicubic`이 0.375→0.25로 하락해 "타 카테고리 하락 없음" 규칙에 따라 기각(캘리브레이션 전용 실험).
 - **계획:** ComfyUI 커스텀 노드.
+
+전체 마일스톤(v0.1.0 → v0.5.8): [`CHANGELOG.md`](CHANGELOG.md).
 
 *소식이 궁금하면 Star 또는 sponsor를 눌러 주세요.*

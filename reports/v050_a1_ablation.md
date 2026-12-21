@@ -187,5 +187,5 @@ term4 = -0.5 * T4_SCALE * math.log2(max(1, n) * max(1, n)) / math.log2(256.0 * 2
 5. `test_coarse_sample_rows_are_64` — coarse 표본 64행 고정.
 
 ## 원자료
-- `~/workspace/v050_ablation/` — `baseline.json`, `step1.json`, `step1c.json`(rows_max=128), `step1d.json`(rows_max=64), `step2.json`, `step3.json`, `step3b.json`, `step4.json`(T4 0.5), `step4_09.json`(최종), 골든 스냅샷·diff, `speed.py`, `measure_par.py`.
-- `~/workspace/v050_step0_diag/` — Step 0 진단 원자료.
+- `reports/calib_exp2_result.json` — calibration 전용 실험 결과(2차 도함수 경계 신호, 기각).
+- Step 0 진단 원자료는 로컬 작업 폴더에만 두었습니다(repo 미포함).

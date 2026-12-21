@@ -1,7 +1,6 @@
 # GridLock M0–M3 마일스톤 리포트
 
 기준: GridLock v0.8 (동결 SSOT) + v0.9 정정 5건. 구현 변경은 `SPEC_AMENDMENTS.md` 참조.
-작업 위치: `~/workspace/gridlock`
 
 ## M0 — 기반 코어 + 벤치마크 + 베이스라인
 

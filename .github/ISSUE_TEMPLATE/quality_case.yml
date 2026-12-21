@@ -1,0 +1,74 @@
+name: 🎨 Extraction Quality / Bad Case
+description: The grid, background or colours came out wrong — help us measure and fix it
+title: "[Quality] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        GridLock's accuracy is measured on a fixed **calibration / evaluation** split. A bad case with an image is the most useful report you can send — it becomes a fixture for the calibration set.
+
+        Please attach the original input image (and the exported PNG if you have it).
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What went wrong?
+      options:
+        - 격자 탐지 오류 (wrong grid / pitch / rows×cols)
+        - 배경 분리 오류 (background left over, or foreground erased)
+        - 색상·디테일 손실 (colours merged, small details lost)
+        - 속도 병목 (took too long / timeout)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: mode
+    attributes:
+      label: Mode and settings tried
+      description: Mode, grid size / pitch, palette size, outline, background removal toggle, etc.
+      placeholder: "Pixelize, 64×36, palette Auto, outline none, bg_remove auto"
+    validations:
+      required: true
+  - type: input
+    id: expected
+    attributes:
+      label: Expected grid / resolution
+      description: What grid (W×H or pitch) or size did you expect, and why?
+      placeholder: "Expected 64×36 (16:9), got 62×36"
+    validations:
+      required: true
+  - type: input
+    id: actual
+    attributes:
+      label: Actual result
+      placeholder: "63×35, ambiguous=true, background hole inside the wing left white"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps / settings
+      description: The exact CLI command or studio controls you used.
+      render: text
+      placeholder: "gridlock pixelize input.png -o out.png --target-size 64"
+    validations:
+      required: true
+  - type: textarea
+    id: attachments
+    attributes:
+      label: Input image and result
+      description: Drag and drop the original image and the exported PNG here.
+      placeholder: "Attach images by dragging them into this box."
+  - type: checkboxes
+    id: consent
+    attributes:
+      label: Dataset consent (optional)
+      options:
+        - label: "첨부 이미지를 GridLock의 공개 평가셋(`split=real`, 관측 전용)에 포함하는 것에 동의합니다"
+          required: false
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Report JSON, environment, version, anything that helps.
+      render: text

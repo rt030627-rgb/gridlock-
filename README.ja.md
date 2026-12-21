@@ -2,15 +2,37 @@
 
 [English](README.md) | [한국어](README.ko.md) | **日本語** | [简体中文](README.zh-CN.md)
 
-[![CI](https://github.com/rt030627-rgb/gridlock-/actions/workflows/ci.yml/badge.svg)](https://github.com/rt030627-rgb/gridlock-/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Latest Release](https://img.shields.io/github/v/release/rt030627-rgb/gridlock-?label=release)](https://github.com/rt030627-rgb/gridlock-/releases/latest)
+[![CI](https://github.com/rt030627-rgb/gridlock-/actions/workflows/ci.yml/badge.svg)](https://github.com/rt030627-rgb/gridlock-/actions/workflows/ci.yml)
+[![Zero Copyleft](https://img.shields.io/badge/dependencies-0%20copyleft-brightgreen.svg)](#ベンチマーク)
+[![4 Languages](https://img.shields.io/badge/i18n-EN%20%7C%20KO%20%7C%20JA%20%7C%20ZH-blue.svg)](#主な機能)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](https://www.python.org/)
 
-**ゼロトークンの決定論的ピクセルアート正規化ツール + ローカルスタジオ。** ぼやけた・拡大された・JPEGで潰れた画像からきれいなピクセルグリッドを復元し、トポロジーを整え、背景を消して、ゲームにそのまま使える Indexed PNG・`.gpl` パレット・Aseprite JSON として書き出します。AIモデルは使わず、すべてオフラインで動作します。
+> **AI生成画像をAsepriteやPixeloramaでそのまま編集できる本物のドット絵（1× Indexed PNG・`.gpl`パレット・スプライトシート）に変換 — 完全ローカル・0トークン。**
 
-![GridLock スタジオ — 猫 Before/After Split](docs/assets/studio-cat-split.png)
+![GridLock Studio — live split view](docs/assets/01_studio_split.png)
 
-![GridLock スタジオ — ちびキャラ Before/After Split](docs/assets/studio-chibi-split.png)
+**GridLock Studio の分割ビュー。** 左は黒背景の高解像度レッドドラゴン原画、右は `64×36` 16色のドット結果 — AI原画と16色ドットをリアルタイムに並べて比較。
+
+![Pixelorama — 1× Indexed PNG opened](docs/assets/02_pixelorama_full.png)
+
+**Pixelorama で開いたところ。** 透明チェックボード上の `672×378`、`1×` Indexed PNG — 1×のまま開き、1ドットも潰れていません。
+
+![Pixelorama — 4358% zoom, 1 px grid](docs/assets/03_pixelorama_zoom.png)
+
+**4358% 拡大のクローズアップ。** 頭・目・首の鱗・翼の爪が 1px のカリカリの格子で残り、鉛筆で1マスずつそのまま編集できます。
+
+<details>
+<summary>スクリーンショットをもっと見る</summary>
+
+![GridLock Studio — cat Before/After split](docs/assets/studio-cat-split.png)
+
+![GridLock Studio — chibi Before/After split](docs/assets/studio-chibi-split.png)
+
+![GridLock Studio — empty](docs/assets/studio-empty.png)
+
+</details>
 
 ## クイックスタート
 
@@ -54,11 +76,19 @@ gridlock snap input.jpg -o output.png   # ゼロトークン CLI
 ### Stage A — 決定論的ピクセル正規化（0トークン）
 
 - **A0 背景キー → A1 グリッド復元 → A2 セルサンプリング → A3 パレット → A4 トポロジー整理 → A5 セルアウト**、バイト単位で同一に再現できます。
+- **A2 少数派フィーチャー · A3 重み付きマージ** — セル内の高コントラスト少数派（1×1 の目・ハイライト）を代表色として保持し、パレットのマージはクラスタの累積重みを使うため、小さいが実在する色が残ります。
 - **Snap — 自動グリッド復元** — FFT サブビン放物線補間で小数ピッチ（例：1024/48 = 21.333）を見つけ、MDL セルペナルティ付きの整数境界 DP がグリッドを選び、高コントラストの orphan（1×1 の目・頬・ハイライト）は OKLab ΔE ガードで保持します。単色・チェッカーボード背景キーと 1px JPEG リンギング帯の除去により index 0 を透明にします。
 - **Pixelize — 高解像度直行ルート** — 大きなイラストでは重い Snap 探索を完全にスキップします。長辺は `min(target_size, 元の長辺)`、短辺は元の縦横比を保ち（16:9 → 64×36、正方形に潰れません）、pitch ≥ 1.0 を保証します。1024px を超える画像で Snap 探索が 6 秒の予算を超えると、専用の案内とワンクリックの **Pixelize** 再試行ボタンが表示されます。
 - **グリッド直接入力** — `gridlock snap --pitch K|KX,KY` または `--grid WxH`（スタジオの W×H / pitch 入力フォームを含む）で候補探索をスキップし、位相探索だけを実行します。グリッドが不確実なときは `ambiguous` バナーが表示されます。スタジオの `自動に戻す` は自動グリッドに戻し、入力欄を合わせます。
 - **保護マスク** — スタジオで保護したいセルを塗ると、トポロジー整理（clean_topology）がそのセルに手を触れません。
 - **ゲーム用エクスポート** — Indexed PNG（`IHDR` カラータイプ 3 + `tRNS`、mode `P`、index 0 透明）、GIMP/Aseprite `.gpl`、Aseprite JSON、または3つをまとめた `.zip`。スタジオのエクスポートは 1× / 4× / 8× 拡大（NEAREST）に対応します（既定の 1× は Indexed PNG そのまま）。
+
+### 背景 & 編集ツール
+
+- **A0 HITL ヒント 4種** — コーナー透かし・二重背景・床の反射・閉じた背景の穴（輪郭の内側に閉じ込められた単色背景、前景の 0.2〜15%）を検出し、提案として表示します。自動削除はせず、適用・無視（フレームごとに記憶）・Undo を提供します。
+- **背景を削除トグル** — `bg_remove: auto | off` をフレームごとに保存しキャッシュキーに含めます。`off` なら画像全体を不透明のまま維持します。
+- **背景消しゴム（マジックワンド）** — クリック位置の 4 連結領域（OKLab ΔE ≤ 0.08）を同じ Undo スタックに消し込みます。Undo 1 回で復元。
+- **結果ドットをクリック → パレットのスワッチをハイライト** — 保護マスク・背景消しゴムがオフのとき、After 側のドットを純粋なクリック（移動 ≤ 4px）するとその 1× ピクセルを即座に読み、対応スワッチを強調します（`alpha=0` は `#0`）。パレット下に `選択: #7 · #8A2B1F` を表示します。
 
 ### Stage B — マルチフレームシート
 
@@ -71,8 +101,40 @@ gridlock snap input.jpg -o output.png   # ゼロトークン CLI
 - **スタジオ4言語（EN / KO / JA / ZH）** — ヘッダーの言語セレクターで即時（リロードなし）に切り替わり保存されます。初回は `navigator.language` で自動判定します。
 - **クリップボード往復** — `Ctrl+C` は結果 PNG（Indexed、選択した倍率）をコピーし、`Ctrl+V` は画像をスタジオに貼り付けます（マルチフレームシートではフレーム追加）。
 - **`gridlock batch` CLI** — フォルダ一括処理：1枚ずつストリーミング、`--recursive` で相対サブパスを保持、既存の出力は既定でスキップ（`--overwrite` で上書き）、`--palette-lock` / `--palette-file`、`--scale 1|4|8`、JSON レポート。
-- **ローカル専用デスクトップスタジオ** — `127.0.0.1` でのみ公開される3ペインのバニラ JS スタジオ。使い捨て `#token=` セッション交換、`If-Match` リビジョン、Origin 許可リスト。
+- **ローカル専用デスクトップスタジオ** — `127.0.0.1` でのみ公開される3ペインのバニラ JS スタジオ。使い捨て `#token` フラグメントのセッション交換、`If-Match` リビジョン、Origin 許可リスト。
 - **コピーレフト依存ゼロ** — コア依存は Pillow・numpy のみ（MIT/BSD/Apache のみ）。`check_licenses.py` が全依存クロージャを監査します。
+
+## ゲームツール連携ガイド
+
+- **Aseprite** — `1×` Indexed PNG を `File → Open` で開き、`Palette → Load Palette` で `.gpl` を読み込みます。スプライトシートは `Sheet ZIP`（`sheet.png` + `sheet.json` + `palette.gpl`）を Aseprite シートとしてインポートします。
+- **Pixelorama（無料・オープンソース）** — `1×` PNG と `.gpl` をウィンドウにドラッグ＆ドロップ。シートは `Spritesheet (new project)` で `sheet.png` を読み込みます。
+- **Godot / Unity** — `1×` Indexed PNG を Nearest フィルター（Point・ミップマップなし）でインポートし、`sheet.json` のフレーム矩形でアニメーションを組みます。
+
+## トラブルシューティング
+
+<details>
+<summary>Windows — 初回起動でアプリがブロックされる</summary>
+
+ダウンロードした zip には Mark-of-the-Web が付きます。ZIP のプロパティで **ブロックの解除** をチェック（または `Unblock-File .\GridLock-v*.zip`）してから展開してください。初回実行で「Windows により PC が保護されました」と出たら **詳細情報** → **実行**。展開後に `Python.Runtime.dll` がブロックされていたら PowerShell で `Get-ChildItem -Path "<展開先フォルダ>" -Recurse | Unblock-File` を実行してください。
+</details>
+
+<details>
+<summary>macOS — Gatekeeper がアプリを開けない</summary>
+
+ad-hoc 署名のみで公証（notarization）はありません。macOS 15（Sequoia）以降：一度起動を試みる → *システム設定 › プライバシーとセキュリティ* → **このまま開く** → パスワードで確認。macOS 14 以前：アプリを右クリック → **開く** → **開く**。または `xattr -dr com.apple.quarantine /Applications/GridLock.app`。
+</details>
+
+<details>
+<summary>高解像度画像が Pixelize で開いた — Snap に切り替えるには</summary>
+
+長辺が 1024px を超える画像は高速な Pixelize 経路で開きます。バナーの **Snap で再試行** を押すとグリッド探索全体（6 秒予算）を実行します。手動の `W×H`・pitch 入力でも可。
+</details>
+
+<details>
+<summary>エクスポート名が崩れる・韓国語ファイル名の問題</summary>
+
+v0.5.7 からダウンロードヘッダは RFC 5987（`filename` ASCII フォールバック + UTF-8 `filename*`）、ZIP メンバーには UTF-8 フラグ（0x800）を付けるため、Windows でも韓国語・CJK ファイル名がそのまま往復します。それでも崩れる場合は Issue でお知らせください。
+</details>
 
 ## ベンチマーク
 
@@ -84,8 +146,8 @@ gridlock snap input.jpg -o output.png   # ゼロトークン CLI
 | 16MP 処理時間 | **12.9 s** |
 | phase_preview p95 | **29.43 ms**（予算 50 ms） |
 | Stage A 1024px | **942.2 ms**（予算 2000 ms） |
-| ゴールデンダイジェスト | **168件、0 diff** |
-| テスト | **301 passed**（v0.5.7 の 296 件 ＋ v0.5.8 の新規 5 件。playwright 導入環境で 301 passed 0 skipped） |
+| ゴールデンダイジェスト | **168 cases (0 diff)** |
+| テスト | **301 passed**（0 skipped, 0 failed; `python3 -m pytest tests -q`） |
 | 依存ライセンス監査 | **0 copyleft** |
 | パッケージアプリのスモークテスト | `--smoke-test`（静的 → セッション交換 → Stage A → PNG エクスポート） |
 
@@ -153,5 +215,7 @@ dist/GridLock/GridLock --smoke-test smoke.json    # ヘッドレス確認
 - **完了：** M0 ベースライン · M1 Stage A（Gate A1 100%、Gate A2 87.5%）· M2 ローカルサーバーセキュリティ + パフォーマンス予算 · M3 Stage B + エクスポーター · Desktop Studio (A-17) · v0.1.5 スタジオ安定化 · v0.2.0 単体 `.exe` / `.app` パッケージング + 自動リリースパイプライン (A-19) · v0.2.5 A1/A0 ベクトル化・条件付きノイズ除去・スタジオストレステスト · v0.3.0 グリッド直接入力、フォルダ一括 CLI、マルチフレームシートスタジオ + 原子的パレットロック、Gate A3 観測ハーネス · v0.3.5 総点検ハードニング · v0.4.0 実機バグ6件修正 · v0.4.1 フレーム分離 + 協調的キャンセル · v0.4.2 プレビューキャッシュ · 先取りキャンセル · A4 加速 · v0.4.5 Pixelize 縦横比 · 高解像度トースト統一 · スタジオ i18n · v0.5.0 A1 グリッド検出 ablation · v0.5.5 A3 クラスター重みマージ · A2 少数特徴の保持 · A0 HITL 背景ヒント · v0.5.6 ビット同一の高速化 · 高解像度自動 Pixelize · v0.5.7 CJK ファイル名 · 背景除去トグル · 背景消しゴム · 囲われた穴のヒント · v0.5.8 ドットクリックでパレットハイライト.
 - **不採用（v0.3.0 Stretch）：** 2次微分境界補助信号 — `bilinear` は 0.5→0.75 に上がったが `bicubic` が 0.375→0.25 に下がったため「他カテゴリの低下なし」の規則により却下（キャリブレーション専用の実験）。
 - **予定：** ComfyUI カスタムノード。
+
+全マイルストーン（v0.1.0 → v0.5.8）：[`CHANGELOG.md`](CHANGELOG.md)。
 
 *気になったら Star か sponsor を押してください。*

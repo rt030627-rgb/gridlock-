@@ -1,0 +1,14 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 📖 Installation & troubleshooting (README)
+    url: https://github.com/rt030627-rgb/gridlock-#troubleshooting
+    about: Standalone app setup, Windows Unblock-File, macOS Gatekeeper, and common questions.
+  - name: 🎮 Importing into game tools
+    url: https://github.com/rt030627-rgb/gridlock-#importing-into-game-tools
+    about: Aseprite, Pixelorama (free), Godot and Unity import steps for 1× Indexed PNG, .gpl and Sheet ZIP.
+  - name: 📝 Changelog & documentation
+    url: https://github.com/rt030627-rgb/gridlock-/blob/main/CHANGELOG.md
+    about: Every milestone from v0.1.0 to v0.5.8, plus links to the README in 4 languages.
+  - name: 🔒 Report a security vulnerability
+    url: https://github.com/rt030627-rgb/gridlock-/security/advisories/new
+    about: Please report security issues privately, not as a public issue.
