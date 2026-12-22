@@ -71,6 +71,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="isolated mode: min gap to the main subject in full-res px")
     ap.add_argument("--remove-shadows", action="store_true",
                     help="opt-in: remove neutral contact/ground shadow adjacent to bg")
+    ap.add_argument("--alpha-cutoff", type=int, default=0,
+                    help="opt-in: treat pixels with alpha < N as transparent (0 = off)")
     ap.add_argument("--no-batch-palette", action="store_true",
                     help="lock_batch_palette=False (each frame its own palette)")
     ap.add_argument("--prefix", default="gridlock")
@@ -117,6 +119,7 @@ def main(argv: list[str] | None = None) -> int:
         speck_mode=args.speck_mode,
         speck_min_gap_px=args.speck_min_gap_px,
         remove_shadows=args.remove_shadows,
+        alpha_cutoff=args.alpha_cutoff,
     )
 
     saver = GridLockSaveAssets()

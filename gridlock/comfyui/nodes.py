@@ -35,7 +35,8 @@ from ..cancel import BudgetExceeded, resolve_upload_mode, snap_time_budget
 from ..filename_safety import _win_safe_component, sanitize_filename
 from ..pipeline import run_stage_a
 from ..png_io import encode_indexed_png
-from ..preprocess import (A0Result, SPECK_MODES, _detect_corner_watermark, bg_distance_map,
+from ..preprocess import (A0Result, ALPHA_TRANSPARENT, SPECK_MODES,
+                          _detect_corner_watermark, bg_distance_map,
                           remove_contact_shadows, speck_gap_hist,
                           detect_corner_watermark_scaled, dilate_corner_watermark,
                           enclosed_bg_hole_mask, remove_stray_specks,
@@ -280,6 +281,7 @@ class GridLockNormalize:
                 "speck_mode": (list(_SPECK_MODES), {"default": "isolated"}),
                 "speck_min_gap_px": ("INT", {"default": 4, "min": 1, "max": 128, "step": 1}),
                 "remove_shadows": ("BOOLEAN", {"default": False}),
+                "alpha_cutoff": ("INT", {"default": 0, "min": 0, "max": 254, "step": 1}),
             },
             "optional": {
                 "mask": ("MASK",),
@@ -297,6 +299,7 @@ class GridLockNormalize:
                   speck_mode: str = "isolated",
                   speck_min_gap_px: int = 4,
                   remove_shadows: bool = False,
+                  alpha_cutoff: int = 0,
                   mask: Any = None) -> tuple[Any, Any, dict[str, Any], str]:
         from ..server.studio import _gpl_text
 
@@ -325,6 +328,9 @@ class GridLockNormalize:
         if sgap < 1 or sgap > 128:
             raise ValueError(f"speck_min_gap_px must be 1..128, got {speck_min_gap_px!r}")
         sh_toggle = bool(remove_shadows)
+        acut = int(alpha_cutoff)
+        if acut < 0 or acut > 254:
+            raise ValueError(f"alpha_cutoff must be 0..254 (0 = off), got {alpha_cutoff!r}")
         mc = int(max_colors)
         if mc < 0 or mc > MAX_COLORS_CAP:
             raise ValueError(f"max_colors must be 0..{MAX_COLORS_CAP} (0 = auto), got {mc}")
@@ -363,6 +369,24 @@ class GridLockNormalize:
             if w < 1 or h < 1:
                 raise ValueError("image frame is empty")
             m, tgt, auto_pz = _resolve_mode(mode, w, h, pz, mp)
+            ac_info: dict[str, Any] = {
+                "alpha_cutoff": acut, "applied": False,
+                "removed_pixels": 0,
+                "before_transparent_ratio": round(float((rgba[:, :, 3] < ALPHA_TRANSPARENT).mean()), 6),
+                "after_transparent_ratio": round(float((rgba[:, :, 3] < ALPHA_TRANSPARENT).mean()), 6),
+            }
+            if acut > 0:
+                a_ch = rgba[:, :, 3].astype(np.int32)
+                cut_mask = a_ch < acut
+                newly = cut_mask & (a_ch >= ALPHA_TRANSPARENT)
+                if alpha_src != "none" and newly.any():
+                    rgba = rgba.copy()
+                    rgba[cut_mask, 3] = 0
+                    ac_info.update({
+                        "applied": True,
+                        "removed_pixels": int(newly.sum()),
+                        "after_transparent_ratio": round(float(cut_mask.mean()), 6),
+                    })
             a0 = _prepare_a0(rgba, bg_remove, bg_model, bg_tol,
                              alpha_present=(alpha_src != "none"))
             wm_info: dict[str, Any] = {
@@ -510,6 +534,7 @@ class GridLockNormalize:
                 "enclosed_holes": eh_info,
                 "speck_cleanup": sp_info,
                 "shadow_cleanup": sh_info,
+                "alpha_cutoff": ac_info,
                 "transparent_ratio": round(float((idx == 0).mean()), 6),
                 "warnings": list(res.report.warnings),
             })
@@ -568,6 +593,7 @@ class GridLockNormalize:
             "enclosed_holes": _per_frame("enclosed_holes"),
             "speck_cleanup": _per_frame("speck_cleanup"),
             "shadow_cleanup": _per_frame("shadow_cleanup"),
+            "alpha_cutoff": _per_frame("alpha_cutoff"),
             "elapsed_ms": elapsed_ms,
             "frame_count": batch,
             "pad_anchor": pad_anchor,

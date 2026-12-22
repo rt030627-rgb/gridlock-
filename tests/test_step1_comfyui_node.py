@@ -465,7 +465,8 @@ def test_input_types_shape():
                         "manual_pitch", "lock_batch_palette",
                         "bg_model", "bg_tolerance", "remove_corner_watermark",
                         "remove_enclosed_holes", "remove_specks_max_px",
-                        "speck_mode", "speck_min_gap_px", "remove_shadows"]
+                        "speck_mode", "speck_min_gap_px", "remove_shadows",
+                        "alpha_cutoff"]
     assert list(it["optional"]) == ["mask"]
     assert ni["bg_model"][0] == ["corner", "gradient"] and ni["bg_model"][1]["default"] == "corner"
     assert ni["bg_tolerance"][1]["default"] == 0.06
@@ -476,6 +477,7 @@ def test_input_types_shape():
     assert ni["speck_mode"][1]["default"] == "isolated"
     assert ni["speck_min_gap_px"][1]["default"] == 4
     assert ni["remove_shadows"][1]["default"] is False
+    assert ni["alpha_cutoff"][1]["default"] == 0
     assert ni["mode"][0] == ["auto", "snap", "pixelize"]
     assert ni["bg_remove"][0] == ["auto", "off"]
     assert ni["manual_pitch"][1]["max"] == 64.0

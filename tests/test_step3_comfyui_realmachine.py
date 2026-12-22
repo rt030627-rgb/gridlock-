@@ -913,3 +913,111 @@ def test_inspect_region_cli_bbox_and_auto(tmp_path):
     rep2 = json.loads(out2)
     assert rep2["neutral_fg_pixels"] > 0
     assert len(rep2["neutral_fg_patches"]) >= 1
+
+
+# --- follow-up 5: alpha distribution in inspector, alpha_cutoff opt-in
+
+def _fixture_alpha_shadow(alpha: int = 80):
+    """Opaque red body (alpha 255) + semi-transparent ground shadow (alpha)."""
+    rng = np.random.default_rng(0)
+    w, h = 480, 270
+    rgba = np.zeros((h, w, 4), np.uint8)
+    m = Image.new("L", (w, h), 0)
+    d = ImageDraw.Draw(m)
+    d.rectangle((170, 60, 310, 190), fill=255)
+    d.rectangle((190, 190, 220, 240), fill=255)
+    d.rectangle((260, 190, 290, 240), fill=255)
+    body = np.asarray(m, dtype=bool)
+    rgb = np.zeros((h, w, 3), np.float64)
+    rgb[body] = np.array([190, 40, 36.]) + rng.normal(0, 4, (int(body.sum()), 3))
+    sh = np.zeros((h, w), bool)
+    sh[215:258, 222:258] = True
+    rgb[sh] = np.array([120, 50, 46.]) + rng.normal(0, 4, (int(sh.sum()), 3))
+    rgba[:, :, :3] = np.clip(rgb, 0, 255).astype(np.uint8)
+    rgba[:, :, 3] = 0
+    rgba[body, 3] = 255
+    rgba[sh, 3] = alpha
+    return rgba, body, sh
+
+
+def test_inspect_region_alpha_distribution_and_multi_bbox(tmp_path):
+    import subprocess
+    from PIL import Image as _Image
+
+    rgba, body, sh = _fixture_alpha_shadow(alpha=80)
+    p = tmp_path / "alpha.png"
+    _Image.fromarray(rgba, "RGBA").save(p)
+    script = Path(__file__).resolve().parents[1] / "scripts" / "inspect_region.py"
+    out = subprocess.check_output(
+        [sys.executable, str(script), str(p), "--bg-model", "gradient",
+         "--inspect-bbox", "180,70,300,180", "--inspect-bbox", "222,215,258,258"],
+        text=True)
+    rep = json.loads(out)
+    assert rep["bg_mode"] == "alpha"
+    regs = rep["regions"]
+    assert len(regs) == 2
+    body_r, sh_r = regs
+    assert body_r["alpha"]["min"] == 255 and body_r["alpha_lt_255_fg_pixels"] == 0
+    assert sh_r["alpha"]["p50"] == 80
+    assert sh_r["alpha_lt_255_fg_ratio"] == 1.0
+    assert sh_r["alpha_hist"]["64_127"] > 0 and sh_r["alpha_hist"]["255"] == 0
+    assert "saturation" in sh_r and "lum" in sh_r and "alpha_hist_fg" in sh_r
+    # auto mode reports alpha for neutral patches too
+    out2 = subprocess.check_output(
+        [sys.executable, str(script), str(p), "--bg-model", "gradient"], text=True)
+    rep2 = json.loads(out2)
+    assert "alpha_all_pixels" in rep2 and "alpha_hist_all_pixels" in rep2
+
+
+def test_alpha_cutoff_removes_semi_transparent_shadow_only():
+    rgba, body, sh = _fixture_alpha_shadow(alpha=160)
+    img = rgba[None, :, :, :].astype(np.float32) / 255.0
+    _, _, _, ij0 = _norm().normalize(img, mode="snap", manual_pitch=3.0,
+                                     bg_model="gradient")
+    d0 = json.loads(ij0)
+    assert d0["alpha_cutoff"]["alpha_cutoff"] == 0
+    assert d0["alpha_cutoff"]["applied"] is False
+    assert d0["alpha_cutoff"]["removed_pixels"] == 0
+    assert d0["alpha_source"] == "image"
+    tr0 = d0["transparent_ratio"]
+    _, _, _, ij1 = _norm().normalize(img, mode="snap", manual_pitch=3.0,
+                                     bg_model="gradient", alpha_cutoff=200)
+    d1 = json.loads(ij1)
+    ac = d1["alpha_cutoff"]
+    assert ac["applied"] is True and ac["removed_pixels"] == int(sh.sum())
+    assert ac["after_transparent_ratio"] > ac["before_transparent_ratio"]
+    assert d1["transparent_ratio"] > tr0
+    assert d1["alpha_source"] == "image"
+
+
+def test_alpha_cutoff_zero_is_bit_identical_and_body_untouched():
+    rgba, body, sh = _fixture_alpha_shadow(alpha=160)
+    img = rgba[None, :, :, :].astype(np.float32) / 255.0
+    i0, m0, _, ij0 = _norm().normalize(img, mode="snap", manual_pitch=3.0,
+                                       bg_model="gradient")
+    i1, m1, _, ij1 = _norm().normalize(img, mode="snap", manual_pitch=3.0,
+                                       bg_model="gradient", alpha_cutoff=0)
+    assert np.array_equal(np.asarray(i0), np.asarray(i1))
+    assert np.array_equal(np.asarray(m0), np.asarray(m1))
+    j0, j1 = json.loads(ij0), json.loads(ij1)
+    j0.pop("elapsed_ms"); j1.pop("elapsed_ms")
+    assert j0 == j1
+    # at cutoff 128 the opaque body keeps every pixel: alpha stays 255 in the
+    # pre-A0 image and the 1x opaque cell count over the body bbox is unchanged
+    # body cells stay opaque (mask 0) in both runs
+    m2 = np.asarray(_norm().normalize(img, mode="snap", manual_pitch=3.0,
+                                      bg_model="gradient", alpha_cutoff=200)[1])
+    m0a = np.asarray(m0)
+    # body region in 1x coords (pitch 3): x 57..103, y 20..63
+    assert np.array_equal(m0a[0, 20:63, 57:103], m2[0, 20:63, 57:103])
+
+
+def test_alpha_cutoff_validation_and_no_alpha_input():
+    rgba, body, sh = _fixture_alpha_shadow(alpha=80)
+    img_rgb = rgba[None, :, :, :3].astype(np.float32) / 255.0
+    _, _, _, ij = _norm().normalize(img_rgb, mode="snap", manual_pitch=3.0,
+                                    bg_model="gradient", alpha_cutoff=128)
+    ac = json.loads(ij)["alpha_cutoff"]
+    assert ac["alpha_cutoff"] == 128 and ac["applied"] is False
+    with pytest.raises(ValueError):
+        _norm().normalize(img_rgb, mode="snap", manual_pitch=3.0, alpha_cutoff=300)
