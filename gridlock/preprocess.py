@@ -1312,23 +1312,89 @@ SHADOW_MIN_FRAC = 0.002
 SHADOW_MAX_FRAC = 0.25
 
 
+def _alpha_bg_field(rgba: np.ndarray, max_iters: int = 24):
+    """Background colour field for ``bg_mode == "alpha"`` images.
+
+    When the background is transparency there is no solid/gradient backdrop to
+    sample from the corners — the corner patches are transparent pixels (often
+    RGB 0, which made every foreground pixel "brighter than background").
+    The cutout usually leaves the original backdrop colour in the fully
+    transparent (alpha == 0) pixels; propagate that colour outwards (nearest
+    neighbour) so a shadow next to the transparent gap is compared with the
+    real backdrop.  Returns ``(rgb_float_field | None, meta)``.
+    """
+    alpha = rgba[:, :, 3]
+    src = alpha == 0
+    if not src.any():
+        return None, {"source": "invalid", "valid": False,
+                      "reason": "no_transparent_pixels"}
+    rgb = rgba[:, :, :3].astype(np.float32)
+    med = np.median(rgb[src], axis=0)
+    if float(med.max()) < 8.0:
+        return None, {"source": "invalid", "valid": False,
+                      "reason": "transparent_rgb_zero",
+                      "transparent_median_rgb": [int(round(float(v))) for v in med]}
+    ref = rgb.copy()
+    known = src.copy()
+    h, w = known.shape
+    iters = 0
+    for it in range(max_iters):
+        if known.all():
+            break
+        acc = np.zeros_like(ref)
+        cnt = np.zeros((h, w), dtype=np.float32)
+        for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            ys = slice(max(0, dy), h + min(0, dy))
+            xs = slice(max(0, dx), w + min(0, dx))
+            ys2 = slice(max(0, -dy), h + min(0, -dy))
+            xs2 = slice(max(0, -dx), w + min(0, -dx))
+            k = known[ys2, xs2]
+            acc[ys, xs] += ref[ys2, xs2] * k[..., None]
+            cnt[ys, xs] += k
+        new = (~known) & (cnt > 0)
+        if not new.any():
+            break
+        ref[new] = acc[new] / cnt[new][..., None]
+        known |= new
+        iters = it + 1
+    if not known.all():
+        ref[~known] = med[None, :]
+    return ref, {"source": "transparent_rgb_fill", "valid": True,
+                 "transparent_median_rgb": [int(round(float(v))) for v in med],
+                 "filled_iters": iters}
+
+
+def _shadow_bg_model(rgba: np.ndarray, a0: "A0Result", bg_model: str):
+    """OKLab background reference field for shadow/hole comparisons + meta."""
+    from .color_arr import rgb8_to_oklab_arr
+
+    if a0.bg_mode == "alpha":
+        field, meta = _alpha_bg_field(rgba)
+        if field is None:
+            return None, meta
+        return rgb8_to_oklab_arr(np.clip(field + 0.5, 0, 255).astype(np.uint8)), meta
+    if bg_model == "gradient":
+        return rgb8_to_oklab_arr(_bilinear_bg_field(rgba)), {"source": "bilinear_corner",
+                                                             "valid": True}
+    from .color_space import srgb8_to_oklab
+
+    bg = ~a0.fg
+    if not bg.any():
+        return None, {"source": "invalid", "valid": False, "reason": "no_background_pixels"}
+    bg_rgb = rgba[:, :, :3][bg].mean(axis=0)
+    lab = np.array(srgb8_to_oklab((float(bg_rgb[0]), float(bg_rgb[1]),
+                                   float(bg_rgb[2]))))
+    return np.broadcast_to(lab[None, None, :], rgba.shape[:2] + (3,)), \
+        {"source": "flat_bg_mean", "valid": True}
+
+
 def _shadow_fields(rgba: np.ndarray, a0: "A0Result", bg_model: str):
     from .color_arr import rgb8_to_oklab_arr
 
     lab = rgb8_to_oklab_arr(rgba[:, :, :3])
-    if bg_model == "gradient":
-        blab = rgb8_to_oklab_arr(_bilinear_bg_field(rgba))
-    else:
-        from .color_space import srgb8_to_oklab
-
-        bg = ~a0.fg
-        if not bg.any():
-            blab = np.zeros_like(lab)
-        else:
-            bg_rgb = rgba[:, :, :3][bg].mean(axis=0)
-            blab = np.broadcast_to(
-                np.array(srgb8_to_oklab((float(bg_rgb[0]), float(bg_rgb[1]),
-                                         float(bg_rgb[2]))))[None, None, :], lab.shape)
+    blab, _meta = _shadow_bg_model(rgba, a0, bg_model)
+    if blab is None:
+        blab = np.zeros_like(lab)
     d = np.sqrt(((lab - blab) ** 2).sum(-1))
     chroma = np.hypot(lab[:, :, 1], lab[:, :, 2])
     lum_delta = lab[:, :, 0] - blab[:, :, 0]
@@ -1362,6 +1428,8 @@ def remove_contact_shadows(rgba: np.ndarray, a0: "A0Result", bg_model: str = "co
                              "candidate_components": 0,
                              "area_passed_components": 0}}
     fg = a0.fg
+    _blab, _bgmeta = _shadow_bg_model(rgba, a0, bg_model)
+    info["bg_ref"] = _bgmeta
     if not fg.any() or fg.all():
         return out, info
     d, chroma, lum_delta = _shadow_fields(rgba, a0, bg_model)

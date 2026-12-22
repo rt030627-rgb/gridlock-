@@ -143,6 +143,8 @@ def main(argv: list[str] | None = None) -> int:
     else:
         a0 = step_a0(rgba, tau_bg=args.bg_tolerance, warnings_out=warns)
     d, chroma, lum_delta = _shadow_fields(rgba, a0, args.bg_model)
+    from gridlock.preprocess import _shadow_bg_model
+    _blab, bg_ref_meta = _shadow_bg_model(rgba, a0, args.bg_model)
     lab, n = label_components(a0.fg, conn8=True)
     main_c = int(np.argmax(np.bincount(lab.reshape(-1), minlength=n + 1)[1:])) + 1
     rgb_f = rgba[:, :, :3].astype(np.float32) / 255.0
@@ -156,6 +158,7 @@ def main(argv: list[str] | None = None) -> int:
         "effective_tau": None if a0.effective_tau is None else round(float(a0.effective_tau), 4),
         "effective_tau_reason": a0.effective_tau_reason,
         "fg_pixels": int(a0.fg.sum()),
+        "bg_ref": bg_ref_meta,
         "alpha_all_pixels": _alpha_stats(rgba[:, :, 3]),
         "alpha_hist_all_pixels": _alpha_hist(rgba[:, :, 3]),
     }

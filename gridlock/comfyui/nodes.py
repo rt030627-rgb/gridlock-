@@ -421,6 +421,7 @@ class GridLockNormalize:
                 "enabled": sh_toggle, "detected": False, "removed": False,
                 "status": "disabled" if not sh_toggle else "not_detected",
                 "pixels": 0,
+                "bg_ref": None,
                 "before_transparent_ratio": round(1.0 - float(a0.fg.mean()), 6),
                 "after_transparent_ratio": None,
             }

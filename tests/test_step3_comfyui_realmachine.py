@@ -1021,3 +1021,73 @@ def test_alpha_cutoff_validation_and_no_alpha_input():
     assert ac["alpha_cutoff"] == 128 and ac["applied"] is False
     with pytest.raises(ValueError):
         _norm().normalize(img_rgb, mode="snap", manual_pitch=3.0, alpha_cutoff=300)
+
+
+# --- follow-up 6: smoke alpha path, alpha-mode background reference
+
+def test_smoke_rgba_keeps_alpha_as_mask_and_applies_cutoff(tmp_path):
+    import subprocess
+    from PIL import Image as _Image
+
+    rgba, body, sh = _fixture_alpha_shadow(alpha=160)
+    # cutout PNGs usually keep the backdrop colour under alpha 0; do the same
+    rgba2 = rgba.copy()
+    rgba2[rgba2[:, :, 3] == 0, :3] = [200, 190, 175]
+    p = tmp_path / "a.png"
+    _Image.fromarray(rgba2, "RGBA").save(p)
+    out = tmp_path / "out"
+    r = subprocess.run(
+        [sys.executable, str(Path(__file__).resolve().parents[1] / "scripts" / "smoke_comfyui_node.py"),
+         str(p), "--out", str(out), "--mode", "snap", "--manual-pitch", "3.0",
+         "--bg-model", "gradient", "--alpha-cutoff", "200"],
+        capture_output=True, text=True, timeout=180)
+    assert r.returncode == 0, r.stderr
+    s = r.stdout
+    ij = s[s.index("info_json:") + len("info_json:"):s.index("IMAGE output shape")]
+    d = json.loads(ij)
+    assert d["alpha_source"] == "mask"
+    assert d["alpha_cutoff"]["applied"] is True
+    assert d["alpha_cutoff"]["removed_pixels"] == int(sh.sum())
+
+
+def test_alpha_mode_bg_ref_from_transparent_rgb_and_darker_funnel():
+    from gridlock.preprocess import (step_a0_gradient, remove_contact_shadows,
+                                     _shadow_bg_model)
+
+    rgba, body, sh = _fixture_alpha_shadow(alpha=255)
+    # neutral grey shadow so the chroma guard passes (the default fixture is warm)
+    rgba[sh, :3] = np.array([150, 150, 152], np.uint8)
+    rgba2 = rgba.copy()
+    rgba2[rgba2[:, :, 3] == 0, :3] = [200, 190, 175]
+    a0 = step_a0_gradient(rgba2, tau_bg=0.06, adaptive=True)
+    assert a0.bg_mode == "alpha"
+    _blab, meta = _shadow_bg_model(rgba2, a0, "gradient")
+    assert meta["valid"] is True and meta["source"] == "transparent_rgb_fill"
+    _, info = remove_contact_shadows(rgba2, a0, bg_model="gradient")
+    assert info["bg_ref"]["valid"] is True
+    # with a real backdrop reference the neutral shadow is now darker than bg
+    assert info["funnel"]["neutral_pixels"] > 0
+    assert info["funnel"]["darker_pixels"] > 0
+    # transparent RGB all zero -> bg_ref invalid and reported, not silently 0
+    rgba3 = rgba.copy()
+    a03 = step_a0_gradient(rgba3, tau_bg=0.06, adaptive=True)
+    _b3, meta3 = _shadow_bg_model(rgba3, a03, "gradient")
+    assert meta3["valid"] is False and meta3["reason"] == "transparent_rgb_zero"
+    _, info3 = remove_contact_shadows(rgba3, a03, bg_model="gradient")
+    assert info3["bg_ref"]["valid"] is False
+
+
+def test_inspect_region_reports_bg_ref(tmp_path):
+    import subprocess
+    from PIL import Image as _Image
+
+    rgba, body, sh = _fixture_alpha_shadow(alpha=160)
+    rgba2 = rgba.copy()
+    rgba2[rgba2[:, :, 3] == 0, :3] = [200, 190, 175]
+    p = tmp_path / "a.png"
+    _Image.fromarray(rgba2, "RGBA").save(p)
+    out = subprocess.check_output(
+        [sys.executable, str(Path(__file__).resolve().parents[1] / "scripts" / "inspect_region.py"),
+         str(p), "--bg-model", "gradient", "--inspect-bbox", "180,70,300,180"], text=True)
+    rep = json.loads(out)
+    assert rep["bg_ref"]["valid"] is True

@@ -82,16 +82,20 @@ def main(argv: list[str] | None = None) -> int:
     from gridlock.comfyui.nodes import GridLockNormalize, GridLockSaveAssets
 
     frames = []
+    alphas = []
     for p in args.images:
         fr = _load_image_as_float(Path(p))
         if fr.shape[-1] == 4:
-            # ComfyUI IMAGE is RGB; alpha is carried in the mask input of LoadImage.
-            # For a smoke run drop straight-alpha below 13/255 to black like A0 would.
-            rgb = fr[..., :3].copy()
-            rgb[fr[..., 3] < (13.0 / 255.0)] = 0.0
-            fr = rgb
-        frames.append(fr)
+            # ComfyUI LoadImage delivers IMAGE as RGB and carries transparency
+            # in the MASK output (1 = transparent).  Mirror that here: keep the
+            # alpha channel as a mask instead of discarding it.
+            frames.append(fr[..., :3].copy())
+            alphas.append(1.0 - fr[..., 3])
+        else:
+            frames.append(fr)
+            alphas.append(None)
 
+    has_alpha = any(a is not None for a in alphas)
     if len(frames) == 1:
         batch = frames[0][None, ...]
     else:
@@ -101,6 +105,17 @@ def main(argv: list[str] | None = None) -> int:
         batch = np.zeros((len(frames), h, w, 3), dtype=np.float32)
         for i, f in enumerate(frames):
             batch[i, :f.shape[0], :f.shape[1], :] = f
+    mask_batch = None
+    if has_alpha:
+        h, w = batch.shape[1], batch.shape[2]
+        mask_batch = np.zeros((len(frames), h, w), dtype=np.float32)
+        for i, (f, a) in enumerate(zip(frames, alphas)):
+            fh, fw = f.shape[:2]
+            if a is not None:
+                mask_batch[i, :fh, :fw] = a
+            # padded area outside a smaller frame is transparent
+            mask_batch[i, fh:, :] = 1.0
+            mask_batch[i, :, fw:] = 1.0
 
     norm = GridLockNormalize()
     img, mask, bundle, info_json = norm.normalize(
@@ -120,6 +135,7 @@ def main(argv: list[str] | None = None) -> int:
         speck_min_gap_px=args.speck_min_gap_px,
         remove_shadows=args.remove_shadows,
         alpha_cutoff=args.alpha_cutoff,
+        mask=mask_batch,
     )
 
     saver = GridLockSaveAssets()
