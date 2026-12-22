@@ -11,6 +11,8 @@ Usage::
     python scripts/smoke_comfyui_node.py image1.png [image2.png ...] \
         [--out DIR] [--mode auto|snap|pixelize] [--pixelize-size 64] \
         [--max-colors 0] [--bg-remove auto|off] [--manual-pitch 0.0] \
+        [--bg-model corner|gradient] [--bg-tolerance 0.06] \
+        [--remove-corner-watermark] \
         [--no-batch-palette] [--prefix gridlock] [--sheet-zip]
 
 All images are passed as ONE multi-frame batch (B = number of files).
@@ -54,6 +56,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max-colors", type=int, default=0)
     ap.add_argument("--bg-remove", default="auto", choices=["auto", "off"])
     ap.add_argument("--manual-pitch", type=float, default=0.0)
+    ap.add_argument("--bg-model", default="corner", choices=["corner", "gradient"])
+    ap.add_argument("--bg-tolerance", type=float, default=0.06)
+    ap.add_argument("--remove-corner-watermark", action="store_true",
+                    help="opt-in: remove a detected detached corner blob from fg")
     ap.add_argument("--no-batch-palette", action="store_true",
                     help="lock_batch_palette=False (each frame its own palette)")
     ap.add_argument("--prefix", default="gridlock")
@@ -92,6 +98,9 @@ def main(argv: list[str] | None = None) -> int:
         bg_remove=args.bg_remove,
         manual_pitch=args.manual_pitch,
         lock_batch_palette=not args.no_batch_palette,
+        bg_model=args.bg_model,
+        bg_tolerance=args.bg_tolerance,
+        remove_corner_watermark=args.remove_corner_watermark,
     )
 
     saver = GridLockSaveAssets()

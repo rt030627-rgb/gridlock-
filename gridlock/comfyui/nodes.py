@@ -35,7 +35,7 @@ from ..cancel import BudgetExceeded, resolve_upload_mode, snap_time_budget
 from ..filename_safety import _win_safe_component, sanitize_filename
 from ..pipeline import run_stage_a
 from ..png_io import encode_indexed_png
-from ..preprocess import A0Result, step_a0
+from ..preprocess import A0Result, _detect_corner_watermark, step_a0, step_a0_gradient
 from ..schemas import DEFAULT_PARAMS
 from ..stage_b import pack_frames
 
@@ -52,6 +52,7 @@ CATEGORY = "GridLock"
 
 _IMAGE_MODES = ("auto", "snap", "pixelize")
 _BG_REMOVE_MODES = ("auto", "off")
+_BG_MODELS = ("corner", "gradient")
 
 
 # --- torch-optional tensor bridge -------------------------------------------
@@ -78,6 +79,28 @@ def _to_numpy_image(image: Any) -> np.ndarray:
     return arr
 
 
+def _to_numpy_mask(mask: Any) -> np.ndarray:
+    """Accept a ComfyUI MASK as ``torch.Tensor`` or ``numpy.ndarray``.
+
+    Returns ``(B, H, W)`` float32 in ``[0, 1]`` (1 = masked = transparent).
+    """
+    if mask is None:
+        raise ValueError("mask is None")
+    if hasattr(mask, "detach") and hasattr(mask, "numpy"):
+        try:
+            mask = mask.detach().cpu().numpy()
+        except Exception:  # noqa: BLE001 - not a torch tensor after all
+            pass
+    arr = np.asarray(mask, dtype=np.float32)
+    if arr.ndim == 2:
+        arr = arr[None, ...]
+    elif arr.ndim == 4 and arr.shape[-1] == 1:
+        arr = arr[..., 0]
+    if arr.ndim != 3:
+        raise ValueError(f"MASK must be (B, H, W), got shape {tuple(np.asarray(mask).shape)}")
+    return arr
+
+
 def _to_image_output(arr: np.ndarray) -> Any:
     """Return ``torch.Tensor`` when torch is importable, else ``np.ndarray``."""
     try:
@@ -87,17 +110,30 @@ def _to_image_output(arr: np.ndarray) -> Any:
     return torch.from_numpy(np.ascontiguousarray(arr))
 
 
-def _frame_to_rgba(frame: np.ndarray) -> np.ndarray:
-    """``(H, W, 3|4)`` float [0, 1] → straight-alpha RGBA uint8."""
+def _frame_to_rgba(frame: np.ndarray,
+                   mask_frame: np.ndarray | None = None) -> tuple[np.ndarray, str]:
+    """``(H, W, 3|4)`` float [0, 1] → straight-alpha RGBA uint8 + alpha source.
+
+    ``alpha_source`` is ``"image"`` when the frame already has an alpha
+    channel, ``"mask"`` when the optional MASK input supplied it
+    (``alpha = 255 × (1 − mask)``; a 4-channel frame keeps its own alpha),
+    and ``"none"`` when neither was given (opaque).
+    """
     x = np.clip(frame.astype(np.float64), 0.0, 1.0)
     rgb = (x[..., :3] * 255.0 + 0.5).astype(np.uint8)
     rgba = np.empty(rgb.shape[:2] + (4,), dtype=np.uint8)
     rgba[..., :3] = rgb
     if frame.shape[-1] == 4:
         rgba[..., 3] = (np.clip(x[..., 3], 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)
+        src = "image"
+    elif mask_frame is not None:
+        m = np.clip(mask_frame.astype(np.float64), 0.0, 1.0)
+        rgba[..., 3] = (255.0 * (1.0 - m) + 0.5).astype(np.uint8)
+        src = "mask"
     else:
         rgba[..., 3] = 255
-    return rgba
+        src = "none"
+    return rgba, src
 
 
 def _idx_to_rgb(idx: np.ndarray, palette_rgb: list[tuple[int, int, int]]) -> np.ndarray:
@@ -112,20 +148,37 @@ def _idx_to_rgb(idx: np.ndarray, palette_rgb: list[tuple[int, int, int]]) -> np.
 
 # --- A0 / mode preparation (mirrors the Studio path) ------------------------
 
-def _prepare_a0(rgba: np.ndarray, bg_remove: str) -> A0Result:
+def _prepare_a0(rgba: np.ndarray, bg_remove: str, bg_model: str = "corner",
+                bg_tolerance: float = 0.06, alpha_present: bool = False) -> A0Result:
     """A0 exactly as ``gridlock.server.studio.get_a0`` computes it (no cache).
 
     ``bg_remove="off"`` keeps every pixel opaque (``fg`` all True, ``bg_mode``
-    ``"off"``), matching the v0.5.7 Studio toggle.
+    ``"off"``), matching the v0.5.7 Studio toggle — unless the frame carries a
+    real alpha channel (``alpha_present`` and A0 found transparency), in which
+    case the alpha mask wins so transparency is never painted opaque.
+
+    ``bg_model="corner"`` (default) is the unchanged ``step_a0`` path with
+    ``tau_bg = bg_tolerance`` (default 0.06 = ``DEFAULT_PARAMS["tau_bg"]``).
+    ``bg_model="gradient"`` uses ``step_a0_gradient``: a bilinear background
+    field through the four corner patches + OKLab ΔE flood fill.
     """
     warns: list[str] = []
-    a0 = step_a0(rgba, tau_bg=DEFAULT_PARAMS["tau_bg"],
-                 alpha_threshold=DEFAULT_PARAMS["alpha_threshold"],
-                 warnings_out=warns)
+    if bg_model == "gradient":
+        a0 = step_a0_gradient(rgba, tau_bg=bg_tolerance,
+                              alpha_threshold=DEFAULT_PARAMS["alpha_threshold"],
+                              warnings_out=warns)
+    else:
+        a0 = step_a0(rgba, tau_bg=bg_tolerance,
+                     alpha_threshold=DEFAULT_PARAMS["alpha_threshold"],
+                     warnings_out=warns)
     bg_off = str(bg_remove).lower() == "off"
     h, w = rgba.shape[:2]
-    fg = np.ones((h, w), dtype=bool) if bg_off else a0.fg
-    bg_mode = "off" if bg_off else a0.bg_mode
+    if bg_off and not (alpha_present and a0.bg_mode == "alpha"):
+        fg = np.ones((h, w), dtype=bool)
+        bg_mode = "off"
+    else:
+        fg = a0.fg
+        bg_mode = a0.bg_mode
     return A0Result(rgba, fg, bg_mode, a0.bg_confidence, None, warns)
 
 
@@ -211,13 +264,22 @@ class GridLockNormalize:
                 "bg_remove": (list(_BG_REMOVE_MODES), {"default": "auto"}),
                 "manual_pitch": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 64.0, "step": 0.25}),
                 "lock_batch_palette": ("BOOLEAN", {"default": True}),
-            }
+                "bg_model": (list(_BG_MODELS), {"default": "corner"}),
+                "bg_tolerance": ("FLOAT", {"default": 0.06, "min": 0.005, "max": 0.5, "step": 0.005}),
+                "remove_corner_watermark": ("BOOLEAN", {"default": False}),
+            },
+            "optional": {
+                "mask": ("MASK",),
+            },
         }
 
     def normalize(self, image: Any, mode: str = "auto", pixelize_size: int = 64,
                   max_colors: int = 0, bg_remove: str = "auto",
                   manual_pitch: float = 0.0,
-                  lock_batch_palette: bool = True) -> tuple[Any, Any, dict[str, Any], str]:
+                  lock_batch_palette: bool = True,
+                  bg_model: str = "corner", bg_tolerance: float = 0.06,
+                  remove_corner_watermark: bool = False,
+                  mask: Any = None) -> tuple[Any, Any, dict[str, Any], str]:
         from ..server.studio import _gpl_text
 
         t0 = time.perf_counter()
@@ -227,6 +289,13 @@ class GridLockNormalize:
         bg_remove = str(bg_remove).lower()
         if bg_remove not in _BG_REMOVE_MODES:
             raise ValueError(f"bg_remove must be one of {_BG_REMOVE_MODES}, got {bg_remove!r}")
+        bg_model = str(bg_model).lower()
+        if bg_model not in _BG_MODELS:
+            raise ValueError(f"bg_model must be one of {_BG_MODELS}, got {bg_model!r}")
+        bg_tol = float(bg_tolerance)
+        if not math.isfinite(bg_tol) or bg_tol < 0.005 or bg_tol > 0.5:
+            raise ValueError(f"bg_tolerance must be 0.005..0.5, got {bg_tolerance!r}")
+        wm_toggle = bool(remove_corner_watermark)
         mc = int(max_colors)
         if mc < 0 or mc > MAX_COLORS_CAP:
             raise ValueError(f"max_colors must be 0..{MAX_COLORS_CAP} (0 = auto), got {mc}")
@@ -244,16 +313,39 @@ class GridLockNormalize:
         batch = int(frames_in.shape[0])
         if batch < 1:
             raise ValueError("image batch is empty")
+        mask_arr: np.ndarray | None = None
+        if mask is not None:
+            mask_arr = _to_numpy_mask(mask)
+            if mask_arr.shape[0] == 1 and batch > 1:
+                mask_arr = np.repeat(mask_arr, batch, axis=0)
+            if mask_arr.shape[0] != batch:
+                raise ValueError(f"mask batch {mask_arr.shape[0]} != image batch {batch}")
+            if tuple(mask_arr.shape[1:]) != tuple(frames_in.shape[1:3]):
+                raise ValueError(
+                    f"mask spatial shape {tuple(mask_arr.shape[1:])} != image "
+                    f"{tuple(frames_in.shape[1:3])}")
 
         lock_rgb: list[tuple[int, int, int]] | None = None
         frames: list[dict[str, Any]] = []
         for i in range(batch):
-            rgba = _frame_to_rgba(frames_in[i])
+            rgba, alpha_src = _frame_to_rgba(
+                frames_in[i], None if mask_arr is None else mask_arr[i])
             h, w = rgba.shape[:2]
             if w < 1 or h < 1:
                 raise ValueError("image frame is empty")
             m, tgt, auto_pz = _resolve_mode(mode, w, h, pz, mp)
-            a0 = _prepare_a0(rgba, bg_remove)
+            a0 = _prepare_a0(rgba, bg_remove, bg_model, bg_tol,
+                             alpha_present=(alpha_src != "none"))
+            wm_info: dict[str, Any] = {"removed": False}
+            if wm_toggle:
+                det = _detect_corner_watermark(a0.fg)
+                if det is not None:
+                    fg2 = a0.fg.copy()
+                    fg2[det["mask"]] = False
+                    a0 = A0Result(a0.rgba, fg2, a0.bg_mode, a0.bg_confidence,
+                                  a0.opacity, a0.warnings)
+                    wm_info = {"removed": True, "pixels": int(det["pixels"]),
+                               "bbox": list(det["bbox"]), "ratio": float(det["ratio"])}
             kwargs: dict[str, Any] = dict(
                 mode=m,
                 target_size=(tgt if m == "pixelize" else None),
@@ -298,6 +390,8 @@ class GridLockNormalize:
                 "mode_used": m,
                 "auto_pixelized": bool(auto_pz),
                 "bg_mode": str(a0.bg_mode),
+                "alpha_source": alpha_src,
+                "watermark": wm_info,
                 "transparent_ratio": round(float((idx == 0).mean()), 6),
                 "warnings": list(res.report.warnings),
             })
@@ -340,6 +434,10 @@ class GridLockNormalize:
                               else [len(f["palette_hex"]) for f in frames]),
             "max_colors_cap": MAX_COLORS_CAP,
             "transparent_ratio": _per_frame("transparent_ratio"),
+            "bg_model": bg_model,
+            "bg_tolerance": bg_tol,
+            "alpha_source": _per_frame("alpha_source"),
+            "watermark": _per_frame("watermark"),
             "elapsed_ms": elapsed_ms,
             "frame_count": batch,
             "pad_anchor": pad_anchor,

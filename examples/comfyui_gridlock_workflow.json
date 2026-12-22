@@ -39,7 +39,7 @@
         {"name": "info_json", "type": "STRING", "links": null, "slot_index": 3}
       ],
       "properties": {"Node name for S&R": "GridLockNormalize"},
-      "widgets_values": ["auto", 64, 0, "auto", 0.0, true],
+      "widgets_values": ["auto", 64, 0, "auto", 0.0, true, "corner", 0.06, false],
       "color": "#3f789e",
       "bgcolor": "#2a4f68"
     },

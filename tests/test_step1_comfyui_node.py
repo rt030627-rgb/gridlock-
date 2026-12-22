@@ -459,9 +459,15 @@ def test_nodes_return_numpy_when_torch_absent(monkeypatch):
 
 
 def test_input_types_shape():
-    ni = _norm().INPUT_TYPES()["required"]
+    it = _norm().INPUT_TYPES()
+    ni = it["required"]
     assert list(ni) == ["image", "mode", "pixelize_size", "max_colors", "bg_remove",
-                        "manual_pitch", "lock_batch_palette"]
+                        "manual_pitch", "lock_batch_palette",
+                        "bg_model", "bg_tolerance", "remove_corner_watermark"]
+    assert list(it["optional"]) == ["mask"]
+    assert ni["bg_model"][0] == ["corner", "gradient"] and ni["bg_model"][1]["default"] == "corner"
+    assert ni["bg_tolerance"][1]["default"] == 0.06
+    assert ni["remove_corner_watermark"][1]["default"] is False
     assert ni["mode"][0] == ["auto", "snap", "pixelize"]
     assert ni["bg_remove"][0] == ["auto", "off"]
     assert ni["manual_pitch"][1]["max"] == 64.0

@@ -519,6 +519,63 @@ def step_a0(rgba: np.ndarray, tau_bg: float = 0.06, alpha_threshold: int = ALPHA
     return A0Result(rgba, np.ones((h, w), dtype=bool), "needs_hitl", 0.3, None, warns)
 
 
+
+def _bilinear_bg_field(rgba: np.ndarray, patch: int = 6) -> np.ndarray:
+    """Bilinear sRGB background field from the four corner patches (uint8 RGB)."""
+    h, w = rgba.shape[:2]
+    p = max(2, min(patch, h, w))
+    c = np.array([
+        rgba[:p, :p, :3].reshape(-1, 3).mean(0),
+        rgba[:p, -p:, :3].reshape(-1, 3).mean(0),
+        rgba[-p:, :p, :3].reshape(-1, 3).mean(0),
+        rgba[-p:, -p:, :3].reshape(-1, 3).mean(0)], dtype=np.float64)
+    ys = np.linspace(0.0, 1.0, h)[:, None]
+    xs = np.linspace(0.0, 1.0, w)[None, :]
+    top = c[0][None, None, :] * (1 - xs[..., None]) + c[1][None, None, :] * xs[..., None]
+    bot = c[2][None, None, :] * (1 - xs[..., None]) + c[3][None, None, :] * xs[..., None]
+    field = top * (1 - ys[..., None]) + bot * ys[..., None]
+    return np.clip(field + 0.5, 0, 255).astype(np.uint8)
+
+
+def step_a0_gradient(rgba: np.ndarray, tau_bg: float = 0.06,
+                     alpha_threshold: int = ALPHA_TRANSPARENT,
+                     warnings_out: list[str] | None = None) -> A0Result:
+    """v2.0 ComfyUI option: background = bilinear field of the four corners.
+
+    A gradient / uneven studio backdrop is modelled as a bilinear colour field
+    through the four corner patches; pixels within OKLab ΔE ``tau_bg`` of that
+    field are passable and flood-filled from the corners (4-connected).  The
+    default ``step_a0`` path is untouched; this is only used when the ComfyUI
+    node is asked for ``bg_model="gradient"``.
+    """
+    from .color_arr import rgb8_to_oklab_arr
+
+    h, w = rgba.shape[:2]
+    warns = warnings_out if warnings_out is not None else []
+    rgba, _denoised = denoise_if_noisy(rgba)
+    a = rgba[:, :, 3].astype(np.int32)
+    transparent = a < alpha_threshold
+    if transparent.any() and (1.0 - transparent.mean()) < 0.999:
+        return A0Result(rgba, ~transparent, "alpha", 1.0, None, warns)
+    if h < 4 or w < 4:
+        return step_a0(rgba, tau_bg=tau_bg, alpha_threshold=alpha_threshold, warnings_out=warns)
+    bg = _bilinear_bg_field(rgba)
+    lab = rgb8_to_oklab_arr(rgba[:, :, :3])
+    blab = rgb8_to_oklab_arr(bg)
+    d = np.sqrt(((lab - blab) ** 2).sum(-1))
+    passable = d <= tau_bg
+    bg_mask = np.zeros((h, w), dtype=bool)
+    for seed in ((0, 0), (0, w - 1), (h - 1, 0), (h - 1, w - 1)):
+        if passable[seed]:
+            bg_mask |= _flood_fill_bool(passable, seed)
+    fg = ~bg_mask
+    frac = float(fg.mean())
+    if frac < 0.01 or frac > 0.99 or bg_mask.sum() <= 0.02 * h * w:
+        return A0Result(rgba, fg, "needs_hitl", 0.5, None, warns)
+    fg = _strip_blend_ring(rgba, fg, tau_bg)
+    return A0Result(rgba, fg, "gradient", 0.8, None, warns)
+
+
 # --- v0.5.5: A0 HITL suggestions (detect only — never auto-remove) -----------
 #
 # Three residue patterns the diagnosis (reports/v050_step0_diagnosis.md §2)
