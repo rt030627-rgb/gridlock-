@@ -76,6 +76,32 @@ gridlock snap input.jpg -o output.png   # 零令牌 CLI
 
 同一工作台在 <https://rt030627-rgb.github.io/gridlock-/> 上**完全在浏览器内**运行 — GitHub Pages + Pyodide（Python、NumPy、Pillow 编译为 WebAssembly）。图片不会离开浏览器，没有服务器也不上传。首次访问下载约 25–40MB 运行时（10–20 秒），之后从浏览器缓存加载。浏览器 WASM 比原生慢，细间距（≤ 2.5px）结果可能较慢或触及 Web 时间限制，`gridlock batch` 仅限桌面 — 要全速请用独立应用。
 
+### ComfyUI 自定义节点（手动安装）
+
+GridLock 以本仓库内的自定义节点文件夹形式附带两个 ComfyUI 节点 — **GridLock Normalize** 与
+**GridLock Save Assets**。**尚未注册到 ComfyUI Registry**，因此 ComfyUI Manager 无法搜索或自动安装；
+请在 `custom_nodes` 中 git clone 安装:
+
+```bash
+cd ComfyUI/custom_nodes
+git clone https://github.com/rt030627-rgb/gridlock-.git gridlock-
+```
+
+重启 ComfyUI 后会出现 **GridLock** 分类（`GridLock Normalize`、`GridLock Save Assets`）。依赖只有
+numpy 和 Pillow，ComfyUI 环境已自带。文件夹名保持 `gridlock-`（如上），不要改成 `gridlock`。
+
+- **示例工作流:** [`examples/comfyui_gridlock_workflow.json`](examples/comfyui_gridlock_workflow.json) —
+  LoadImage → GridLock Normalize → GridLock Save Assets（+ PreviewImage）。
+- **连接 mask:** 把 `LoadImage` 的 **MASK** 输出接到 `GridLock Normalize` 的 **mask** 输入。ComfyUI
+  通过 MASK 而不是 IMAGE 张量传递 RGBA 图像的 alpha；缺少这条连接会丢失 alpha，无法切掉半透明阴影。
+- **`alpha_cutoff`**（默认 `200`，`0` = 关闭）: 在 Stage A 之前把 `alpha < 200` 的像素视为透明，去掉烘焙在
+  RGBA 抠图中的半透明地面阴影。输出为 1× Indexed PNG（`mode=P`，`tRNS` index 0 — 1 位透明）。
+- 可选清理开关默认关闭: `remove_corner_watermark`、`remove_enclosed_holes`、`remove_shadows`、
+  `remove_specks_max_px`（`0` = 关闭）。
+- 移除文件夹并重启 ComfyUI 后，工作流只显示「缺少节点包 / 未知包」且没有安装按钮 — 重新 clone 到
+  `custom_nodes` 即可恢复。
+- 无需 ComfyUI 的检查: `python scripts/smoke_comfyui_node.py image.png --out out_dir`。
+
 ### 校验下载
 
 每个发布附带 `SHA256SUMS.txt`。用 `sha256sum -c SHA256SUMS.txt`（Linux/macOS）或在 PowerShell 中执行 `Get-FileHash .\GridLock-*.zip -Algorithm SHA256` 进行核对。
@@ -224,8 +250,8 @@ dist/GridLock/GridLock --smoke-test smoke.json    # 无头检查
 - **v0.3.5 — 全面漏洞审计 · 加固** — 输入边界（CLI `--pitch/--grid`、工作台手动网格）/ `batch` 不重复发现自身输出、符号链接安全、Windows 保留名、大小写冲突 `~2` / 服务器并发锁任务 `409`、提交前取消复查、帧 ID 校验、严格校验 `scale`、ZIP 64MB 上限 / 工作台 UI 锁定期间禁止编辑、删除后胶片条恢复、横幅刷新 / 暂存、fd、RSS 压力复测。
 - **已完成：** M0 基线 · M1 Stage A（Gate A1 100%，Gate A2 87.5%）· M2 本地服务器安全 + 性能预算 · M3 Stage B + 导出器 · Desktop Studio (A-17) · v0.1.5 工作台稳定化 · v0.2.0 独立 `.exe` / `.app` 打包 + 自动发布管线 (A-19) · v0.2.5 A1/A0 向量化、条件式噪声去除、工作台压力测试 · v0.3.0 手动网格输入、文件夹批量 CLI、多帧图集工作台 + 原子调色板锁定、Gate A3 观测工具 · v0.3.5 全面审计加固 · v0.4.0 6 项实机缺陷修复 · v0.4.1 帧隔离 + 协作式取消 · v0.4.2 预览缓存 · 抢占取消 · A4 加速 · v0.4.5 Pixelize 宽高比 · 高分辨率提示统一 · 工作台 i18n · v0.5.0 A1 网格检测 ablation · v0.5.5 A3 簇权值合并 · A2 少数特征保留 · A0 HITL 背景建议 · v0.5.6 比特一致提速 · 高分辨率自动 Pixelize · v0.5.7 CJK 文件名 · 背景移除开关 · 背景橡皮 · 封闭孔洞提示 · v0.5.8 点击像素高亮调色板 · v0.5.9 MotW 区域对话框 · 浏览器演示。
 - **未采用（v0.3.0 Stretch）：** 二阶导数边界辅助信号 — `bilinear` 从 0.5 升至 0.75，但 `bicubic` 从 0.375 降至 0.25，依“其他类别不得下降”规则被否决（仅用于校准集的实验）。
-- **计划：** ComfyUI 自定义节点。
+- **v0.6.0-preview — ComfyUI 自定义节点 · Sheet ZIP 图集调色板模式 · 比特一致的提速** — 手动安装的 ComfyUI 节点（`GridLock Normalize`、`GridLock Save Assets`；默认 `alpha_cutoff=200`，示例工作流已连接 `LoadImage.MASK → mask`）、Sheet ZIP `shared` / `per_frame` 图集调色板模式 + `gridlock sheet` CLI、比特一致的 1.9×–4.2× 桌面 / 2.1×–2.6× WASM 提速。包版本 `0.6.0rc1`。
 
-完整里程碑（v0.1.0 → v0.5.9）：[`CHANGELOG.md`](CHANGELOG.md)。
+完整里程碑（v0.1.0 → v0.6.0-preview）：[`CHANGELOG.md`](CHANGELOG.md)。
 
 *觉得不错就点 Star 或 sponsor 支持一下吧。*

@@ -90,6 +90,35 @@ browser cache. Browser WASM is slower than native: fine-pitch results (≤ 2.5 p
 a while or hit Web time limits, and `gridlock batch` is desktop-only — use the standalone
 app for full speed.
 
+### ComfyUI custom node (manual install)
+
+GridLock ships two ComfyUI nodes — **GridLock Normalize** and **GridLock Save Assets** — as a
+custom node folder inside this repository. It is **not in the ComfyUI Registry yet**, so
+ComfyUI Manager cannot search or install it; install by cloning into `custom_nodes`:
+
+```bash
+cd ComfyUI/custom_nodes
+git clone https://github.com/rt030627-rgb/gridlock-.git gridlock-
+```
+
+Restart ComfyUI and look for the **GridLock** category (`GridLock Normalize`,
+`GridLock Save Assets`). Requirements: numpy and Pillow, already present in a ComfyUI
+environment. Keep the folder name `gridlock-` (as above), not `gridlock`.
+
+- **Example workflow:** [`examples/comfyui_gridlock_workflow.json`](examples/comfyui_gridlock_workflow.json) —
+  LoadImage → GridLock Normalize → GridLock Save Assets (+ PreviewImage).
+- **Connect the mask:** wire `LoadImage`'s **MASK** output to `GridLock Normalize`'s **mask**
+  input. ComfyUI delivers an RGBA image's alpha as a MASK, not inside the IMAGE tensor; without
+  this link the alpha is lost and semi-transparent shadows cannot be cut.
+- **`alpha_cutoff`** (default `200`, `0` = off): pixels with `alpha < 200` become transparent
+  before Stage A, removing semi-transparent ground shadows baked into RGBA cutouts. The output
+  is a 1× indexed PNG (`mode=P`, `tRNS` index 0 — 1-bit transparency).
+- Optional cleanup toggles default off: `remove_corner_watermark`, `remove_enclosed_holes`,
+  `remove_shadows`, `remove_specks_max_px` (`0` = off).
+- If the folder is removed and ComfyUI restarted, a workflow shows "missing node pack / unknown
+  pack" with no install button — clone it into `custom_nodes` again to restore.
+- Headless check without ComfyUI: `python scripts/smoke_comfyui_node.py image.png --out out_dir`.
+
 ### Verifying downloads
 
 Each release attaches `SHA256SUMS.txt`. Check the archive with
@@ -244,8 +273,8 @@ GitHub's `macos-15` (Apple Silicon) runner as a best-effort job.
 - **v0.3.5 — hole audit · hardening** — input bounds (CLI `--pitch/--grid`, studio manual grid) / `batch` never re-discovers its own output, symlink-safe, Windows reserved names, case-collision `~2` suffix / server: concurrent lock job `409`, cancel re-checked inside the commit lock, frame-id validation, strict `scale`, 64 MB ZIP cap / studio UI: editing locked during a lock job, filmstrip recovers after deleting the active frame, banner refresh / staging·fd·RSS stress re-checked.
 - **Done:** M0 baseline · M1 Stage A (Gate A1 100%, Gate A2 87.5%) · M2 local server security + perf budget · M3 Stage B + exporter · Desktop Studio (A-17) · v0.1.5 studio stabilization · v0.2.0 standalone `.exe` / `.app` packaging + automated release pipeline (A-19) · v0.2.5 A1/A0 vectorization, conditional noise denoise, studio stress test · v0.3.0 manual grid override, folder batch CLI, multi-frame sheet studio + atomic palette lock, Gate A3 observation harness · v0.3.5 hole-audit hardening · v0.4.0 six real-use bug fixes · v0.4.1 frame isolation + cooperative cancel · v0.4.2 preview cache · preemptive cancel · A4 acceleration · v0.4.5 Pixelize aspect ratio · unified high-res toast · Studio i18n · v0.5.0 A1 grid detection ablation · v0.5.5 A3 cluster-weight merge · A2 minority-feature preservation · A0 HITL background hints · v0.5.6 bit-identical speed-up · high-res auto-Pixelize · v0.5.7 CJK filenames · background toggle · background eraser · enclosed-hole hint · v0.5.8 dot-click palette highlight · v0.5.9 MotW locale dialog · browser demo.
 - **Not adopted (v0.3.0 Stretch):** second-derivative boundary signal — improved `bilinear` (0.5→0.75 at w2=0.2) but regressed `bicubic` (0.375→0.25), so it was rejected per the "no category regression" rule (calibration split only).
-- **Planned:** ComfyUI custom node.
+- **v0.6.0-preview — ComfyUI custom node · Sheet ZIP atlas palette mode · bit-identical speedups** — manual-install ComfyUI nodes (`GridLock Normalize`, `GridLock Save Assets`; `alpha_cutoff=200` default, `LoadImage.MASK → mask` wired in the example workflow), Sheet ZIP `shared` / `per_frame` atlas palette mode + `gridlock sheet` CLI, and bit-identical 1.9×–4.2× desktop / 2.1×–2.6× WASM speedups. Package version `0.6.0rc1`.
 
-Full milestone history (v0.1.0 → v0.5.9): [`CHANGELOG.md`](CHANGELOG.md).
+Full milestone history (v0.1.0 → v0.6.0-preview): [`CHANGELOG.md`](CHANGELOG.md).
 
 *Want updates? Star or sponsor the project.*

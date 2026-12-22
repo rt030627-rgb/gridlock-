@@ -76,6 +76,35 @@ gridlock snap input.jpg -o output.png   # ゼロトークン CLI
 
 同じスタジオが <https://rt030627-rgb.github.io/gridlock-/> で**ブラウザ内だけ**で動きます — GitHub Pages + Pyodide（Python・NumPy・Pillow を WebAssembly で）。画像はブラウザの外に出ず、サーバーもアップロードもありません。初回は約 25–40MB のランタイムを取得し（10–20 秒）、以後はブラウザキャッシュから読み込みます。ブラウザ WASM はネイティブより遅く、細かいピッチ（≤ 2.5px）の結果は時間がかかるか Web の時間制限に達することがあります。`gridlock batch` はデスクトップ専用です — 最高速度は単体アプリを。
 
+### ComfyUI カスタムノード（手動インストール）
+
+GridLock は ComfyUI ノード 2 つ — **GridLock Normalize**、**GridLock Save Assets** — をこのリポジトリ内の
+カスタムノードフォルダとして同梱しています。**まだ ComfyUI Registry に未登録**のため ComfyUI
+Manager での検索・自動インストールはできません。`custom_nodes` に git clone してインストールします:
+
+```bash
+cd ComfyUI/custom_nodes
+git clone https://github.com/rt030627-rgb/gridlock-.git gridlock-
+```
+
+ComfyUI を再起動すると **GridLock** カテゴリ（`GridLock Normalize`、`GridLock Save Assets`）が現れます。
+必要なのは numpy と Pillow のみで、ComfyUI 環境に既に入っています。フォルダ名は `gridlock-` の
+ままにしてください（`gridlock` に変えない）。
+
+- **サンプルワークフロー:** [`examples/comfyui_gridlock_workflow.json`](examples/comfyui_gridlock_workflow.json) —
+  LoadImage → GridLock Normalize → GridLock Save Assets（+ PreviewImage）。
+- **mask の接続:** `LoadImage` の **MASK** 出力を `GridLock Normalize` の **mask** 入力につなぎます。
+  ComfyUI は RGBA 画像のアルファを IMAGE テンソルではなく MASK として渡すため、この接続がないと
+  アルファが失われ、半透明の影を切り落とせません。
+- **`alpha_cutoff`**（既定 `200`、`0` = オフ）: `alpha < 200` のピクセルを Stage A の前に透明として扱い、
+  RGBA カットアウトに焼き込まれた半透明の接地影を取り除きます。出力は 1× インデックス PNG
+  （`mode=P`、`tRNS` index 0 — 1 ビット透過）です。
+- 任意のクリーンアップトグルは既定オフ: `remove_corner_watermark`、`remove_enclosed_holes`、
+  `remove_shadows`、`remove_specks_max_px`（`0` = オフ）。
+- フォルダを外して ComfyUI を再起動すると、ワークフローに「ノードパックが不足 / 不明なパック」だけが
+  表示されインストールボタンはありません — `custom_nodes` に再クローンすれば復旧します。
+- ComfyUI なしでの確認: `python scripts/smoke_comfyui_node.py image.png --out out_dir`。
+
 ### ダウンロードの検証
 
 各リリースに `SHA256SUMS.txt` が添付されます。`sha256sum -c SHA256SUMS.txt`（Linux/macOS）または PowerShell で `Get-FileHash .\GridLock-*.zip -Algorithm SHA256` を実行して確認してください。
@@ -224,8 +253,8 @@ dist/GridLock/GridLock --smoke-test smoke.json    # ヘッドレス確認
 - **v0.3.5 — 総点検 · ハードニング** — 入力境界（CLI `--pitch/--grid`、スタジオ手動グリッド）/ `batch` が自分の出力を再探索しない・シンボリックリンク安全・Windows 予約語・大文字小文字衝突 `~2` / サーバー同時ロックジョブ `409`・コミット直前キャンセル再確認・フレーム ID 検証・`scale` 厳格検証・ZIP 64MB 上限 / スタジオ UI ロック中の編集ロック・削除後のフィルムストリップ復帰・バナー更新 / ステージング・fd・RSS ストレステスト再検証。
 - **完了：** M0 ベースライン · M1 Stage A（Gate A1 100%、Gate A2 87.5%）· M2 ローカルサーバーセキュリティ + パフォーマンス予算 · M3 Stage B + エクスポーター · Desktop Studio (A-17) · v0.1.5 スタジオ安定化 · v0.2.0 単体 `.exe` / `.app` パッケージング + 自動リリースパイプライン (A-19) · v0.2.5 A1/A0 ベクトル化・条件付きノイズ除去・スタジオストレステスト · v0.3.0 グリッド直接入力、フォルダ一括 CLI、マルチフレームシートスタジオ + 原子的パレットロック、Gate A3 観測ハーネス · v0.3.5 総点検ハードニング · v0.4.0 実機バグ6件修正 · v0.4.1 フレーム分離 + 協調的キャンセル · v0.4.2 プレビューキャッシュ · 先取りキャンセル · A4 加速 · v0.4.5 Pixelize 縦横比 · 高解像度トースト統一 · スタジオ i18n · v0.5.0 A1 グリッド検出 ablation · v0.5.5 A3 クラスター重みマージ · A2 少数特徴の保持 · A0 HITL 背景ヒント · v0.5.6 ビット同一の高速化 · 高解像度自動 Pixelize · v0.5.7 CJK ファイル名 · 背景除去トグル · 背景消しゴム · 囲われた穴のヒント · v0.5.8 ドットクリックでパレットハイライト · v0.5.9 MotW ロケールダイアログ · ブラウザデモ.
 - **不採用（v0.3.0 Stretch）：** 2次微分境界補助信号 — `bilinear` は 0.5→0.75 に上がったが `bicubic` が 0.375→0.25 に下がったため「他カテゴリの低下なし」の規則により却下（キャリブレーション専用の実験）。
-- **予定：** ComfyUI カスタムノード。
+- **v0.6.0-preview — ComfyUI カスタムノード · Sheet ZIP アトラスパレットモード · ビット同一の高速化** — 手動インストールの ComfyUI ノード（`GridLock Normalize`、`GridLock Save Assets`；`alpha_cutoff=200` 既定、サンプルワークフローに `LoadImage.MASK → mask` を配線）、Sheet ZIP の `shared` / `per_frame` アトラスパレットモード + `gridlock sheet` CLI、ビット同一の 1.9×–4.2× デスクトップ / 2.1×–2.6× WASM 高速化。パッケージ版 `0.6.0rc1`。
 
-全マイルストーン（v0.1.0 → v0.5.9）：[`CHANGELOG.md`](CHANGELOG.md)。
+全マイルストーン（v0.1.0 → v0.6.0-preview）：[`CHANGELOG.md`](CHANGELOG.md)。
 
 *気になったら Star か sponsor を押してください。*

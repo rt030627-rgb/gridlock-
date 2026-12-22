@@ -76,6 +76,35 @@ gridlock snap input.jpg -o output.png   # 0토큰 CLI
 
 같은 스튜디오가 <https://rt030627-rgb.github.io/gridlock-/> 에서 **브라우저 안에서만** 돕니다 — GitHub Pages + Pyodide(Python·NumPy·Pillow를 WebAssembly로). 이미지는 브라우저 밖으로 나가지 않으며 서버도 업로드도 없습니다. 첫 방문에 ~25–40MB 런타임을 내려받고(10–20초), 이후엔 브라우저 캐시에서 불러옵니다. 브라우저 WASM은 네이티브보다 느려서 미세 피치(≤ 2.5px) 결과는 오래 걸리거나 웹 시간 제한에 걸릴 수 있고 `gridlock batch`는 데스크톱 전용입니다 — 전체 속도는 단독 앱을 쓰세요.
 
+### ComfyUI 커스텀 노드 (수동 설치)
+
+GridLock은 ComfyUI 노드 두 개 — **GridLock Normalize**, **GridLock Save Assets** — 를 이 저장소 안의
+커스텀 노드 폴더로 함께 배포합니다. **아직 ComfyUI Registry에 등록되지 않아** ComfyUI Manager
+검색·자동 설치가 되지 않으므로, `custom_nodes`에 git clone으로 설치하세요:
+
+```bash
+cd ComfyUI/custom_nodes
+git clone https://github.com/rt030627-rgb/gridlock-.git gridlock-
+```
+
+ComfyUI를 재시작하면 **GridLock** 카테고리(`GridLock Normalize`, `GridLock Save Assets`)가 보입니다.
+필요한 것은 numpy와 Pillow뿐이며 ComfyUI 환경에 이미 들어 있습니다. 폴더 이름은 `gridlock-`
+그대로 두세요(`gridlock`으로 바꾸지 마세요).
+
+- **예제 워크플로:** [`examples/comfyui_gridlock_workflow.json`](examples/comfyui_gridlock_workflow.json) —
+  LoadImage → GridLock Normalize → GridLock Save Assets (+ PreviewImage).
+- **mask 연결:** `LoadImage`의 **MASK** 출력을 `GridLock Normalize`의 **mask** 입력에 연결하세요.
+  ComfyUI는 RGBA 이미지의 알파를 IMAGE 텐서가 아니라 MASK로 넘기므로, 이 연결이 없으면 알파가
+  사라져 반투명 그림자를 자를 수 없습니다.
+- **`alpha_cutoff`** (기본 `200`, `0` = 끄기): `alpha < 200`인 픽셀을 Stage A 전에 투명으로
+  처리해, RGBA 컷아웃에 구워진 반투명 바닥 그림자를 지웁니다. 출력은 1× Indexed PNG
+  (`mode=P`, `tRNS` index 0 — 1비트 투명)입니다.
+- 선택 정리 토글은 기본 꺼짐: `remove_corner_watermark`, `remove_enclosed_holes`,
+  `remove_shadows`, `remove_specks_max_px` (`0` = 끄기).
+- 폴더를 빼고 ComfyUI를 재시작하면 워크플로에 "누락된 노드 팩 / 알 수 없는 팩"만 뜨고 설치
+  버튼은 없습니다 — `custom_nodes`에 다시 clone하면 복구됩니다.
+- ComfyUI 없이 확인: `python scripts/smoke_comfyui_node.py image.png --out out_dir`.
+
 ### 다운로드 검증
 
 각 릴리스에 `SHA256SUMS.txt`가 첨부됩니다. `sha256sum -c SHA256SUMS.txt`(Linux/macOS) 또는 PowerShell에서 `Get-FileHash .\GridLock-*.zip -Algorithm SHA256`으로 확인하세요.
@@ -224,8 +253,8 @@ dist/GridLock/GridLock --smoke-test smoke.json    # 헤드리스 확인
 - **v0.3.5 — 전수 구멍 감사 · 하드닝** — 입력 경계(CLI `--pitch/--grid`, 스튜디오 수동 격자) / `batch` 자기 출력 재탐색 차단·심볼릭 링크 안전·Windows 예약어·대소문자 충돌 `~2` / 서버 동시 락 잡 `409`·커밋 직전 취소 재확인·프레임 ID 검증·`scale` 엄격 검증·ZIP 64MB 상한 / 스튜디오 UI 락 중 편집 잠금·삭제 후 필름스트립 회복·배너 갱신 / 스테이징·fd·RSS 스트레스 재검증.
 - **완료:** M0 베이스라인 · M1 Stage A (Gate A1 100%, Gate A2 87.5%) · M2 로컬 서버 보안 + 성능 예산 · M3 Stage B + 익스포터 · Desktop Studio (A-17) · v0.1.5 스튜디오 안정화 · v0.2.0 단독 `.exe` / `.app` 패키징 + 자동 릴리즈 파이프라인 (A-19) · v0.2.5 A1/A0 벡터화·조건부 노이즈 디노이즈·스튜디오 스트레스 테스트 · v0.3.0 격자 직접 입력, 폴더 배치 CLI, 다중 프레임 시트 스튜디오 + 원자적 팔레트 락, Gate A3 관측 하네스 · v0.3.5 전수 구멍 감사 하드닝 · v0.4.0 실기 버그 6건 수정 · v0.4.1 프레임 격리 + 협력적 취소 · v0.4.2 프리뷰 캐시 · 선점 취소 · A4 가속 · v0.4.5 Pixelize 종횡비 · 고해상도 토스트 통일 · 스튜디오 i18n · v0.5.0 A1 격자 탐지 ablation · v0.5.5 A3 클러스터 가중치 병합 · A2 소수 피처 보존 · A0 HITL 배경 제안 · v0.5.6 비트 동일 속도 최적화 · 고해상도 자동 Pixelize · v0.5.7 CJK 파일명 · 배경 제거 토글 · 배경 지우개 · 활 구멍 HITL · v0.5.8 도트 클릭 팔레트 하이라이트 · v0.5.9 MotW 로케일 대화상자 · 브라우저 데모.
 - **미채택 (v0.3.0 Stretch):** 2차 도함수 경계 보조 신호 — `bilinear`는 0.5→0.75로 올랐지만 `bicubic`이 0.375→0.25로 하락해 "타 카테고리 하락 없음" 규칙에 따라 기각(캘리브레이션 전용 실험).
-- **계획:** ComfyUI 커스텀 노드.
+- **v0.6.0-preview — ComfyUI 커스텀 노드 · Sheet ZIP 아틀라스 팔레트 모드 · 비트 동일 속도 최적화** — 수동 설치 ComfyUI 노드(`GridLock Normalize`, `GridLock Save Assets`; `alpha_cutoff=200` 기본, 예제 워크플로에 `LoadImage.MASK → mask` 연결), Sheet ZIP `shared` / `per_frame` 아틀라스 팔레트 모드 + `gridlock sheet` CLI, 비트 동일 1.9×–4.2× 데스크톱 / 2.1×–2.6× WASM 속도 향상. 패키지 버전 `0.6.0rc1`.
 
-전체 마일스톤(v0.1.0 → v0.5.9): [`CHANGELOG.md`](CHANGELOG.md).
+전체 마일스톤(v0.1.0 → v0.6.0-preview): [`CHANGELOG.md`](CHANGELOG.md).
 
 *소식이 궁금하면 Star 또는 sponsor를 눌러 주세요.*
