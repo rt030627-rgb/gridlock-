@@ -36,6 +36,7 @@ from ..filename_safety import _win_safe_component, sanitize_filename
 from ..pipeline import run_stage_a
 from ..png_io import encode_indexed_png
 from ..preprocess import (A0Result, SPECK_MODES, _detect_corner_watermark, bg_distance_map,
+                          remove_contact_shadows, speck_gap_hist,
                           detect_corner_watermark_scaled, dilate_corner_watermark,
                           enclosed_bg_hole_mask, remove_stray_specks,
                           step_a0, step_a0_gradient)
@@ -277,7 +278,8 @@ class GridLockNormalize:
                 "remove_enclosed_holes": ("BOOLEAN", {"default": False}),
                 "remove_specks_max_px": ("INT", {"default": 0, "min": 0, "max": 256, "step": 1}),
                 "speck_mode": (list(_SPECK_MODES), {"default": "isolated"}),
-                "speck_min_gap_px": ("INT", {"default": 12, "min": 1, "max": 128, "step": 1}),
+                "speck_min_gap_px": ("INT", {"default": 4, "min": 1, "max": 128, "step": 1}),
+                "remove_shadows": ("BOOLEAN", {"default": False}),
             },
             "optional": {
                 "mask": ("MASK",),
@@ -293,7 +295,8 @@ class GridLockNormalize:
                   remove_enclosed_holes: bool = False,
                   remove_specks_max_px: int = 0,
                   speck_mode: str = "isolated",
-                  speck_min_gap_px: int = 12,
+                  speck_min_gap_px: int = 4,
+                  remove_shadows: bool = False,
                   mask: Any = None) -> tuple[Any, Any, dict[str, Any], str]:
         from ..server.studio import _gpl_text
 
@@ -321,6 +324,7 @@ class GridLockNormalize:
         sgap = int(speck_min_gap_px)
         if sgap < 1 or sgap > 128:
             raise ValueError(f"speck_min_gap_px must be 1..128, got {speck_min_gap_px!r}")
+        sh_toggle = bool(remove_shadows)
         mc = int(max_colors)
         if mc < 0 or mc > MAX_COLORS_CAP:
             raise ValueError(f"max_colors must be 0..{MAX_COLORS_CAP} (0 = auto), got {mc}")
@@ -389,6 +393,23 @@ class GridLockNormalize:
                                "pixels_core": core_px,
                                "dilate_radius": wm_radius,
                                "bbox": list(det["bbox"]), "ratio": float(det["ratio"])}
+            sh_info: dict[str, Any] = {
+                "enabled": sh_toggle, "detected": False, "removed": False,
+                "status": "disabled" if not sh_toggle else "not_detected",
+                "pixels": 0,
+                "before_transparent_ratio": round(1.0 - float(a0.fg.mean()), 6),
+                "after_transparent_ratio": None,
+            }
+            if sh_toggle:
+                fg_s, sh = remove_contact_shadows(rgba, a0, bg_model=bg_model)
+                if sh["removed"]:
+                    a0 = A0Result(a0.rgba, fg_s, a0.bg_mode, a0.bg_confidence,
+                                  a0.opacity, a0.warnings,
+                                  effective_tau=a0.effective_tau,
+                                  effective_tau_reason=a0.effective_tau_reason,
+                                  tau_diag=a0.tau_diag)
+                sh_info.update(sh)
+                sh_info["after_transparent_ratio"] = round(1.0 - float(a0.fg.mean()), 6)
             eh_info: dict[str, Any] = {
                 "enabled": hole_toggle, "detected": False, "removed": False,
                 "status": "disabled" if not hole_toggle else "not_detected",
@@ -419,7 +440,10 @@ class GridLockNormalize:
                 "min_gap_px": sgap,
                 "removed_components": 0, "removed_pixels": 0,
                 "kept_high_contrast": 0, "kept_near_subject": 0,
+                "gap_hist": {"0_2": 0, "3_5": 0, "6_11": 0, "12_plus": 0},
             }
+            if speck_max > 0:
+                sp_info["gap_hist"] = speck_gap_hist(a0.fg, speck_max)
             if speck_max > 0:
                 d_bg = bg_distance_map(rgba, a0, bg_model)
                 fg4, sp = remove_stray_specks(a0.fg, d_bg, speck_max, mode=smode,
@@ -485,6 +509,7 @@ class GridLockNormalize:
                 "watermark": wm_info,
                 "enclosed_holes": eh_info,
                 "speck_cleanup": sp_info,
+                "shadow_cleanup": sh_info,
                 "transparent_ratio": round(float((idx == 0).mean()), 6),
                 "warnings": list(res.report.warnings),
             })
@@ -542,6 +567,7 @@ class GridLockNormalize:
             "watermark": _per_frame("watermark"),
             "enclosed_holes": _per_frame("enclosed_holes"),
             "speck_cleanup": _per_frame("speck_cleanup"),
+            "shadow_cleanup": _per_frame("shadow_cleanup"),
             "elapsed_ms": elapsed_ms,
             "frame_count": batch,
             "pad_anchor": pad_anchor,

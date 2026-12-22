@@ -533,10 +533,12 @@ def test_node_speck_cleanup_toggle_and_telemetry():
     img = rgba[None, :, :, :3].astype(np.float32) / 255.0
     _, _, _, ij0 = _norm().normalize(img, mode="snap", manual_pitch=3.0,
                                      bg_model="gradient")
-    assert json.loads(ij0)["speck_cleanup"] == {
-        "enabled": False, "mode": "isolated", "threshold": 0, "min_gap_px": 12,
+    sp0 = json.loads(ij0)["speck_cleanup"]
+    assert sp0 == {
+        "enabled": False, "mode": "isolated", "threshold": 0, "min_gap_px": 4,
         "removed_components": 0, "removed_pixels": 0,
-        "kept_high_contrast": 0, "kept_near_subject": 0}
+        "kept_high_contrast": 0, "kept_near_subject": 0,
+        "gap_hist": {"0_2": 0, "3_5": 0, "6_11": 0, "12_plus": 0}}
     _, _, _, ij1 = _norm().normalize(img, mode="snap", manual_pitch=3.0,
                                      bg_model="gradient", remove_specks_max_px=24,
                                      speck_mode="bg_like")
@@ -672,7 +674,7 @@ def test_isolated_speck_mode_removes_embers_far_and_keeps_near_flame():
     assert info_bg["removed_components"] == 0
     assert info_bg["kept_high_contrast"] >= 1
     # isolated: far embers go, the flame 8 px above the body stays
-    fg2, info = remove_stray_specks(a0.fg, d, 24, mode="isolated", min_gap_px=12)
+    fg2, info = remove_stray_specks(a0.fg, d, 24, mode="isolated", min_gap_px=4)
     assert info["removed_components"] >= 1
     assert int((fg2 & emb).sum()) == 0
     assert int((fg2 & near).sum()) == int((a0.fg & near).sum())  # near flame kept
@@ -686,8 +688,136 @@ def test_node_speck_mode_default_isolated_and_telemetry_fields():
     _, _, _, ij = _norm().normalize(img, mode="snap", manual_pitch=3.0,
                                     bg_model="gradient", remove_specks_max_px=24)
     sp = json.loads(ij)["speck_cleanup"]
-    assert sp["mode"] == "isolated" and sp["min_gap_px"] == 12
+    assert sp["mode"] == "isolated" and sp["min_gap_px"] == 4
     assert sp["removed_components"] >= 1
     assert sp["kept_near_subject"] >= 1
     assert {"enabled", "mode", "threshold", "removed_components", "removed_pixels",
             "kept_high_contrast", "kept_near_subject"} <= set(sp)
+
+
+# --- follow-up 3: contact-shadow removal, gap histogram, rejection reasons
+
+def _fixture_ground_shadow(dark: float = 0.14, armor: bool = False,
+                           rock: bool = False, metal: bool = False,
+                           embers: bool = False):
+    """Subject with legs; neutral ground shadow open to the bottom border."""
+    rng = np.random.default_rng(0)
+    w, h = 672, 378
+    yy = np.linspace(0, 1, h)[:, None, None]
+    xx = np.linspace(0, 1, w)[None, :, None]
+    t = 0.55 * yy + 0.45 * xx
+    bg = (np.array([240, 241, 243.])[None, None, :] * (1 - t)
+          + np.array([214, 216, 220.])[None, None, :] * t)
+    img = np.clip(bg + rng.normal(0, 6, (h, w, 3)), 0, 255)
+    m = Image.new("L", (w, h), 0)
+    d = ImageDraw.Draw(m)
+    d.rectangle((225, 100, 450, 260), fill=255)
+    d.rectangle((250, 260, 300, 350), fill=255)
+    d.rectangle((375, 260, 425, 350), fill=255)
+    msk = np.asarray(m, dtype=bool)
+    arr = img.copy()
+    arr[msk] = np.array([46, 72, 118.]) + rng.normal(0, 4, (int(msk.sum()), 3))
+    sh = np.zeros((h, w), bool)
+    sh[280:372, 300:375] = True                      # between legs, to the bottom
+    if dark > 0:
+        arr[sh] = arr[sh] * (1 - dark)
+    arm = np.zeros((h, w), bool)
+    if armor:
+        arm[150:190, 250:320] = True
+        arr[arm] = np.array([150, 152, 156.])
+    rk = np.zeros((h, w), bool)
+    if rock:
+        rk[300:340, 190:230] = True
+        arr[rk] = np.array([140, 142, 146.])
+    mt = np.zeros((h, w), bool)
+    if metal:
+        mt[150:180, 450:480] = True
+        arr[mt] = np.array([170, 172, 176.])
+    emb = np.zeros((h, w), bool)
+    if embers:
+        for (x, y, sz) in [(50, 30, 3), (620, 40, 3), (30, 340, 2)]:
+            arr[y:y + sz, x:x + sz] = np.array([255, 140, 30.]) \
+                + rng.normal(0, 3, (sz, sz, 3))
+            emb[y:y + sz, x:x + sz] = True
+    arr = np.clip(arr, 0, 255).astype(np.uint8)
+    im = Image.fromarray(arr, "RGB")
+    b = io.BytesIO()
+    im.save(b, "JPEG", quality=85)
+    b.seek(0)
+    im = Image.open(b).convert("RGB")
+    return np.dstack([np.asarray(im), np.full((h, w), 255, np.uint8)]), msk, sh, arm, rk, mt, emb
+
+
+def test_contact_shadow_removed_and_armor_rock_metal_preserved():
+    from gridlock.preprocess import step_a0_gradient, remove_contact_shadows
+
+    rgba, msk, sh, arm, rk, mt, _ = _fixture_ground_shadow(
+        dark=0.14, armor=True, rock=True, metal=True)
+    a0 = step_a0_gradient(rgba, tau_bg=0.06, adaptive=True)
+    fg2, info = remove_contact_shadows(rgba, a0, bg_model="gradient")
+    assert info["status"] == "removed" and info["removed"] is True
+    assert info["pixels"] > 1000
+    assert int((fg2 & sh).sum()) < 0.05 * int(sh.sum())      # shadow gone
+    assert int((fg2 & arm).sum()) == int((a0.fg & arm).sum())  # armor untouched
+    assert int((fg2 & rk).sum()) == int((a0.fg & rk).sum())    # rock untouched
+    assert int((fg2 & mt).sum()) == int((a0.fg & mt).sum())    # metal untouched
+    # too-dark shadow is rejected and reported
+    rgba2, _, sh2, _, _, _, _ = _fixture_ground_shadow(dark=0.4)
+    a02 = step_a0_gradient(rgba2, tau_bg=0.06, adaptive=True)
+    fg3, info3 = remove_contact_shadows(rgba2, a02, bg_model="gradient")
+    assert info3["status"] == "not_detected"
+    assert any(r["reason"] == "too_dark" for r in info3["rejected"])
+    assert int((fg3 & sh2).sum()) == int((a02.fg & sh2).sum())
+
+
+def test_node_remove_shadows_default_off_and_telemetry_ratios():
+    rgba, msk, sh, _, _, _, _ = _fixture_ground_shadow(dark=0.14)
+    img = rgba[None, :, :, :3].astype(np.float32) / 255.0
+    _, _, _, ij0 = _norm().normalize(img, mode="snap", manual_pitch=3.0,
+                                     bg_model="gradient")
+    s0 = json.loads(ij0)["shadow_cleanup"]
+    assert s0["enabled"] is False and s0["status"] == "disabled"
+    assert s0["pixels"] == 0
+    tr0 = json.loads(ij0)["transparent_ratio"]
+    _, _, _, ij1 = _norm().normalize(img, mode="snap", manual_pitch=3.0,
+                                     bg_model="gradient", remove_shadows=True)
+    s1 = json.loads(ij1)["shadow_cleanup"]
+    assert s1["enabled"] is True and s1["status"] == "removed"
+    assert s1["pixels"] > 1000
+    assert s1["after_transparent_ratio"] > s1["before_transparent_ratio"]
+    tr1 = json.loads(ij1)["transparent_ratio"]
+    assert tr1 > tr0                                     # visible change
+
+
+def test_speck_gap_hist_reports_buckets():
+    from gridlock.preprocess import step_a0_gradient, speck_gap_hist
+
+    rgba, _, _, _, _, _, emb = _fixture_ground_shadow(dark=0.0, embers=True)
+    a0 = step_a0_gradient(rgba, tau_bg=0.06, adaptive=True)
+    h = speck_gap_hist(a0.fg, 24)
+    assert set(h) == {"0_2", "3_5", "6_11", "12_plus"}
+    assert h["12_plus"] >= 1                             # far embers
+    assert speck_gap_hist(a0.fg, 0) == {"0_2": 0, "3_5": 0, "6_11": 0, "12_plus": 0}
+
+
+def test_node_speck_cleanup_gap_hist_present():
+    rgba, _, _, _, _, _, emb = _fixture_ground_shadow(dark=0.0, embers=True)
+    img = rgba[None, :, :, :3].astype(np.float32) / 255.0
+    _, _, _, ij = _norm().normalize(img, mode="snap", manual_pitch=3.0,
+                                    bg_model="gradient", remove_specks_max_px=24)
+    sp = json.loads(ij)["speck_cleanup"]
+    assert set(sp["gap_hist"]) == {"0_2", "3_5", "6_11", "12_plus"}
+    assert sum(sp["gap_hist"].values()) >= 1
+
+
+def test_enclosed_holes_rejected_includes_touching_outer_bg():
+    from gridlock.preprocess import step_a0_gradient, enclosed_bg_hole_mask
+
+    rgba, _, _, _, _, _, _ = _fixture_ground_shadow(dark=0.0)
+    a0 = step_a0_gradient(rgba, tau_bg=0.06, adaptive=True)
+    eh = enclosed_bg_hole_mask(rgba, a0, a0.effective_tau, bg_model="gradient")
+    assert eh is not None
+    # the leg gap is open to the bottom border -> must not be removed as a hole,
+    # and the rejection is now listed rather than silent
+    reasons = [r["reason"] for r in eh["rejected"]]
+    assert "touches_border" in reasons or eh["mask"] is None

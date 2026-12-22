@@ -1152,7 +1152,7 @@ def _enclosed_holes_analyze(fg: np.ndarray, d: np.ndarray, tau: float, *,
                 reason = "p90_exceeds_guard"
         if reason is None:
             keep.append(i)
-        elif reason not in ("area_too_small", "touches_outer_bg", "touches_border"):
+        else:
             entry["reason"] = reason
             rejected.append(entry)
     rejected.sort(key=lambda r: -r["pixels"])
@@ -1303,6 +1303,167 @@ def _dilate_bool(mask: np.ndarray, iters: int) -> np.ndarray:
         g[:-1, 1:] |= out[1:, :-1]; g[:-1, :-1] |= out[1:, 1:]
         out = g
     return out
+
+
+SHADOW_MAX_CHROMA = 0.02
+SHADOW_MAX_DROP = 0.15
+SHADOW_MAX_P90 = 0.15
+SHADOW_MIN_FRAC = 0.002
+SHADOW_MAX_FRAC = 0.25
+
+
+def _shadow_fields(rgba: np.ndarray, a0: "A0Result", bg_model: str):
+    from .color_arr import rgb8_to_oklab_arr
+
+    lab = rgb8_to_oklab_arr(rgba[:, :, :3])
+    if bg_model == "gradient":
+        blab = rgb8_to_oklab_arr(_bilinear_bg_field(rgba))
+    else:
+        from .color_space import srgb8_to_oklab
+
+        bg = ~a0.fg
+        if not bg.any():
+            blab = np.zeros_like(lab)
+        else:
+            bg_rgb = rgba[:, :, :3][bg].mean(axis=0)
+            blab = np.broadcast_to(
+                np.array(srgb8_to_oklab((float(bg_rgb[0]), float(bg_rgb[1]),
+                                         float(bg_rgb[2]))))[None, None, :], lab.shape)
+    d = np.sqrt(((lab - blab) ** 2).sum(-1))
+    chroma = np.hypot(lab[:, :, 1], lab[:, :, 2])
+    lum_delta = lab[:, :, 0] - blab[:, :, 0]
+    return d, chroma, lum_delta
+
+
+def remove_contact_shadows(rgba: np.ndarray, a0: "A0Result", bg_model: str = "corner",
+                           max_chroma: float = SHADOW_MAX_CHROMA,
+                           max_drop: float = SHADOW_MAX_DROP,
+                           max_p90: float = SHADOW_MAX_P90,
+                           min_frac: float = SHADOW_MIN_FRAC,
+                           max_frac: float = SHADOW_MAX_FRAC) -> tuple[np.ndarray, dict]:
+    """Opt-in removal of neutral contact/ground shadow trapped against the background.
+
+    A shadow component is foreground that is (a) neutral (chroma <= max_chroma),
+    (b) darker than the local background model by 0.01 .. max_drop OKLab L,
+    (c) close to the background model (p90 distance <= max_p90), (d) 4-adjacent
+    to the outer background (so interior armour/stone is never touched), and
+    (e) of a sane area share (min_frac .. max_frac of fg).  Components that are
+    neutral and darker but fail a guard are reported in ``rejected`` so a shadow
+    that is too dark is visible in telemetry instead of silently kept.
+    """
+    from .topology import label_components
+
+    out = a0.fg.copy()
+    info: dict = {"enabled": True, "detected": False, "removed": False,
+                  "status": "not_detected", "pixels": 0, "components": 0,
+                  "rejected_count": 0, "rejected": []}
+    fg = a0.fg
+    if not fg.any() or fg.all():
+        return out, info
+    d, chroma, lum_delta = _shadow_fields(rgba, a0, bg_model)
+    neutral_dark = fg & (chroma <= max_chroma) & (lum_delta < -0.01)
+    if not neutral_dark.any():
+        return out, info
+    lab_cc, n = label_components(neutral_dark, conn8=True)
+    if n == 0:
+        return out, info
+    areas = np.bincount(lab_cc.reshape(-1), minlength=n + 1)
+    total = float(fg.sum())
+    h, w = fg.shape
+    outer_bg = ~fg
+    keep: list[int] = []
+    rejected: list[dict] = []
+    for i in range(1, n + 1):
+        a = int(areas[i])
+        frac = a / max(1.0, total)
+        sel = lab_cc == i
+        ys, xs = np.nonzero(sel)
+        dv = d[sel]
+        p50 = float(np.percentile(dv, 50))
+        p90 = float(np.percentile(dv, 90))
+        drop = float(np.percentile(-lum_delta[sel], 50))
+        ch90 = float(np.percentile(chroma[sel], 90))
+        entry = {"bbox": [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1],
+                 "pixels": a, "area_ratio": round(frac, 4),
+                 "p50": round(p50, 4), "p90": round(p90, 4),
+                 "lum_drop_p50": round(drop, 4), "chroma_p90": round(ch90, 4)}
+        nb = np.zeros_like(sel)
+        nb[1:, :] |= sel[:-1, :]; nb[:-1, :] |= sel[1:, :]
+        nb[:, 1:] |= sel[:, :-1]; nb[:, :-1] |= sel[:, 1:]
+        touches_border = (ys.min() == 0 or xs.min() == 0
+                          or ys.max() == h - 1 or xs.max() == w - 1)
+        reason = None
+        if frac < min_frac:
+            reason = "area_too_small"
+        elif frac > max_frac:
+            reason = "area_too_large"
+        elif not (nb & outer_bg).any() and not touches_border:
+            reason = "not_adjacent_to_background"
+        elif drop > max_drop:
+            reason = "too_dark"
+        elif p90 > max_p90:
+            reason = "too_far_from_background"
+        if reason is None:
+            keep.append(i)
+        elif reason not in ("area_too_small", "not_adjacent_to_background"):
+            entry["reason"] = reason
+            rejected.append(entry)
+    rejected.sort(key=lambda r: -r["pixels"])
+    info["rejected_count"] = len(rejected)
+    info["rejected"] = rejected[:5]
+    if not keep:
+        return out, info
+    mask = np.isin(lab_cc, keep)
+    out[mask] = False
+    ys, xs = np.nonzero(mask)
+    info.update({"detected": True, "removed": True, "status": "removed",
+                 "pixels": int(mask.sum()), "components": len(keep),
+                 "bbox": [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1],
+                 "ratio": round(float(mask.sum()) / max(1.0, total), 4)})
+    return out, info
+
+
+def speck_gap_hist(fg: np.ndarray, max_px: int) -> dict:
+    """Gap histogram of detached small components to the main component.
+
+    Buckets (full-res 8-connected gap px): ``0_2``, ``3_5``, ``6_11``, ``12_plus``.
+    Reported in ``speck_cleanup.gap_hist`` so the owner can pick a gap.
+    """
+    from .topology import label_components
+
+    hist = {"0_2": 0, "3_5": 0, "6_11": 0, "12_plus": 0}
+    if max_px <= 0 or not fg.any():
+        return hist
+    lab, n = label_components(fg, conn8=True)
+    if n <= 1:
+        return hist
+    areas = np.bincount(lab.reshape(-1), minlength=n + 1)
+    main = int(np.argmax(areas[1:])) + 1
+    # distance (in 8-connected steps, capped at 13) from the main component,
+    # only over foreground pixels
+    dist = np.full(fg.shape, 13, dtype=np.int16)
+    main_mask = lab == main
+    dist[main_mask] = 0
+    frontier = main_mask.copy()
+    for step in range(1, 13):
+        g = _dilate_bool(frontier, 1) & fg & (dist > step)
+        if not g.any():
+            break
+        dist[g] = step
+        frontier = g
+    for i in range(1, n + 1):
+        if i == main or int(areas[i]) > max_px:
+            continue
+        gmin = int(dist[lab == i].min())
+        if gmin <= 2:
+            hist["0_2"] += 1
+        elif gmin <= 5:
+            hist["3_5"] += 1
+        elif gmin <= 11:
+            hist["6_11"] += 1
+        else:
+            hist["12_plus"] += 1
+    return hist
 
 
 def remove_stray_specks(fg: np.ndarray, d: np.ndarray, max_px: int,
