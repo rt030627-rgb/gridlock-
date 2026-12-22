@@ -48,6 +48,8 @@ class A0Result:
     warnings: list[str] = field(default_factory=list)
     trim_offset: tuple[int, int] = (0, 0)
     effective_tau: float | None = None   # gradient model: tau actually used
+    effective_tau_reason: str | None = None   # gradient model: why tau is what it is
+    tau_diag: dict | None = None               # gradient model: diagnostic numbers
 
 
 def read_image_header(path: str | os.PathLike) -> tuple[int, int, str]:
@@ -544,7 +546,9 @@ GRADIENT_ADAPT_MULT = 1.8      # safety factor over that percentile
 GRADIENT_ADAPT_CAP_ABS = 0.12  # absolute cap (OKLab ΔE)
 GRADIENT_ADAPT_CAP_REL = 3.0   # cap relative to the requested tolerance
 GRADIENT_ADAPT_MIN_FRAC = 0.05 # need at least this much passable area to measure
-GRADIENT_ADAPT_MAX_BORDER_FG = 0.05  # give up if the first pass leaves the border fg
+GRADIENT_ADAPT_MAX_BORDER_FG = 0.25  # give up if more than this share of the border is fg
+GRADIENT_ADAPT_ITERS = 3       # grow tau at most this many times
+GRADIENT_ADAPT_MAX_FG_DROP = 0.5  # abort growth if fg shrinks more than this share
 
 
 def _gradient_bg_mask(d: np.ndarray, tau: float) -> np.ndarray:
@@ -558,36 +562,66 @@ def _gradient_bg_mask(d: np.ndarray, tau: float) -> np.ndarray:
     return bg_mask
 
 
-def gradient_effective_tau(d: np.ndarray, tau: float) -> float:
+def gradient_effective_tau(d: np.ndarray, tau: float) -> tuple[float, str, dict]:
     """Adaptive tolerance for the gradient background model (data-backed).
 
     A fixed OKLab ΔE threshold cannot fit both a clean backdrop and a JPEG-noisy
     or vignetted one: with 0.06 the passable region stops at noise pockets, so
     background chunks survive around the subject (and become extra foreground
-    components that drown the watermark detector).  The residual distribution of
-    the *passable* region itself tells how noisy the backdrop is:
+    components that drown the watermark detector).
 
-    * run the base flood at ``tau``;
-    * if it covers at least ``GRADIENT_ADAPT_MIN_FRAC`` of the frame and leaves
-      the image border (almost) fully background, take its ``p99.9`` residual
-      and scale it by ``GRADIENT_ADAPT_MULT``;
-    * clamp to ``[tau, min(GRADIENT_ADAPT_CAP_ABS, tau * GRADIENT_ADAPT_CAP_REL)]``.
+    The first flood at ``tau`` only shows the *surviving* part of the background
+    (its p99.9 is biased low by the very chunks it misses), so the tolerance is
+    grown iteratively from the passable region's own tail: measure the p99.9
+    residual of the current passable region, scale it by
+    ``GRADIENT_ADAPT_MULT``, re-flood, and repeat at most
+    ``GRADIENT_ADAPT_ITERS`` times.  Each step is clamped to
+    ``[tau, min(GRADIENT_ADAPT_CAP_ABS, tau * GRADIENT_ADAPT_CAP_REL)]``.
 
-    A clean backdrop gives ``p99.9 ≈ 0`` and keeps ``tau`` unchanged.  A
-    subject that touches the border or a subject coloured close to the backdrop
-    fails the guard and keeps the caller's explicit ``tau``.
+    Guards (a real sprite can touch the border with a tail or wing):
+
+    * the base flood must cover at least ``GRADIENT_ADAPT_MIN_FRAC`` of the frame;
+    * at most ``GRADIENT_ADAPT_MAX_BORDER_FG`` of the image border may be
+      foreground — a single touched edge passes, a subject spanning the border
+      keeps the caller's explicit ``tau``;
+    * growth stops if the foreground would shrink by more than
+      ``GRADIENT_ADAPT_MAX_FG_DROP`` of its starting size.
+
+    Returns ``(tau_eff, reason, diag)`` where reason is one of
+    ``"clean"``, ``"residual_adaptive"``, ``"clamped"``, ``"too_small"``,
+    ``"border_guard"``, ``"fg_guard"``.
     """
     h, w = d.shape
-    bg0 = _gradient_bg_mask(d, tau)
-    if bg0.sum() < GRADIENT_ADAPT_MIN_FRAC * h * w:
-        return float(tau)
+    tau = float(tau)
+    diag: dict = {"border_bg_ratio": None, "residual_p99": None, "iterations": 0}
+    bg = _gradient_bg_mask(d, tau)
+    if bg.sum() < GRADIENT_ADAPT_MIN_FRAC * h * w:
+        return tau, "too_small", diag
     border = np.zeros((h, w), dtype=bool)
     border[0, :] = border[-1, :] = border[:, 0] = border[:, -1] = True
-    if float((~bg0)[border].mean()) > GRADIENT_ADAPT_MAX_BORDER_FG:
-        return float(tau)
-    p = float(np.percentile(d[bg0], GRADIENT_ADAPT_PCT))
-    cap = min(max(float(tau), GRADIENT_ADAPT_CAP_ABS), float(tau) * GRADIENT_ADAPT_CAP_REL)
-    return float(min(max(float(tau), p * GRADIENT_ADAPT_MULT), cap))
+    bgr = float(bg[border].mean())
+    diag["border_bg_ratio"] = round(bgr, 4)
+    if bgr < 1.0 - GRADIENT_ADAPT_MAX_BORDER_FG:
+        return tau, "border_guard", diag
+    cap = min(max(tau, GRADIENT_ADAPT_CAP_ABS), tau * GRADIENT_ADAPT_CAP_REL)
+    fg0 = float((~bg).sum())
+    reason = "clean"
+    for _ in range(GRADIENT_ADAPT_ITERS):
+        p = float(np.percentile(d[bg], GRADIENT_ADAPT_PCT))
+        diag["residual_p99"] = round(p, 5)
+        nt = float(min(max(tau, p * GRADIENT_ADAPT_MULT), cap))
+        if nt <= tau + 1e-9:
+            break
+        nb = _gradient_bg_mask(d, nt)
+        fg1 = float((~nb).sum())
+        if fg0 > 0 and fg1 < fg0 * (1.0 - GRADIENT_ADAPT_MAX_FG_DROP):
+            reason = "fg_guard"
+            break
+        tau = nt
+        bg = nb
+        diag["iterations"] += 1
+        reason = "clamped" if tau >= cap - 1e-9 else "residual_adaptive"
+    return tau, reason, diag
 
 
 def step_a0_gradient(rgba: np.ndarray, tau_bg: float = 0.06,
@@ -621,14 +655,20 @@ def step_a0_gradient(rgba: np.ndarray, tau_bg: float = 0.06,
     lab = rgb8_to_oklab_arr(rgba[:, :, :3])
     blab = rgb8_to_oklab_arr(bg)
     d = np.sqrt(((lab - blab) ** 2).sum(-1))
-    tau_eff = gradient_effective_tau(d, tau_bg) if adaptive else float(tau_bg)
+    if adaptive:
+        tau_eff, tau_reason, tau_diag = gradient_effective_tau(d, tau_bg)
+    else:
+        tau_eff, tau_reason = float(tau_bg), "fixed"
+        tau_diag = {"border_bg_ratio": None, "residual_p99": None, "iterations": 0}
     bg_mask = _gradient_bg_mask(d, tau_eff)
     fg = ~bg_mask
     frac = float(fg.mean())
     if frac < 0.01 or frac > 0.99 or bg_mask.sum() <= 0.02 * h * w:
-        return A0Result(rgba, fg, "needs_hitl", 0.5, None, warns, effective_tau=tau_eff)
+        return A0Result(rgba, fg, "needs_hitl", 0.5, None, warns, effective_tau=tau_eff,
+                        effective_tau_reason=tau_reason, tau_diag=tau_diag)
     fg = _strip_blend_ring(rgba, fg, tau_eff)
-    return A0Result(rgba, fg, "gradient", 0.8, None, warns, effective_tau=tau_eff)
+    return A0Result(rgba, fg, "gradient", 0.8, None, warns, effective_tau=tau_eff,
+                    effective_tau_reason=tau_reason, tau_diag=tau_diag)
 
 
 # --- v0.5.5: A0 HITL suggestions (detect only — never auto-remove) -----------
@@ -804,6 +844,72 @@ def detect_corner_watermark_scaled(fg: np.ndarray, max_side: int = 256,
     return {"kind": "corner_watermark", "pixels": px,
             "bbox": [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1],
             "ratio": round(px / max(1.0, total_fg), 4), "mask": full}
+
+
+def dilate_corner_watermark(fg: np.ndarray, det: dict, radius: int,
+                            corner_frac: float = 0.2,
+                            max_frac: float = 0.03) -> dict:
+    """Grow a corner-watermark mask by up to ``radius`` px (anti-aliased halo).
+
+    A sparkle's strict binary core leaves a soft halo of near-threshold pixels;
+    at ``manual_pitch=3`` even a few surviving halo pixels inside a 3x3 cell
+    recreate a ghost outline in the 1x output.  Grow the mask outward one pixel
+    per step (8-connected) inside the corner zone, then take every foreground
+    pixel that falls in the grown region — including detached fringe specks a
+    few pixels outside the core.  The growth stops before any subject-sized
+    component (>= ``max_frac`` of the foreground) so the subject outline is
+    never eaten.
+    """
+    from .topology import label_components
+
+    h, w = fg.shape
+    lab, n = label_components(fg, conn8=True)
+    areas = np.bincount(lab.reshape(-1), minlength=n + 1)
+    total_fg = float(fg.sum())
+    big = [int(i) for i in range(1, n + 1) if areas[i] >= max_frac * total_fg]
+    big_mask = np.isin(lab, big) if big else None
+    zx, zy = corner_frac * w, corner_frac * h
+    core = det["mask"]
+    ys, xs = np.nonzero(core)
+    if ys.size == 0:
+        return det
+    corner = ("tl" if xs.max() < zx and ys.max() < zy else
+              "tr" if xs.min() >= w - zx and ys.max() < zy else
+              "bl" if xs.max() < zx and ys.min() >= h - zy else
+              "br" if xs.min() >= w - zx and ys.min() >= h - zy else None)
+    if corner is None:
+        return det
+    zone = np.zeros((h, w), dtype=bool)
+    if corner == "tl":
+        zone[:int(np.ceil(zy)), :int(np.ceil(zx))] = True
+    elif corner == "tr":
+        zone[:int(np.ceil(zy)), int(np.floor(w - zx)):] = True
+    elif corner == "bl":
+        zone[int(np.floor(h - zy)):, :int(np.ceil(zx))] = True
+    else:
+        zone[int(np.floor(h - zy)):, int(np.floor(w - zx)):] = True
+    region = core.copy()
+    for _ in range(int(max(0, radius))):
+        g = region.copy()
+        g[1:, :] |= region[:-1, :]; g[:-1, :] |= region[1:, :]
+        g[:, 1:] |= region[:, :-1]; g[:, :-1] |= region[:, 1:]
+        g[1:, 1:] |= region[:-1, :-1]; g[1:, :-1] |= region[:-1, 1:]
+        g[:-1, 1:] |= region[1:, :-1]; g[:-1, :-1] |= region[1:, 1:]
+        g &= zone
+        if big_mask is not None and (g & fg & big_mask).any():
+            break
+        if np.array_equal(g, region):
+            break
+        region = g
+    grown = region & fg
+    px = int(grown.sum())
+    ys, xs = np.nonzero(grown)
+    if ys.size == 0:
+        return det
+    return {"kind": "corner_watermark", "pixels": px,
+            "bbox": [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1],
+            "ratio": round(px / max(1.0, total_fg), 4), "mask": grown,
+            "core_pixels": int(det.get("pixels", 0))}
 
 
 def _detect_double_background(rgba: np.ndarray, a0: "A0Result", tau: float = 0.06,

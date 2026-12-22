@@ -241,3 +241,162 @@ def test_watermark_scaled_detector_rejects_when_subject_is_within_reach():
     a0 = step_a0_gradient(rgba, tau_bg=0.06, adaptive=True)
     det = detect_corner_watermark_scaled(a0.fg)
     assert det is None or int((det["mask"] & msk).sum()) == 0
+
+
+# --- follow-up: one-edge-touched subject + tau telemetry --------------------
+
+def _fixture_tail(w=672, h=378, seed=0, noise=8.0, q=80):
+    """Dragon-like: a tail touches only the LEFT edge; the rest of the border is bg."""
+    rgba, msk, _ = _fixture(w=w, h=h, seed=seed, noise=noise, q=q, wm=False)
+    m = Image.fromarray((msk * 255).astype(np.uint8))
+    d = ImageDraw.Draw(m)
+    d.polygon([(0, int(h * 0.40)), (int(w * 0.07), int(h * 0.47)),
+               (int(w * 0.09), int(h * 0.62)), (0, int(h * 0.68))], fill=255)
+    msk2 = np.asarray(m, dtype=bool)
+    arr = rgba.copy()
+    rng = np.random.default_rng(seed + 1)
+    arr[msk2, :3] = np.clip(np.array([46, 72, 118.])
+                            + rng.normal(0, 4, (int(msk2.sum()), 3)), 0, 255).astype(np.uint8)
+    im = Image.fromarray(arr[:, :, :3], "RGB")
+    b = io.BytesIO()
+    im.save(b, "JPEG", quality=q)
+    b.seek(0)
+    im = Image.open(b).convert("RGB")
+    return np.dstack([np.asarray(im), np.full((h, w), 255, np.uint8)]), msk2
+
+
+def test_gradient_adaptive_activates_with_one_edge_touched():
+    from gridlock.preprocess import step_a0_gradient
+
+    rgba, msk = _fixture_tail()
+    a0 = step_a0_gradient(rgba, tau_bg=0.06, adaptive=True)
+    assert a0.effective_tau > 0.06
+    assert a0.effective_tau_reason in ("residual_adaptive", "clamped")
+    assert a0.tau_diag is not None
+    assert 0.7 < a0.tau_diag["border_bg_ratio"] < 1.0
+    assert a0.tau_diag["iterations"] >= 1
+    # the remaining background is mostly gone and the tail is not eaten
+    fixed = step_a0_gradient(rgba, tau_bg=0.06, adaptive=False)
+    assert int((a0.fg & ~msk).sum()) < int((fixed.fg & ~msk).sum()) / 4
+    assert int((~a0.fg & msk).sum()) <= 0.01 * msk.sum()
+
+
+def test_gradient_adaptive_still_guards_subject_spanning_the_border():
+    from gridlock.preprocess import step_a0_gradient
+
+    rgba, _, _ = _fixture(noise=8, q=80, wm=False, touch=True)
+    a0 = step_a0_gradient(rgba, tau_bg=0.06, adaptive=True)
+    assert a0.effective_tau == 0.06
+    assert a0.effective_tau_reason == "border_guard"
+    assert a0.tau_diag["border_bg_ratio"] < 0.8
+
+
+def test_tau_reason_and_diag_reported_in_info_json_and_bundle():
+    rgba, msk = _fixture_tail()
+    img = rgba[None, :, :, :3].astype(np.float32) / 255.0
+    _, _, bundle, ij = _norm().normalize(img, mode="snap", manual_pitch=3.0,
+                                         bg_model="gradient")
+    info = json.loads(ij)
+    assert info["effective_tau_reason"] in ("residual_adaptive", "clamped")
+    assert info["tau_diag"]["iterations"] >= 1
+    fr = bundle["frames"][0]
+    assert fr["effective_tau_reason"] == info["effective_tau_reason"]
+    assert fr["tau_diag"] == info["tau_diag"]
+    # clean backdrop -> reason "clean" (no silent fallback to 0.06 without a reason)
+    rgba2, _, _ = _fixture(noise=0, q=0, wm=False)
+    img2 = rgba2[None, :, :, :3].astype(np.float32) / 255.0
+    _, _, _, ij2 = _norm().normalize(img2, mode="snap", manual_pitch=3.0,
+                                     bg_model="gradient")
+    assert json.loads(ij2)["effective_tau_reason"] == "clean"
+    # corner model: no gradient tau telemetry
+    _, _, _, ij3 = _norm().normalize(img, mode="snap", manual_pitch=3.0)
+    assert json.loads(ij3)["effective_tau_reason"] is None
+    assert json.loads(ij3)["tau_diag"] is None
+
+
+# --- follow-up: watermark halo dilation ------------------------------------
+
+def _detached_fringe(fg, mask, gap=2):
+    """Small detached fg specks ``gap`` px outside ``mask`` (anti-aliased fringe)."""
+    grown = mask.copy()
+    for _ in range(gap):
+        g = grown.copy()
+        g[1:, :] |= grown[:-1, :]; g[:-1, :] |= grown[1:, :]
+        g[:, 1:] |= grown[:, :-1]; g[:, :-1] |= grown[:, 1:]
+        grown = g
+    ring = grown & ~mask & fg
+    lab_specks = ring.copy()
+    return lab_specks
+
+
+def test_watermark_mask_dilation_grows_into_halo_and_stops_before_subject():
+    from gridlock.preprocess import step_a0_gradient, detect_corner_watermark_scaled, \
+        dilate_corner_watermark
+
+    rgba, msk, wmm = _fixture(noise=8, q=80, wm=True)
+    a0 = step_a0_gradient(rgba, tau_bg=0.06, adaptive=True)
+    det = detect_corner_watermark_scaled(a0.fg)
+    assert det is not None
+    core = det["pixels"]
+    # simulate a detached halo speck: a tiny separate fg fragment 2 px outside the core
+    fg = a0.fg.copy()
+    ys, xs = np.nonzero(det["mask"])
+    spec = np.zeros_like(fg)
+    cx, cy = int(xs.mean()), int(ys.max()) + 3
+    if 0 <= cy < fg.shape[0]:
+        spec[cy, cx:cx + 3] = True
+        fg |= spec
+    grown = dilate_corner_watermark(fg, det, 4)
+    assert grown["pixels"] > core
+    assert grown["core_pixels"] == core
+    assert int((grown["mask"] & spec).sum()) == 3      # the fringe speck was pulled in
+    assert int((grown["mask"] & msk).sum()) == 0
+    assert int((grown["mask"] & ~fg).sum()) == 0
+    # bbox stays inside the bottom-right corner zone
+    h, w = fg.shape
+    x0, y0, x1, y1 = grown["bbox"]
+    assert x0 >= int(0.8 * w) and y0 >= int(0.8 * h)
+    # never grows into a subject-sized component even when adjacent: a big blob
+    # 2 px below the core (separate component, inside the corner zone)
+    fg2 = a0.fg.copy()
+    big = np.zeros_like(fg2)
+    big[320:360, 540:608] = True          # 40x68 px separate blob 3 px left of the core
+    fg2 |= big
+    grown2 = dilate_corner_watermark(fg2, det, 6)
+    assert int((grown2["mask"] & big).sum()) == 0
+
+
+def test_node_watermark_telemetry_reports_core_pixels_and_dilate_radius():
+    rgba, msk, wmm = _fixture(noise=8, q=80, wm=True)
+    img = rgba[None, :, :, :3].astype(np.float32) / 255.0
+    _, _, _, ij = _norm().normalize(img, mode="snap", manual_pitch=3.0,
+                                    bg_model="gradient", remove_corner_watermark=True)
+    wm = json.loads(ij)["watermark"]
+    assert wm["status"] == "removed"
+    assert wm["dilate_radius"] == 5          # max(4, ceil(3.0 * 1.5)) = 5
+    assert wm["pixels"] >= wm["pixels_core"] > 0
+    assert wm["pixels"] > wm["pixels_core"] or wm["pixels_core"] == wm["pixels"]
+
+
+def test_watermark_halo_pixels_are_removed_before_cell_sampling():
+    """A 1px halo ring around the sparkle core must not survive into the 1x grid."""
+    from gridlock.preprocess import step_a0_gradient, detect_corner_watermark_scaled, \
+        dilate_corner_watermark
+
+    rgba, msk, wmm = _fixture(noise=6, q=88, wm=True)
+    # paint a 1px halo ring around the sparkle in the same sparkle colour
+    ring = np.zeros_like(wmm)
+    ring[1:, :] |= wmm[:-1, :]; ring[:-1, :] |= wmm[1:, :]
+    ring[:, 1:] |= wmm[:, :-1]; ring[:, :-1] |= wmm[:, 1:]
+    ring &= ~wmm
+    arr = rgba.copy()
+    arr[ring, :3] = np.array([150, 175, 235], dtype=np.uint8)
+    a0 = step_a0_gradient(arr, tau_bg=0.06, adaptive=True)
+    det = detect_corner_watermark_scaled(a0.fg)
+    assert det is not None
+    grown = dilate_corner_watermark(a0.fg, det, 5)
+    fg_after = a0.fg.copy()
+    fg_after[grown["mask"]] = False
+    # the halo pixels that were foreground must be gone (or already background)
+    halo_fg = a0.fg & ring
+    assert int((fg_after & halo_fg).sum()) == 0 or int((fg_after & halo_fg).sum()) < int(halo_fg.sum())

@@ -36,7 +36,8 @@ from ..filename_safety import _win_safe_component, sanitize_filename
 from ..pipeline import run_stage_a
 from ..png_io import encode_indexed_png
 from ..preprocess import (A0Result, _detect_corner_watermark,
-                          detect_corner_watermark_scaled, step_a0, step_a0_gradient)
+                          detect_corner_watermark_scaled, dilate_corner_watermark,
+                          step_a0, step_a0_gradient)
 from ..schemas import DEFAULT_PARAMS
 from ..stage_b import pack_frames
 
@@ -181,7 +182,9 @@ def _prepare_a0(rgba: np.ndarray, bg_remove: str, bg_model: str = "corner",
         fg = a0.fg
         bg_mode = a0.bg_mode
     return A0Result(rgba, fg, bg_mode, a0.bg_confidence, None, warns,
-                    effective_tau=a0.effective_tau)
+                    effective_tau=a0.effective_tau,
+                    effective_tau_reason=a0.effective_tau_reason,
+                    tau_diag=a0.tau_diag)
 
 
 def _resolve_mode(mode: str, w: int, h: int, pixelize_size: int,
@@ -348,13 +351,23 @@ class GridLockNormalize:
                 else:
                     det = _detect_corner_watermark(a0.fg)
                 if det is not None:
+                    # grow past the anti-aliased halo so no fringe survives into
+                    # the 1x cell sampling (pitch*1.5 px, at least 4 px)
+                    wm_pitch = float(mp) if mp and mp > 0 else 2.0
+                    wm_radius = max(4, int(np.ceil(wm_pitch * 1.5)))
+                    core_px = int(det["pixels"])
+                    det = dilate_corner_watermark(a0.fg, det, wm_radius)
                     fg2 = a0.fg.copy()
                     fg2[det["mask"]] = False
                     a0 = A0Result(a0.rgba, fg2, a0.bg_mode, a0.bg_confidence,
                                   a0.opacity, a0.warnings,
-                                  effective_tau=a0.effective_tau)
+                                  effective_tau=a0.effective_tau,
+                                  effective_tau_reason=a0.effective_tau_reason,
+                                  tau_diag=a0.tau_diag)
                     wm_info = {"enabled": True, "detected": True, "removed": True,
                                "status": "removed", "pixels": int(det["pixels"]),
+                               "pixels_core": core_px,
+                               "dilate_radius": wm_radius,
                                "bbox": list(det["bbox"]), "ratio": float(det["ratio"])}
             kwargs: dict[str, Any] = dict(
                 mode=m,
@@ -401,6 +414,8 @@ class GridLockNormalize:
                 "auto_pixelized": bool(auto_pz),
                 "bg_mode": str(a0.bg_mode),
                 "effective_tau": a0.effective_tau,
+                "effective_tau_reason": a0.effective_tau_reason,
+                "tau_diag": a0.tau_diag,
                 "alpha_source": alpha_src,
                 "watermark": wm_info,
                 "transparent_ratio": round(float((idx == 0).mean()), 6),
@@ -429,6 +444,10 @@ class GridLockNormalize:
 
         a0_effective_tau = (frames[0]["effective_tau"] if batch == 1
                             else [f["effective_tau"] for f in frames])
+        a0_tau_reason = (frames[0]["effective_tau_reason"] if batch == 1
+                         else [f["effective_tau_reason"] for f in frames])
+        a0_tau_diag = (frames[0]["tau_diag"] if batch == 1
+                       else [f["tau_diag"] for f in frames])
         elapsed_ms = int(round((time.perf_counter() - t0) * 1000.0))
         pad_anchor = "top-left" if padded else "none"
 
@@ -450,6 +469,8 @@ class GridLockNormalize:
             "bg_model": bg_model,
             "bg_tolerance": bg_tol,
             "bg_tolerance_effective": a0_effective_tau,
+            "effective_tau_reason": a0_tau_reason,
+            "tau_diag": a0_tau_diag,
             "alpha_source": _per_frame("alpha_source"),
             "watermark": _per_frame("watermark"),
             "elapsed_ms": elapsed_ms,
