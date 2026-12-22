@@ -35,7 +35,7 @@ from ..cancel import BudgetExceeded, resolve_upload_mode, snap_time_budget
 from ..filename_safety import _win_safe_component, sanitize_filename
 from ..pipeline import run_stage_a
 from ..png_io import encode_indexed_png
-from ..preprocess import (A0Result, _detect_corner_watermark, bg_distance_map,
+from ..preprocess import (A0Result, SPECK_MODES, _detect_corner_watermark, bg_distance_map,
                           detect_corner_watermark_scaled, dilate_corner_watermark,
                           enclosed_bg_hole_mask, remove_stray_specks,
                           step_a0, step_a0_gradient)
@@ -56,6 +56,7 @@ CATEGORY = "GridLock"
 _IMAGE_MODES = ("auto", "snap", "pixelize")
 _BG_REMOVE_MODES = ("auto", "off")
 _BG_MODELS = ("corner", "gradient")
+_SPECK_MODES = SPECK_MODES
 
 
 # --- torch-optional tensor bridge -------------------------------------------
@@ -275,6 +276,8 @@ class GridLockNormalize:
                 "remove_corner_watermark": ("BOOLEAN", {"default": False}),
                 "remove_enclosed_holes": ("BOOLEAN", {"default": False}),
                 "remove_specks_max_px": ("INT", {"default": 0, "min": 0, "max": 256, "step": 1}),
+                "speck_mode": (list(_SPECK_MODES), {"default": "isolated"}),
+                "speck_min_gap_px": ("INT", {"default": 12, "min": 1, "max": 128, "step": 1}),
             },
             "optional": {
                 "mask": ("MASK",),
@@ -289,6 +292,8 @@ class GridLockNormalize:
                   remove_corner_watermark: bool = False,
                   remove_enclosed_holes: bool = False,
                   remove_specks_max_px: int = 0,
+                  speck_mode: str = "isolated",
+                  speck_min_gap_px: int = 12,
                   mask: Any = None) -> tuple[Any, Any, dict[str, Any], str]:
         from ..server.studio import _gpl_text
 
@@ -310,6 +315,12 @@ class GridLockNormalize:
         speck_max = int(remove_specks_max_px)
         if speck_max < 0 or speck_max > 256:
             raise ValueError(f"remove_specks_max_px must be 0..256 (0 = off), got {remove_specks_max_px!r}")
+        smode = str(speck_mode).lower()
+        if smode not in _SPECK_MODES:
+            raise ValueError(f"speck_mode must be one of {_SPECK_MODES}, got {speck_mode!r}")
+        sgap = int(speck_min_gap_px)
+        if sgap < 1 or sgap > 128:
+            raise ValueError(f"speck_min_gap_px must be 1..128, got {speck_min_gap_px!r}")
         mc = int(max_colors)
         if mc < 0 or mc > MAX_COLORS_CAP:
             raise ValueError(f"max_colors must be 0..{MAX_COLORS_CAP} (0 = auto), got {mc}")
@@ -385,7 +396,12 @@ class GridLockNormalize:
             if hole_toggle:
                 tau_eff = a0.effective_tau if a0.effective_tau is not None else bg_tol
                 eh = enclosed_bg_hole_mask(rgba, a0, tau_eff, bg_model=bg_model)
-                if eh is not None:
+                rej = list(eh["rejected"]) if eh is not None else []
+                eh_info = {"enabled": True, "detected": False, "removed": False,
+                           "status": "not_detected", "holes_count": 0, "pixels": 0,
+                           "rejected_count": len(rej),
+                           "rejected": rej[:5]}
+                if eh is not None and eh.get("mask") is not None:
                     fg3 = a0.fg.copy()
                     fg3[eh["mask"]] = False
                     a0 = A0Result(a0.rgba, fg3, a0.bg_mode, a0.bg_confidence,
@@ -393,16 +409,21 @@ class GridLockNormalize:
                                   effective_tau=a0.effective_tau,
                                   effective_tau_reason=a0.effective_tau_reason,
                                   tau_diag=a0.tau_diag)
-                    eh_info = {"enabled": True, "detected": True, "removed": True,
-                               "status": "removed", "holes_count": int(eh["holes"]),
-                               "pixels": int(eh["pixels"]), "bbox": list(eh["bbox"])}
+                    eh_info.update({"detected": True, "removed": True,
+                                    "status": "removed",
+                                    "holes_count": int(eh["holes"]),
+                                    "pixels": int(eh["pixels"]),
+                                    "bbox": list(eh["bbox"])})
             sp_info: dict[str, Any] = {
-                "enabled": speck_max > 0, "threshold": speck_max,
+                "enabled": speck_max > 0, "mode": smode, "threshold": speck_max,
+                "min_gap_px": sgap,
                 "removed_components": 0, "removed_pixels": 0,
+                "kept_high_contrast": 0, "kept_near_subject": 0,
             }
             if speck_max > 0:
                 d_bg = bg_distance_map(rgba, a0, bg_model)
-                fg4, sp = remove_stray_specks(a0.fg, d_bg, speck_max)
+                fg4, sp = remove_stray_specks(a0.fg, d_bg, speck_max, mode=smode,
+                                              min_gap_px=sgap)
                 if sp["removed_components"] > 0:
                     a0 = A0Result(a0.rgba, fg4, a0.bg_mode, a0.bg_confidence,
                                   a0.opacity, a0.warnings,
@@ -412,6 +433,7 @@ class GridLockNormalize:
                 sp_info["removed_components"] = int(sp["removed_components"])
                 sp_info["removed_pixels"] = int(sp["removed_pixels"])
                 sp_info["kept_high_contrast"] = int(sp["kept_high_contrast"])
+                sp_info["kept_near_subject"] = int(sp["kept_near_subject"])
             kwargs: dict[str, Any] = dict(
                 mode=m,
                 target_size=(tgt if m == "pixelize" else None),

@@ -479,8 +479,8 @@ def test_enclosed_hole_absent_when_no_hole():
 
     rgba, _, _, _, _ = _fixture_holes(hole=False)
     a0 = step_a0_gradient(rgba, tau_bg=0.06, adaptive=True)
-    assert enclosed_bg_hole_mask(rgba, a0, a0.effective_tau,
-                                 bg_model="gradient") is None
+    eh = enclosed_bg_hole_mask(rgba, a0, a0.effective_tau, bg_model="gradient")
+    assert eh is None or eh.get("mask") is None
 
 
 def test_node_enclosed_holes_toggle_default_off_and_removed_when_on():
@@ -491,6 +491,7 @@ def test_node_enclosed_holes_toggle_default_off_and_removed_when_on():
     eh0 = json.loads(ij0)["enclosed_holes"]
     assert eh0 == {"enabled": False, "detected": False, "removed": False,
                    "status": "disabled"}
+    assert json.loads(ij0)["speck_cleanup"]["mode"] == "isolated"
     _, _, _, ij1 = _norm().normalize(img, mode="snap", manual_pitch=3.0,
                                      bg_model="gradient", remove_enclosed_holes=True)
     info = json.loads(ij1)
@@ -514,7 +515,8 @@ def test_remove_stray_specks_drops_bg_specks_and_keeps_flame_and_eye():
     rgba, msk, eye, spm, flm = _fixture_holes()
     a0 = step_a0_gradient(rgba, tau_bg=0.06, adaptive=True)
     d = bg_distance_map(rgba, a0, "gradient")
-    fg2, info = remove_stray_specks(a0.fg, d, 24)
+    # bg_like mode: background-coloured specks go, the orange flame stays
+    fg2, info = remove_stray_specks(a0.fg, d, 24, mode="bg_like")
     assert info["removed_components"] >= 1
     assert info["removed_pixels"] > 0
     assert int((fg2 & spm).sum()) == 0                  # specks gone
@@ -532,11 +534,14 @@ def test_node_speck_cleanup_toggle_and_telemetry():
     _, _, _, ij0 = _norm().normalize(img, mode="snap", manual_pitch=3.0,
                                      bg_model="gradient")
     assert json.loads(ij0)["speck_cleanup"] == {
-        "enabled": False, "threshold": 0, "removed_components": 0, "removed_pixels": 0}
+        "enabled": False, "mode": "isolated", "threshold": 0, "min_gap_px": 12,
+        "removed_components": 0, "removed_pixels": 0,
+        "kept_high_contrast": 0, "kept_near_subject": 0}
     _, _, _, ij1 = _norm().normalize(img, mode="snap", manual_pitch=3.0,
-                                     bg_model="gradient", remove_specks_max_px=24)
+                                     bg_model="gradient", remove_specks_max_px=24,
+                                     speck_mode="bg_like")
     sp = json.loads(ij1)["speck_cleanup"]
-    assert sp["enabled"] is True and sp["threshold"] == 24
+    assert sp["enabled"] is True and sp["threshold"] == 24 and sp["mode"] == "bg_like"
     assert sp["removed_components"] >= 1 and sp["removed_pixels"] > 0
     assert sp["kept_high_contrast"] >= 1                 # the orange flame
     # specks are removed from the full-res fg before cell sampling (1x ratio may
@@ -544,6 +549,8 @@ def test_node_speck_cleanup_toggle_and_telemetry():
     assert sp["removed_pixels"] >= 4
     with pytest.raises(ValueError):
         _norm().normalize(img, mode="snap", remove_specks_max_px=999)
+    with pytest.raises(ValueError):
+        _norm().normalize(img, mode="snap", speck_mode="nope")
 
 
 def test_speck_cleanup_never_touches_connected_components():
@@ -552,7 +559,135 @@ def test_speck_cleanup_never_touches_connected_components():
     rgba, msk, eye, spm, flm = _fixture_holes(specks=False)
     a0 = step_a0_gradient(rgba, tau_bg=0.06, adaptive=True)
     d = bg_distance_map(rgba, a0, "gradient")
-    fg2, info = remove_stray_specks(a0.fg, d, 256)     # huge threshold
+    fg2, info = remove_stray_specks(a0.fg, d, 256, mode="all_small")  # huge threshold
     # eye is inside the main subject component -> never removed
     assert int((fg2 & msk).sum()) == int((a0.fg & msk).sum())
     assert bool((fg2 & eye).any())
+
+
+# --- follow-up 2: shadowed enclosed holes + rejection telemetry, isolated embers
+
+def _fixture_shadow_hole(dark: float = 0.15, embers: bool = True, near_flame: bool = True):
+    """Enclosed leg gap filled with a darker neutral shadow; orange embers."""
+    rng = np.random.default_rng(0)
+    w, h = 672, 378
+    yy = np.linspace(0, 1, h)[:, None, None]
+    xx = np.linspace(0, 1, w)[None, :, None]
+    t = 0.55 * yy + 0.45 * xx
+    bg = (np.array([240, 241, 243.])[None, None, :] * (1 - t)
+          + np.array([214, 216, 220.])[None, None, :] * t)
+    img = np.clip(bg + rng.normal(0, 6, (h, w, 3)), 0, 255)
+    m = Image.new("L", (w, h), 0)
+    d = ImageDraw.Draw(m)
+    d.rectangle((225, 100, 450, 260), fill=255)
+    d.rectangle((250, 260, 300, 350), fill=255)
+    d.rectangle((375, 260, 425, 350), fill=255)
+    d.rectangle((225, 260, 250, 280), fill=255)
+    d.rectangle((425, 260, 450, 280), fill=255)
+    d.rectangle((300, 260, 375, 280), fill=255)
+    d.rectangle((300, 340, 375, 350), fill=255)
+    msk = np.asarray(m, dtype=bool)
+    arr = img.copy()
+    arr[msk] = np.array([46, 72, 118.]) + rng.normal(0, 4, (int(msk.sum()), 3))
+    hole = np.zeros((h, w), bool)
+    hole[280:340, 300:375] = True
+    if dark > 0:
+        arr[hole] = arr[hole] * (1 - dark)
+    e = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(e).ellipse((320, 150, 350, 170), fill=255)
+    eye = np.asarray(e) > 0
+    arr[eye] = np.array([245, 245, 245.])
+    p = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(p).ellipse((331, 156, 339, 164), fill=255)
+    arr[np.asarray(p) > 0] = np.array([20, 20, 20.])
+    emb = np.zeros((h, w), bool)
+    if embers:
+        for (x, y, sz) in [(60, 40, 3), (620, 45, 3), (40, 320, 2), (630, 330, 3),
+                           (150, 30, 2)]:
+            arr[y:y + sz, x:x + sz] = np.array([255, 140, 30.]) \
+                + rng.normal(0, 3, (sz, sz, 3))
+            emb[y:y + sz, x:x + sz] = True
+    near = np.zeros((h, w), bool)
+    if near_flame:
+        arr[93:97, 300:305] = np.array([255, 150, 40.])   # 3 px above the body
+        near[93:97, 300:305] = True
+    arr = np.clip(arr, 0, 255).astype(np.uint8)
+    im = Image.fromarray(arr, "RGB")
+    b = io.BytesIO()
+    im.save(b, "JPEG", quality=85)
+    b.seek(0)
+    im = Image.open(b).convert("RGB")
+    return np.dstack([np.asarray(im), np.full((h, w), 255, np.uint8)]), msk, eye, hole, emb, near
+
+
+def test_shadowed_enclosed_hole_is_caught_with_shadow_margin_and_eye_spared():
+    from gridlock.preprocess import step_a0_gradient, enclosed_bg_hole_mask
+
+    rgba, msk, eye, hole, _, _ = _fixture_shadow_hole(dark=0.15)
+    a0 = step_a0_gradient(rgba, tau_bg=0.06, adaptive=True)
+    eh = enclosed_bg_hole_mask(rgba, a0, a0.effective_tau, bg_model="gradient")
+    assert eh is not None and eh["mask"] is not None
+    assert int((eh["mask"] & hole).sum()) > 0.9 * int(hole.sum())
+    assert int((eh["mask"] & eye).sum()) == 0
+    # the white eye is listed as a rejected candidate, never dropped silently
+    reasons = {r["reason"] for r in eh["rejected"]}
+    assert "brighter_than_background" in reasons
+    for r in eh["rejected"]:
+        assert {"bbox", "pixels", "area_ratio", "p50", "p90", "reason"} <= set(r)
+
+
+def test_very_dark_shadow_is_rejected_and_reported_not_silent():
+    from gridlock.preprocess import step_a0_gradient, enclosed_bg_hole_mask
+
+    rgba, _, eye, hole, _, _ = _fixture_shadow_hole(dark=0.5)
+    a0 = step_a0_gradient(rgba, tau_bg=0.06, adaptive=True)
+    eh = enclosed_bg_hole_mask(rgba, a0, a0.effective_tau, bg_model="gradient")
+    assert eh is not None
+    assert eh["mask"] is None
+    assert eh["rejected"], "rejected candidates must be reported"
+    assert any(r["reason"] in ("p50_exceeds_guard", "p90_exceeds_guard")
+               for r in eh["rejected"])
+
+
+def test_node_enclosed_holes_telemetry_lists_rejected():
+    rgba, _, _, _, _, _ = _fixture_shadow_hole(dark=0.15)
+    img = rgba[None, :, :, :3].astype(np.float32) / 255.0
+    _, _, _, ij = _norm().normalize(img, mode="snap", manual_pitch=3.0,
+                                    bg_model="gradient", remove_enclosed_holes=True)
+    eh = json.loads(ij)["enclosed_holes"]
+    assert eh["status"] == "removed" and eh["holes_count"] == 1
+    assert eh["rejected_count"] >= 1 and len(eh["rejected"]) >= 1
+    r0 = eh["rejected"][0]
+    assert {"bbox", "pixels", "area_ratio", "p50", "p90", "reason"} <= set(r0)
+
+
+def test_isolated_speck_mode_removes_embers_far_and_keeps_near_flame():
+    from gridlock.preprocess import step_a0_gradient, bg_distance_map, remove_stray_specks
+
+    rgba, msk, eye, _, emb, near = _fixture_shadow_hole(embers=True, near_flame=True)
+    a0 = step_a0_gradient(rgba, tau_bg=0.06, adaptive=True)
+    d = bg_distance_map(rgba, a0, "gradient")
+    # bg_like keeps high-contrast embers (the old 0/169 behaviour)
+    _, info_bg = remove_stray_specks(a0.fg, d, 24, mode="bg_like")
+    assert info_bg["removed_components"] == 0
+    assert info_bg["kept_high_contrast"] >= 1
+    # isolated: far embers go, the flame 8 px above the body stays
+    fg2, info = remove_stray_specks(a0.fg, d, 24, mode="isolated", min_gap_px=12)
+    assert info["removed_components"] >= 1
+    assert int((fg2 & emb).sum()) == 0
+    assert int((fg2 & near).sum()) == int((a0.fg & near).sum())  # near flame kept
+    assert bool((fg2 & eye).any())
+    assert int((fg2 & msk).sum()) == int((a0.fg & msk).sum())
+
+
+def test_node_speck_mode_default_isolated_and_telemetry_fields():
+    rgba, _, _, _, emb, near = _fixture_shadow_hole(embers=True, near_flame=True)
+    img = rgba[None, :, :, :3].astype(np.float32) / 255.0
+    _, _, _, ij = _norm().normalize(img, mode="snap", manual_pitch=3.0,
+                                    bg_model="gradient", remove_specks_max_px=24)
+    sp = json.loads(ij)["speck_cleanup"]
+    assert sp["mode"] == "isolated" and sp["min_gap_px"] == 12
+    assert sp["removed_components"] >= 1
+    assert sp["kept_near_subject"] >= 1
+    assert {"enabled", "mode", "threshold", "removed_components", "removed_pixels",
+            "kept_high_contrast", "kept_near_subject"} <= set(sp)

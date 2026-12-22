@@ -1070,60 +1070,94 @@ def _detect_floor_reflection(rgba: np.ndarray, a0: "A0Result",
             "contrast_ratio": round(float(c_refl / c_main), 3), "mask": refl}
 
 
-def _enclosed_holes_from_d(fg: np.ndarray, d: np.ndarray, tau: float,
-                           min_frac: float = 0.002, max_frac: float = 0.15,
-                           ring_mult: float = 1.5) -> np.ndarray | None:
-    """Shared core: fg pixels close to the background model that form an
-    enclosed component (does not touch the image border) of a sane area.
+def _enclosed_holes_analyze(fg: np.ndarray, d: np.ndarray, tau: float, *,
+                            min_frac: float = 0.002, max_frac: float = 0.15,
+                            ring_mult: float = 1.5, allow_shadow: bool = False,
+                            chroma: np.ndarray | None = None,
+                            lum_delta: np.ndarray | None = None) -> tuple[np.ndarray | None, list[dict], int]:
+    """Evaluate enclosed background pockets; return ``(mask, rejected)``.
 
-    ``d`` is the OKLab distance to the active background model (flat colour or
-    the bilinear gradient field).  Tiny regions (eye highlights, teeth gaps)
-    fall below ``min_frac`` and are ignored; huge regions (a whole subject
-    coloured like the backdrop) exceed ``max_frac``.  The accepted mask is grown
-    by one pixel into near-background ring pixels (``d <= tau * ring_mult``) so
-    a soft edge inside the hole does not survive 1x cell sampling.
+    A candidate is a foreground component close to the active background model
+    that does not touch the image border or the outer background.  With
+    ``allow_shadow`` a *neutral, slightly darker* margin is also accepted
+    (shadowed gray trapped between legs or under wings) while a brighter
+    neutral region (white eye / teeth) or a coloured subject part is rejected.
+    Every rejected candidate that was considered is reported so nothing is
+    dropped silently.
     """
     from .topology import label_components
 
+    rejected: list[dict] = []
     if not fg.any() or fg.all():
-        return None
-    close = fg & (d <= tau)
+        return None, rejected, 0
+    strict = fg & (d <= tau)
+    if allow_shadow:
+        loose = max(float(tau), 0.25)
+        close = strict | (fg & (d <= loose))
+        if chroma is not None:
+            close &= ~fg | (chroma <= 0.02) | strict
+        if lum_delta is not None:
+            close &= ~fg | (lum_delta <= 0.01) | strict
+        # neutral darker pockets beyond the loose radius are still *considered*
+        # (so a very dark shadow is reported as rejected, not silently skipped)
+        if chroma is not None and lum_delta is not None:
+            close |= fg & (chroma <= 0.02) & (lum_delta < -0.01)
+        close &= fg
+    else:
+        close = strict
     if not close.any():
-        return None
+        return None, rejected, 0
     lab_cc, n = label_components(close, conn8=False)
     if n == 0:
-        return None
+        return None, rejected, 0
     total = float(fg.sum())
     h, w = fg.shape
     areas = np.bincount(lab_cc.reshape(-1), minlength=n + 1)
     outer_bg = ~fg
+    p50_lim = 0.5 * (max(float(tau), 0.25) if allow_shadow else float(tau))
+    p90_lim = max(float(tau), 0.25) if allow_shadow else float(tau)
     keep: list[int] = []
     for i in range(1, n + 1):
         a = int(areas[i])
         frac = a / max(1.0, total)
-        if frac < min_frac or frac > max_frac:
-            continue
         sel = lab_cc == i
         ys, xs = np.nonzero(sel)
-        if ys.min() == 0 or xs.min() == 0 or ys.max() == h - 1 or xs.max() == w - 1:
-            continue
-        # must be truly enclosed: not touching the outer background
-        nb = np.zeros_like(sel)
-        nb[1:, :] |= sel[:-1, :]; nb[:-1, :] |= sel[1:, :]
-        nb[:, 1:] |= sel[:, :-1]; nb[:, :-1] |= sel[:, 1:]
-        if (nb & outer_bg).any():
-            continue
-        # must match the background model closely (bulk, not just a few pixels):
-        # this keeps a white eye / teeth (similar hue, high contrast against the
-        # model) from being mistaken for a background pocket
+        bbox = [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1]
         dv = d[sel]
-        if float(np.percentile(dv, 50)) > 0.5 * tau:
-            continue
-        if float(np.percentile(dv, 90)) > tau:
-            continue
-        keep.append(i)
+        p50 = float(np.percentile(dv, 50))
+        p90 = float(np.percentile(dv, 90))
+        entry = {"bbox": bbox, "pixels": a, "area_ratio": round(frac, 4),
+                 "p50": round(p50, 4), "p90": round(p90, 4)}
+        reason = None
+        if frac < min_frac:
+            reason = "area_too_small"
+        elif frac > max_frac:
+            reason = "area_too_large"
+        elif (ys.min() == 0 or xs.min() == 0
+              or ys.max() == h - 1 or xs.max() == w - 1):
+            reason = "touches_border"
+        else:
+            nb = np.zeros_like(sel)
+            nb[1:, :] |= sel[:-1, :]; nb[:-1, :] |= sel[1:, :]
+            nb[:, 1:] |= sel[:, :-1]; nb[:, :-1] |= sel[:, 1:]
+            if (nb & outer_bg).any():
+                reason = "touches_outer_bg"
+            elif allow_shadow and chroma is not None and float(np.percentile(chroma[sel], 90)) > 0.03:
+                reason = "high_contrast_subject"
+            elif allow_shadow and lum_delta is not None and float(np.percentile(lum_delta[sel], 50)) > 0.01:
+                reason = "brighter_than_background"
+            elif p50 > p50_lim:
+                reason = "p50_exceeds_guard"
+            elif p90 > p90_lim:
+                reason = "p90_exceeds_guard"
+        if reason is None:
+            keep.append(i)
+        elif reason not in ("area_too_small", "touches_outer_bg", "touches_border"):
+            entry["reason"] = reason
+            rejected.append(entry)
+    rejected.sort(key=lambda r: -r["pixels"])
     if not keep:
-        return None
+        return None, rejected, 0
     mask = np.isin(lab_cc, keep)
     if ring_mult > 1.0:
         ring = fg & ~mask & (d <= tau * ring_mult)
@@ -1135,6 +1169,15 @@ def _enclosed_holes_from_d(fg: np.ndarray, d: np.ndarray, tau: float,
             if np.array_equal(nxt, mask):
                 break
             mask = nxt
+    return mask, rejected, len(keep)
+
+
+def _enclosed_holes_from_d(fg: np.ndarray, d: np.ndarray, tau: float,
+                           min_frac: float = 0.002, max_frac: float = 0.15,
+                           ring_mult: float = 1.5) -> np.ndarray | None:
+    """Shared core (Studio suggestion path): see :func:`_enclosed_holes_analyze`."""
+    mask, _, _ = _enclosed_holes_analyze(fg, d, tau, min_frac=min_frac,
+                                         max_frac=max_frac, ring_mult=ring_mult)
     return mask
 
 
@@ -1177,25 +1220,28 @@ def _detect_enclosed_bg_holes(rgba: np.ndarray, a0: "A0Result", tau: float = 0.0
 def enclosed_bg_hole_mask(rgba: np.ndarray, a0: "A0Result", tau: float,
                           bg_model: str = "corner",
                           min_frac: float = 0.002,
-                          max_frac: float = 0.15) -> dict | None:
+                          max_frac: float = 0.15,
+                          allow_shadow: bool = True) -> dict | None:
     """Enclosed background holes against the active background model.
 
     ``bg_model="corner"`` uses the flat background colour (same as
     :func:`_detect_enclosed_bg_holes`); ``bg_model="gradient"`` measures the
     distance to the bilinear corner field so gradient-coloured pockets between
-    legs or under wings match.  Returns ``{"mask", "holes", "pixels", "bbox"}``
-    or ``None``.
+    legs or under wings match.  With ``allow_shadow`` (default) a neutral
+    region slightly darker than the backdrop (ground shadow trapped between
+    legs) is also accepted; brighter neutral regions (white eye / teeth) and
+    coloured subject parts are rejected.  Returns ``{"mask", "holes", "pixels",
+    "bbox", "rejected"}`` or ``None`` (``rejected`` lists considered candidates
+    that were refused, so nothing is dropped silently).
     """
     from .color_arr import rgb8_to_oklab_arr
 
     fg = a0.fg
     if not fg.any() or fg.all():
         return None
+    lab_img = rgb8_to_oklab_arr(rgba[:, :, :3])
     if bg_model == "gradient":
-        bg_field = _bilinear_bg_field(rgba)
-        lab_img = rgb8_to_oklab_arr(rgba[:, :, :3])
-        blab = rgb8_to_oklab_arr(bg_field)
-        d = np.sqrt(((lab_img - blab) ** 2).sum(-1))
+        blab = rgb8_to_oklab_arr(_bilinear_bg_field(rgba))
     else:
         if a0.bg_mode != "solid":
             return None
@@ -1204,23 +1250,21 @@ def enclosed_bg_hole_mask(rgba: np.ndarray, a0: "A0Result", tau: float,
         bg = ~fg
         bg_rgb = rgba[:, :, :3][bg].mean(axis=0)
         bg_lab = np.array(srgb8_to_oklab((float(bg_rgb[0]), float(bg_rgb[1]), float(bg_rgb[2]))))
-        lab_img = rgb8_to_oklab_arr(rgba[:, :, :3])
-        d = np.sqrt(((lab_img - bg_lab[None, None, :]) ** 2).sum(-1))
-    close = fg & (d <= tau)
-    if not close.any():
-        return None
-    from .topology import label_components
-
-    lab_cc, n = label_components(close, conn8=False)
-    mask = _enclosed_holes_from_d(fg, d, tau, min_frac=min_frac, max_frac=max_frac)
+        blab = np.broadcast_to(bg_lab[None, None, :], lab_img.shape)
+    d = np.sqrt(((lab_img - blab) ** 2).sum(-1))
+    chroma = np.hypot(lab_img[:, :, 1], lab_img[:, :, 2])
+    lum_delta = lab_img[:, :, 0] - blab[:, :, 0]
+    mask, rejected, n_keep = _enclosed_holes_analyze(
+        fg, d, tau, min_frac=min_frac, max_frac=max_frac,
+        allow_shadow=allow_shadow, chroma=chroma, lum_delta=lum_delta)
     if mask is None:
-        return None
+        return {"kind": "enclosed_bg_holes", "mask": None, "holes": 0,
+                "pixels": 0, "bbox": None, "rejected": rejected}
     ys, xs = np.nonzero(mask)
-    ids = np.unique(lab_cc[mask & close])
-    holes = int((ids > 0).sum())
-    return {"kind": "enclosed_bg_holes", "mask": mask, "holes": max(1, holes),
+    return {"kind": "enclosed_bg_holes", "mask": mask, "holes": max(1, n_keep),
             "pixels": int(mask.sum()),
-            "bbox": [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1]}
+            "bbox": [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1],
+            "rejected": rejected}
 
 
 def bg_distance_map(rgba: np.ndarray, a0: "A0Result", bg_model: str) -> np.ndarray:
@@ -1246,28 +1290,57 @@ def bg_distance_map(rgba: np.ndarray, a0: "A0Result", bg_model: str) -> np.ndarr
     return np.sqrt(((lab_img - bg_lab[None, None, :]) ** 2).sum(-1))
 
 
-def remove_stray_specks(fg: np.ndarray, d: np.ndarray, max_px: int,
-                        max_delta_e: float = 0.15) -> tuple[np.ndarray, dict]:
-    """Drop tiny disconnected foreground islands that look like background noise.
+SPECK_MODES = ("bg_like", "isolated", "all_small")
 
-    A speck is a foreground component that is not the main subject, has at most
-    ``max_px`` full-resolution pixels, and is close to the background model
-    (median OKLab distance ``d`` <= ``max_delta_e``).  Subject parts that are
-    connected to the main component (eyes, teeth) are never touched, and a
-    saturated detached flame/particle has a large ``d`` so it is kept too.
-    Returns ``(fg_new, {"removed_components", "removed_pixels", "kept_bright"})``.
+
+def _dilate_bool(mask: np.ndarray, iters: int) -> np.ndarray:
+    out = mask.copy()
+    for _ in range(max(0, iters)):
+        g = out.copy()
+        g[1:, :] |= out[:-1, :]; g[:-1, :] |= out[1:, :]
+        g[:, 1:] |= out[:, :-1]; g[:, :-1] |= out[:, 1:]
+        g[1:, 1:] |= out[:-1, :-1]; g[1:, :-1] |= out[:-1, 1:]
+        g[:-1, 1:] |= out[1:, :-1]; g[:-1, :-1] |= out[1:, 1:]
+        out = g
+    return out
+
+
+def remove_stray_specks(fg: np.ndarray, d: np.ndarray, max_px: int,
+                        mode: str = "bg_like", min_gap_px: int = 12,
+                        max_delta_e: float = 0.15) -> tuple[np.ndarray, dict]:
+    """Drop tiny disconnected foreground islands (stray dots / embers).
+
+    A speck is a foreground component that is not the main subject and has at
+    most ``max_px`` full-resolution pixels.  ``mode`` decides which ones go:
+
+    * ``bg_like`` (default, most conservative): only components whose median
+      OKLab distance to the background model ``d`` is <= ``max_delta_e``
+      (background-coloured noise).  Coloured embers are kept.
+    * ``isolated``: components farther than ``min_gap_px`` full-resolution
+      pixels (8-connected gap) from the main subject component — stray embers
+      detached from the silhouette.  Flame tongues near or attached to the body
+      stay.
+    * ``all_small``: every detached component up to ``max_px`` pixels.
+
+    Subject parts connected to the main component (eyes, teeth) are never
+    touched in any mode.  Returns ``(fg_new, info)`` with ``removed_components``,
+    ``removed_pixels``, ``kept_high_contrast`` and ``kept_near_subject``.
     """
     from .topology import label_components
 
     out = fg.copy()
-    info = {"removed_components": 0, "removed_pixels": 0, "kept_high_contrast": 0}
-    if max_px <= 0 or not fg.any():
+    info = {"removed_components": 0, "removed_pixels": 0,
+            "kept_high_contrast": 0, "kept_near_subject": 0}
+    if max_px <= 0 or not fg.any() or mode not in SPECK_MODES:
         return out, info
     lab, n = label_components(fg, conn8=True)
     if n <= 1:
         return out, info
     areas = np.bincount(lab.reshape(-1), minlength=n + 1)
     main = int(np.argmax(areas[1:])) + 1
+    near_main = None
+    if mode == "isolated":
+        near_main = _dilate_bool(lab == main, int(min_gap_px))
     for i in range(1, n + 1):
         if i == main:
             continue
@@ -1275,9 +1348,14 @@ def remove_stray_specks(fg: np.ndarray, d: np.ndarray, max_px: int,
         if a > max_px:
             continue
         sel = lab == i
-        if float(np.median(d[sel])) > max_delta_e:
-            info["kept_high_contrast"] += 1
-            continue
+        if mode == "bg_like":
+            if float(np.median(d[sel])) > max_delta_e:
+                info["kept_high_contrast"] += 1
+                continue
+        elif mode == "isolated":
+            if near_main is not None and bool((near_main & sel).any()):
+                info["kept_near_subject"] += 1
+                continue
         out[sel] = False
         info["removed_components"] += 1
         info["removed_pixels"] += a

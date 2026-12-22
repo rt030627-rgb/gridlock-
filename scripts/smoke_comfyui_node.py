@@ -64,6 +64,11 @@ def main(argv: list[str] | None = None) -> int:
                     help="opt-in: clear enclosed background holes inside fg")
     ap.add_argument("--remove-specks-max-px", type=int, default=0,
                     help="opt-in: drop detached fg specks up to N full-res px (0 = off)")
+    ap.add_argument("--speck-mode", default="isolated",
+                    choices=["bg_like", "isolated", "all_small"],
+                    help="which detached specks count (default isolated)")
+    ap.add_argument("--speck-min-gap-px", type=int, default=12,
+                    help="isolated mode: min gap to the main subject in full-res px")
     ap.add_argument("--no-batch-palette", action="store_true",
                     help="lock_batch_palette=False (each frame its own palette)")
     ap.add_argument("--prefix", default="gridlock")
@@ -107,6 +112,8 @@ def main(argv: list[str] | None = None) -> int:
         remove_corner_watermark=args.remove_corner_watermark,
         remove_enclosed_holes=args.remove_enclosed_holes,
         remove_specks_max_px=args.remove_specks_max_px,
+        speck_mode=args.speck_mode,
+        speck_min_gap_px=args.speck_min_gap_px,
     )
 
     saver = GridLockSaveAssets()
