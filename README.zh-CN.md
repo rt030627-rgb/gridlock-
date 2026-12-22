@@ -207,7 +207,7 @@ numpy 和 Pillow，ComfyUI 环境已自带。文件夹名保持 `gridlock-`（�
 | phase_preview p95 | **29.43 ms**（预算 50 ms） |
 | Stage A 1024px | **942.2 ms**（预算 2000 ms） |
 | 黄金摘要 | **168 cases (0 diff)** |
-| 测试 | **319 passed**（0 skipped, 0 failed; `python3 -m pytest tests -q`） |
+| 测试 | **437 passed, 10 skipped**（0 failed; `python3 -m pytest tests -q`） |
 | 依赖许可证审计 | **0 copyleft** |
 | 打包应用冒烟测试 | `--smoke-test`（静态 → 会话交换 → Stage A → PNG 导出） |
 

@@ -216,7 +216,7 @@ v0.5.7 からダウンロードヘッダは RFC 5987（`filename` ASCII フォ�
 | phase_preview p95 | **29.43 ms**（予算 50 ms） |
 | Stage A 1024px | **942.2 ms**（予算 2000 ms） |
 | ゴールデンダイジェスト | **168 cases (0 diff)** |
-| テスト | **319 passed**（0 skipped, 0 failed; `python3 -m pytest tests -q`） |
+| テスト | **437 passed, 10 skipped**（0 failed; `python3 -m pytest tests -q`） |
 | 依存ライセンス監査 | **0 copyleft** |
 | パッケージアプリのスモークテスト | `--smoke-test`（静的 → セッション交換 → Stage A → PNG エクスポート） |
 
