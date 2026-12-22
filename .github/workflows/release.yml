@@ -206,6 +206,8 @@ jobs:
             dist-zips/*.zip
             dist-zips/SHA256SUMS.txt
           generate_release_notes: false
+          prerelease: ${{ contains(github.ref_name, 'preview') || contains(github.ref_name, 'rc') || contains(github.ref_name, 'alpha') || contains(github.ref_name, 'beta') }}
+          make_latest: ${{ !(contains(github.ref_name, 'preview') || contains(github.ref_name, 'rc') || contains(github.ref_name, 'alpha') || contains(github.ref_name, 'beta')) }}
           body: |
             ## GridLock ${{ github.ref_name }}
 

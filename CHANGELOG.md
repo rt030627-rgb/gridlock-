@@ -9,6 +9,38 @@ byte-stable since v0.1.0 and every release keeps the golden corpus at 0 diff.
 
 ---
 
+## [v0.6.0-preview] — 2026-12-22 (pre-release · package version `0.6.0rc1`)
+
+**ComfyUI custom node · Sheet ZIP atlas palette mode · bit-identical speedups.**
+
+- **Step 1 — ComfyUI custom nodes** (`gridlock/comfyui/nodes.py`, `scripts/smoke_comfyui_node.py`):
+  `GridLockNormalize` (thin adapter over the core: Snap/Pixelize, `bg_model` corner|gradient,
+  `bg_tolerance`, optional `mask` alpha input) and `GridLockSaveAssets`. Opt-in cleanup toggles
+  default off: `remove_corner_watermark=False`, `remove_enclosed_holes=False`,
+  `remove_shadows=False`, `remove_specks_max_px=0` (speck mode `isolated`, `min_gap` 4 px).
+  **`alpha_cutoff=200` is ON by default** (`0` = off): pixels with `alpha < 200` are cut
+  (real-machine dragon: `transparent_ratio 0.705 → 0.728`, leg shadow and stray embers removed).
+  `examples/comfyui_gridlock_workflow.json` wires `LoadImage.MASK → GridLockNormalize.mask`.
+  Diagnostics: `scripts/inspect_region.py` with repeatable `--inspect-bbox x0,y0,x1,y1`
+  (alpha histogram, relative colour axes), `shadow_cleanup.funnel`, `bg_ref` telemetry.
+- **Step 2 — Sheet ZIP atlas palette mode** (`gridlock/server/sheet.py`, `web_bridge.py`,
+  Studio UI ×4 languages, CLI): `--atlas-palette-mode shared|per_frame`. `shared` (default)
+  keeps the old behaviour; `per_frame` gives each frame its own palette (indexed ≤ 255 colours
+  else RGBA), writes `palettes/NNN_*.gpl`, and keeps `sheet.json` `meta.format` in sync.
+  New CLI: `gridlock sheet`.
+- **Step 3 — bit-identical speedups** (`topology.py`, `sampler.py`, `palette.py`):
+  A4 alpha-CC binary-mask run union-find, A2 leader-cluster chunk vectorisation + batched
+  minority 2-means, A3 unique-colour integer-key aggregation — **1.9×–4.2×** on Desktop and
+  **2.1×–2.6×** on WASM, golden 168 cases 0 diff.
+- Tests: 319 baseline → **437 passed, 10 skipped** (Step 1 +82, Step 3 +29, Step 2 +17;
+  447 collected). Licence audit 0 copyleft. Web build 38 files / 154,910 B.
+- Version: package version `0.6.0rc1` (PEP 440); tag `v0.6.0-preview` (pre-release, not
+  marked Latest). `scripts/check_version.py` accepts a `preview`/`rc`/`alpha`/`beta` tag for
+  a matching PEP 440 pre-release of the same base version; the Release workflow marks such
+  tags as pre-release and leaves `Latest` on the previous stable release.
+
+---
+
 ## [v0.5.9] — 2026-12-21
 
 **English MotW startup dialog · Zero-server browser demo (GitHub Pages + Pyodide).**

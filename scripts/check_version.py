@@ -40,6 +40,32 @@ def init_version() -> str:
     return m.group(1)
 
 
+def _tag_matches(tag_version: str, pkg_version: str) -> bool:
+    """Accept a pre-release tag for a PEP 440 pre-release package version.
+
+    e.g. tag ``v0.6.0-preview`` (PEP 440 normalizes ``0.6.0-preview`` to
+    ``0.6.0rc0``) matches package version ``0.6.0rc1`` — same base release,
+    both pre-releases. Stable tags still require an exact match.
+    """
+    try:
+        from packaging.version import InvalidVersion, Version
+    except Exception:  # pragma: no cover - packaging missing
+        return False
+    try:
+        tv = Version(tag_version)
+        pv = Version(pkg_version)
+    except InvalidVersion:
+        return False
+    if tv == pv:
+        return True
+    return (
+        tv.base_version == pv.base_version
+        and tv.is_prerelease
+        and pv.is_prerelease
+        and "preview" in tag_version.lower()
+    )
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--tag", default=None)
@@ -62,9 +88,11 @@ def main() -> int:
     if tag:
         tv = tag[1:] if tag.startswith("v") else tag
         print(f"git tag                : {tag} -> {tv}")
-        if tv != pv:
+        if tv != pv and not _tag_matches(tv, pv):
             print(f"FAIL: tag version ({tv}) != package version ({pv})")
             ok = False
+        elif tv != pv:
+            print(f"note: pre-release tag {tag} accepted for package version {pv}")
     elif args.require_tag:
         print("FAIL: no git tag given/found and --require-tag was set")
         ok = False
