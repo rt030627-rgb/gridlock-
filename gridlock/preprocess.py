@@ -1070,6 +1070,74 @@ def _detect_floor_reflection(rgba: np.ndarray, a0: "A0Result",
             "contrast_ratio": round(float(c_refl / c_main), 3), "mask": refl}
 
 
+def _enclosed_holes_from_d(fg: np.ndarray, d: np.ndarray, tau: float,
+                           min_frac: float = 0.002, max_frac: float = 0.15,
+                           ring_mult: float = 1.5) -> np.ndarray | None:
+    """Shared core: fg pixels close to the background model that form an
+    enclosed component (does not touch the image border) of a sane area.
+
+    ``d`` is the OKLab distance to the active background model (flat colour or
+    the bilinear gradient field).  Tiny regions (eye highlights, teeth gaps)
+    fall below ``min_frac`` and are ignored; huge regions (a whole subject
+    coloured like the backdrop) exceed ``max_frac``.  The accepted mask is grown
+    by one pixel into near-background ring pixels (``d <= tau * ring_mult``) so
+    a soft edge inside the hole does not survive 1x cell sampling.
+    """
+    from .topology import label_components
+
+    if not fg.any() or fg.all():
+        return None
+    close = fg & (d <= tau)
+    if not close.any():
+        return None
+    lab_cc, n = label_components(close, conn8=False)
+    if n == 0:
+        return None
+    total = float(fg.sum())
+    h, w = fg.shape
+    areas = np.bincount(lab_cc.reshape(-1), minlength=n + 1)
+    outer_bg = ~fg
+    keep: list[int] = []
+    for i in range(1, n + 1):
+        a = int(areas[i])
+        frac = a / max(1.0, total)
+        if frac < min_frac or frac > max_frac:
+            continue
+        sel = lab_cc == i
+        ys, xs = np.nonzero(sel)
+        if ys.min() == 0 or xs.min() == 0 or ys.max() == h - 1 or xs.max() == w - 1:
+            continue
+        # must be truly enclosed: not touching the outer background
+        nb = np.zeros_like(sel)
+        nb[1:, :] |= sel[:-1, :]; nb[:-1, :] |= sel[1:, :]
+        nb[:, 1:] |= sel[:, :-1]; nb[:, :-1] |= sel[:, 1:]
+        if (nb & outer_bg).any():
+            continue
+        # must match the background model closely (bulk, not just a few pixels):
+        # this keeps a white eye / teeth (similar hue, high contrast against the
+        # model) from being mistaken for a background pocket
+        dv = d[sel]
+        if float(np.percentile(dv, 50)) > 0.5 * tau:
+            continue
+        if float(np.percentile(dv, 90)) > tau:
+            continue
+        keep.append(i)
+    if not keep:
+        return None
+    mask = np.isin(lab_cc, keep)
+    if ring_mult > 1.0:
+        ring = fg & ~mask & (d <= tau * ring_mult)
+        for _ in range(2):
+            g = mask.copy()
+            g[1:, :] |= mask[:-1, :]; g[:-1, :] |= mask[1:, :]
+            g[:, 1:] |= mask[:, :-1]; g[:, :-1] |= mask[:, 1:]
+            nxt = mask | (g & ring)
+            if np.array_equal(nxt, mask):
+                break
+            mask = nxt
+    return mask
+
+
 def _detect_enclosed_bg_holes(rgba: np.ndarray, a0: "A0Result", tau: float = 0.06,
                               min_frac: float = 0.002, max_frac: float = 0.15) -> dict | None:
     """v0.5.7: flat background-coloured pockets trapped inside the foreground.
@@ -1088,42 +1156,132 @@ def _detect_enclosed_bg_holes(rgba: np.ndarray, a0: "A0Result", tau: float = 0.0
         return None
     from .color_arr import rgb8_to_oklab_arr
     from .color_space import srgb8_to_oklab
-    from .topology import label_components
 
     bg = ~fg
     bg_rgb = rgba[:, :, :3][bg].mean(axis=0)
     bg_lab = np.array(srgb8_to_oklab((float(bg_rgb[0]), float(bg_rgb[1]), float(bg_rgb[2]))))
     lab_img = rgb8_to_oklab_arr(rgba[:, :, :3])
     d = np.sqrt(((lab_img - bg_lab[None, None, :]) ** 2).sum(-1))
-    close = fg & (d <= tau)
-    if not close.any():
+    mask = _enclosed_holes_from_d(fg, d, tau, min_frac=min_frac, max_frac=max_frac)
+    if mask is None:
         return None
-    lab_cc, n = label_components(close, conn8=False)
-    if n == 0:
-        return None
-    total = float(fg.sum())
-    h, w = fg.shape
-    areas = np.bincount(lab_cc.reshape(-1), minlength=n + 1)
-    keep: list[int] = []
-    for i in range(1, n + 1):
-        a = int(areas[i])
-        frac = a / max(1.0, total)
-        if frac < min_frac or frac > max_frac:
-            continue
-        ys, xs = np.nonzero(lab_cc == i)
-        if ys.min() == 0 or xs.min() == 0 or ys.max() == h - 1 or xs.max() == w - 1:
-            continue
-        keep.append(i)
-    if not keep:
-        return None
-    mask = np.isin(lab_cc, keep)
     ys, xs = np.nonzero(mask)
     area = int(mask.sum())
     return {"kind": "enclosed_bg_holes", "pixels": area,
             "bbox": [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1],
-            "ratio": round(area / max(1.0, total), 4),
+            "ratio": round(area / max(1.0, float(fg.sum())), 4),
             "color": "#%02X%02X%02X" % tuple(int(round(float(v))) for v in bg_rgb[:3]),
             "mask": mask}
+
+
+def enclosed_bg_hole_mask(rgba: np.ndarray, a0: "A0Result", tau: float,
+                          bg_model: str = "corner",
+                          min_frac: float = 0.002,
+                          max_frac: float = 0.15) -> dict | None:
+    """Enclosed background holes against the active background model.
+
+    ``bg_model="corner"`` uses the flat background colour (same as
+    :func:`_detect_enclosed_bg_holes`); ``bg_model="gradient"`` measures the
+    distance to the bilinear corner field so gradient-coloured pockets between
+    legs or under wings match.  Returns ``{"mask", "holes", "pixels", "bbox"}``
+    or ``None``.
+    """
+    from .color_arr import rgb8_to_oklab_arr
+
+    fg = a0.fg
+    if not fg.any() or fg.all():
+        return None
+    if bg_model == "gradient":
+        bg_field = _bilinear_bg_field(rgba)
+        lab_img = rgb8_to_oklab_arr(rgba[:, :, :3])
+        blab = rgb8_to_oklab_arr(bg_field)
+        d = np.sqrt(((lab_img - blab) ** 2).sum(-1))
+    else:
+        if a0.bg_mode != "solid":
+            return None
+        from .color_space import srgb8_to_oklab
+
+        bg = ~fg
+        bg_rgb = rgba[:, :, :3][bg].mean(axis=0)
+        bg_lab = np.array(srgb8_to_oklab((float(bg_rgb[0]), float(bg_rgb[1]), float(bg_rgb[2]))))
+        lab_img = rgb8_to_oklab_arr(rgba[:, :, :3])
+        d = np.sqrt(((lab_img - bg_lab[None, None, :]) ** 2).sum(-1))
+    close = fg & (d <= tau)
+    if not close.any():
+        return None
+    from .topology import label_components
+
+    lab_cc, n = label_components(close, conn8=False)
+    mask = _enclosed_holes_from_d(fg, d, tau, min_frac=min_frac, max_frac=max_frac)
+    if mask is None:
+        return None
+    ys, xs = np.nonzero(mask)
+    ids = np.unique(lab_cc[mask & close])
+    holes = int((ids > 0).sum())
+    return {"kind": "enclosed_bg_holes", "mask": mask, "holes": max(1, holes),
+            "pixels": int(mask.sum()),
+            "bbox": [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1]}
+
+
+def bg_distance_map(rgba: np.ndarray, a0: "A0Result", bg_model: str) -> np.ndarray:
+    """OKLab distance of every pixel to the active background model.
+
+    ``gradient``: distance to the bilinear corner field (same field A0 used).
+    otherwise: distance to the mean background colour (only meaningful when
+    ``a0.bg_mode == "solid"``).
+    """
+    from .color_arr import rgb8_to_oklab_arr
+
+    lab_img = rgb8_to_oklab_arr(rgba[:, :, :3])
+    if bg_model == "gradient":
+        blab = rgb8_to_oklab_arr(_bilinear_bg_field(rgba))
+        return np.sqrt(((lab_img - blab) ** 2).sum(-1))
+    from .color_space import srgb8_to_oklab
+
+    bg = ~a0.fg
+    if not bg.any():
+        return np.full(a0.fg.shape, 9.0, dtype=np.float64)
+    bg_rgb = rgba[:, :, :3][bg].mean(axis=0)
+    bg_lab = np.array(srgb8_to_oklab((float(bg_rgb[0]), float(bg_rgb[1]), float(bg_rgb[2]))))
+    return np.sqrt(((lab_img - bg_lab[None, None, :]) ** 2).sum(-1))
+
+
+def remove_stray_specks(fg: np.ndarray, d: np.ndarray, max_px: int,
+                        max_delta_e: float = 0.15) -> tuple[np.ndarray, dict]:
+    """Drop tiny disconnected foreground islands that look like background noise.
+
+    A speck is a foreground component that is not the main subject, has at most
+    ``max_px`` full-resolution pixels, and is close to the background model
+    (median OKLab distance ``d`` <= ``max_delta_e``).  Subject parts that are
+    connected to the main component (eyes, teeth) are never touched, and a
+    saturated detached flame/particle has a large ``d`` so it is kept too.
+    Returns ``(fg_new, {"removed_components", "removed_pixels", "kept_bright"})``.
+    """
+    from .topology import label_components
+
+    out = fg.copy()
+    info = {"removed_components": 0, "removed_pixels": 0, "kept_high_contrast": 0}
+    if max_px <= 0 or not fg.any():
+        return out, info
+    lab, n = label_components(fg, conn8=True)
+    if n <= 1:
+        return out, info
+    areas = np.bincount(lab.reshape(-1), minlength=n + 1)
+    main = int(np.argmax(areas[1:])) + 1
+    for i in range(1, n + 1):
+        if i == main:
+            continue
+        a = int(areas[i])
+        if a > max_px:
+            continue
+        sel = lab == i
+        if float(np.median(d[sel])) > max_delta_e:
+            info["kept_high_contrast"] += 1
+            continue
+        out[sel] = False
+        info["removed_components"] += 1
+        info["removed_pixels"] += a
+    return out, info
 
 
 def wand_region(rgba: np.ndarray, x: int, y: int, delta_e: float = 0.08) -> np.ndarray:

@@ -60,6 +60,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--bg-tolerance", type=float, default=0.06)
     ap.add_argument("--remove-corner-watermark", action="store_true",
                     help="opt-in: remove a detected detached corner blob from fg")
+    ap.add_argument("--remove-enclosed-holes", action="store_true",
+                    help="opt-in: clear enclosed background holes inside fg")
+    ap.add_argument("--remove-specks-max-px", type=int, default=0,
+                    help="opt-in: drop detached fg specks up to N full-res px (0 = off)")
     ap.add_argument("--no-batch-palette", action="store_true",
                     help="lock_batch_palette=False (each frame its own palette)")
     ap.add_argument("--prefix", default="gridlock")
@@ -101,6 +105,8 @@ def main(argv: list[str] | None = None) -> int:
         bg_model=args.bg_model,
         bg_tolerance=args.bg_tolerance,
         remove_corner_watermark=args.remove_corner_watermark,
+        remove_enclosed_holes=args.remove_enclosed_holes,
+        remove_specks_max_px=args.remove_specks_max_px,
     )
 
     saver = GridLockSaveAssets()
