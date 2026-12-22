@@ -39,8 +39,25 @@ def kmeans_pp(
     if n == 0 or k < 1:
         return np.zeros((0, 3)), np.zeros(0, dtype=int)
     k = min(k, n)
-    # k-means++ initialisation
-    first = rng.choice_index(list(weights))
+    # v2.0 Step 3: weighted index with NumPy cumulative sums instead of a Python
+    # loop over list(weights) (214k points x k = 11 s in A3 on a noisy photo).
+    # Same arithmetic as SplitMix64.choice_index: total = sum(w if w > 0 else
+    # 0.0) in index order (np.sum pairwise), target = random() * total, the
+    # first index whose inclusive prefix sum is > target (searchsorted side
+    # "right"), else the last index.
+    def _weighted_index(wv):
+        # SplitMix64.choice_index on an array: the same sequential sum and the
+        # same "first prefix sum > target" rule (cumsum adds in index order).
+        wpos = np.where(wv > 0, wv, 0.0)
+        csum = np.cumsum(wpos)
+        total = float(csum[-1]) if n else 0.0
+        if total <= 0.0:
+            return 0
+        target = rng.random() * total
+        j = int(np.searchsorted(csum, target, side="right"))
+        return min(j, n - 1)
+
+    first = _weighted_index(weights)
     centers = [points[first].copy()]
     d2 = np.sum((points - centers[0]) ** 2, axis=1)
     for _ in range(1, k):
@@ -48,7 +65,7 @@ def kmeans_pp(
         if float(w.sum()) <= 0:
             idx = rng.randrange(n)
         else:
-            idx = rng.choice_index(list(w))
+            idx = _weighted_index(w)
         centers.append(points[idx].copy())
         d2 = np.minimum(d2, np.sum((points - centers[-1]) ** 2, axis=1))
     centers = np.array(centers)
@@ -156,6 +173,35 @@ def build_ramp(
     return np.array(out)
 
 
+def _compress_unique_colours(pts: np.ndarray, ws: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """v2.0 Step 3: quantise to 3 decimals and aggregate with NumPy.
+
+    Python's round(x, 3) is round-half-even of the exact binary value; np.round
+    multiplies by 1000 first, so values whose 1000x sits within 1e-9 of a
+    half-integer are re-rounded with Python round (exact fallback).  Weights
+    are summed in point order with np.add.at (same order as the dict loop),
+    and the first-appearance order of the dict keys is kept.
+    """
+    t1000 = pts * 1000.0
+    frac = t1000 - np.floor(t1000)
+    amb_r, amb_c = np.nonzero(np.abs(frac - 0.5) < 1e-9)
+    q = np.round(pts, 3)
+    for ia, ic in zip(amb_r.tolist(), amb_c.tolist()):
+        q[ia, ic] = round(float(pts[ia, ic]), 3)
+    ki = np.rint(q * 1000.0).astype(np.int64)
+    sk = np.ascontiguousarray(ki).view(
+        np.dtype([("a", np.int64), ("b", np.int64), ("c", np.int64)])
+    ).ravel()
+    _, first, inv = np.unique(sk, return_index=True, return_inverse=True)
+    rank = np.empty(len(first), dtype=np.int64)
+    rank[np.argsort(first)] = np.arange(len(first))
+    inv2 = rank[inv]
+    acc = np.zeros(len(first), dtype=np.float64)
+    np.add.at(acc, inv2, ws)
+    order = np.argsort(first)
+    return q[first[order]], acc
+
+
 def build_palette(
     cell_lab: np.ndarray,
     cell_weights: np.ndarray,
@@ -173,12 +219,13 @@ def build_palette(
     if pts.shape[0] == 0:
         return PaletteResult(np.zeros((0, 3), dtype=np.uint8), np.zeros((0, 3)), [], 0)
 
-    uniq: dict[tuple, float] = {}
-    for p, w in zip(pts, ws):
-        key = (round(float(p[0]), 3), round(float(p[1]), 3), round(float(p[2]), 3))
-        uniq[key] = uniq.get(key, 0.0) + float(w)
-    u_pts = np.array(list(uniq.keys()))
-    u_ws = np.array(list(uniq.values()))
+    # v2.0 Step 3: quantise to 3 decimals and aggregate with NumPy.  Python's
+    # round(x, 3) is round-half-even of the exact binary value; np.round
+    # multiplies by 1000 first, so values whose 1000x sits within 1e-9 of a
+    # half-integer are re-rounded with Python round (exact fallback).  Weights
+    # are summed in point order with np.add.at (same order as the dict loop),
+    # and the first-appearance order of the dict keys is kept.
+    u_pts, u_ws = _compress_unique_colours(pts, ws)
 
     # When the distinct cell colours already fit the palette, use them exactly
     # (spec §5.3: "고유 색 < K 시 고유 색 수로 축소") — no clustering distortion.

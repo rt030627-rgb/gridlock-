@@ -213,25 +213,23 @@ def _same_colour_cc_fast(idx: np.ndarray) -> int:
     _add(a, b, (v[:-1] == v[1:]) & fg[:-1])
     _add(a[:, :-1], b[:, 1:], (v[:-1, :-1] == v[1:, 1:]) & fg[:-1, :-1])
     _add(a[:, 1:], b[:, :-1], (v[:-1, 1:] == v[1:, :-1]) & fg[:-1, 1:])
-    parent = np.arange(n_runs, dtype=np.int64)
+    parent = np.arange(n_runs, dtype=np.int32)
     if ea:
-        A = np.concatenate(ea).astype(np.int64)
-        B = np.concatenate(eb).astype(np.int64)
-        key = np.unique(np.minimum(A, B) * np.int64(n_runs) + np.maximum(A, B) + 1) - 1
-        A = key // n_runs
-        B = key % n_runs
-        # v0.5.6: same pointer-jumping union-find as _runs_cc (vectorised; the
-        # Python union loop cost 8 ms per call x 230 calls in A4).
+        # v2.0 Step 3: no packed-key np.unique (int64 key + division); edges
+        # are plain (A, B) pairs and each pass lowers the larger root to the
+        # smaller one with np.minimum.at, then fully compresses.  The root set
+        # is the same connected components (the count does not depend on
+        # union order).  parent is int32 (n_runs < 2**31).
+        A = np.concatenate(ea).astype(np.int32)
+        B = np.concatenate(eb).astype(np.int32)
         while True:
             pa = parent[A]
             pb = parent[B]
-            lo = np.minimum(pa, pb)
-            da = pa > lo
-            db = pb > lo
-            if not (da.any() or db.any()):
+            if np.array_equal(pa, pb):
                 break
-            parent[A[da]] = lo[da]
-            parent[B[db]] = lo[db]
+            lo = np.minimum(pa, pb)
+            hi = np.maximum(pa, pb)
+            np.minimum.at(parent, hi, lo)
             while True:
                 pp = parent[parent]
                 if np.array_equal(pp, parent):
@@ -321,15 +319,64 @@ def _runs_cc(vals: np.ndarray, conn8: bool = True) -> int:
 
 
 def _cc_of_mask(mask: np.ndarray, conn8: bool = True) -> int:
-    """8-connected components of ``mask`` (background cells get unique labels)."""
+    """Connected components of ``mask`` (True cells only).
+
+    v2.0 Step 3: binary-mask row runs + union-find over run ids, the same
+    algorithm as ``_same_colour_cc_fast``.  The old path gave every background
+    cell a unique label and ran ``_runs_cc`` over it, so a half-empty 448x252
+    grid produced ~113k runs (213 ms per call; A4 calls it once per
+    double-pixel trial).  True cells only: 7 ms on the same grid, identical
+    count.  Run ids and parents are int32 (n_runs < 2**31); only the packed
+    edge key is int64.
+    """
     m = np.asarray(mask, dtype=bool)
     if not m.any():
         return 0
-    v = np.ones(m.shape, dtype=np.int64)
-    bg = ~m
-    uniq = np.arange(m.size, dtype=np.int64).reshape(m.shape) + 2
-    v[bg] = uniq[bg]
-    return _runs_cc(v, conn8) - int(bg.sum())
+    h, w = m.shape
+    start = np.zeros((h, w), dtype=bool)
+    start[:, 0] = m[:, 0]
+    start[:, 1:] = m[:, 1:] & ~m[:, :-1]
+    n_runs = int(start.sum())
+    if n_runs == 0:
+        return 0
+    rid = (np.cumsum(start.ravel()) - 1).astype(np.int32).reshape(h, w)
+    ea: list[np.ndarray] = []
+    eb: list[np.ndarray] = []
+
+    def _add(a, b, cond):
+        keep = cond & (a != b)
+        if keep.any():
+            ea.append(a[keep])
+            eb.append(b[keep])
+
+    a, b = rid[:-1], rid[1:]
+    _add(a, b, m[:-1] & m[1:])
+    if conn8:
+        _add(a[:, :-1], b[:, 1:], m[:-1, :-1] & m[1:, 1:])
+        _add(a[:, 1:], b[:, :-1], m[:-1, 1:] & m[1:, :-1])
+    parent = np.arange(n_runs, dtype=np.int32)
+    if ea:
+        A = np.concatenate(ea).astype(np.int32)
+        B = np.concatenate(eb).astype(np.int32)
+        while True:
+            pa = parent[A]
+            pb = parent[B]
+            if np.array_equal(pa, pb):
+                break
+            lo = np.minimum(pa, pb)
+            hi = np.maximum(pa, pb)
+            np.minimum.at(parent, hi, lo)
+            while True:
+                pp = parent[parent]
+                if np.array_equal(pp, parent):
+                    break
+                parent = pp
+        while True:
+            pp = parent[parent]
+            if np.array_equal(pp, parent):
+                break
+            parent = pp
+    return int(len(np.unique(parent)))
 
 
 def _same_colour_cc(idx: np.ndarray) -> int:
