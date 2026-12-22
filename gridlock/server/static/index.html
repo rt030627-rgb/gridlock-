@@ -201,6 +201,43 @@
         <button id="redo-btn" class="mini" data-i18n="tools.redo">Redo</button>
       </div>
     </section>
+    <section id="parts-section">
+      <h2 data-i18n="parts.title">파츠 분할 (베타)</h2>
+      <p class="hint" data-i18n="parts.hint">1× 스프라이트에서 파츠를 제안받고 경계를 고친 뒤 Aseprite용으로 내보내세요. 원본 스프라이트는 바뀌지 않습니다.</p>
+      <div class="row parts-opts">
+        <label class="tb-field"><span data-i18n="parts.maxParts">최대 파츠</span>
+          <input id="parts-max" type="number" min="1" max="64" value="24" class="mini-num">
+        </label>
+        <label class="tb-field"><span data-i18n="parts.minPx">최소 픽셀</span>
+          <input id="parts-min-px" type="number" min="1" max="4096" value="16" class="mini-num">
+        </label>
+      </div>
+      <div class="row">
+        <button id="parts-propose" class="mini primary" data-i18n="parts.propose">파츠 제안</button>
+        <button id="parts-reset" class="mini" disabled data-i18n="parts.reset">초기화</button>
+        <button id="parts-undo" class="mini" disabled data-i18n="parts.undo">실행 취소</button>
+        <button id="parts-redo" class="mini" disabled data-i18n="parts.redo">다시 실행</button>
+      </div>
+      <div class="row">
+        <button id="parts-brush" class="mini" data-i18n="parts.brush">경계 브러시</button>
+        <label class="tb-field"><span data-i18n="parts.brushSize">브러시</span>
+          <input id="parts-brush-size" type="number" min="1" max="32" value="2" class="mini-num">
+        </label>
+        <button id="parts-new-part" class="mini" data-i18n="parts.newPart">새 파츠</button>
+      </div>
+      <p id="parts-target" class="hint" data-i18n="parts.targetNew">브러시 대상: 새 파츠</p>
+      <p id="parts-count" class="hint muted"></p>
+      <div id="parts-list" class="parts-list"></div>
+      <p id="parts-empty" class="hint" data-i18n="parts.empty">“파츠 제안”을 누르면 스프라이트를 레이어로 나눠 제안합니다.</p>
+      <p class="hint" data-i18n="parts.selectHint">병합할 파츠를 체크하고, 이름을 누르면 고칠 수 있어요.</p>
+      <div class="row">
+        <button id="parts-merge" class="mini" disabled data-i18n="parts.merge">선택 병합</button>
+      </div>
+      <div class="row">
+        <button id="parts-export-aseprite" class="export" disabled data-i18n="parts.exportAseprite">.aseprite 내보내기</button>
+        <button id="parts-export-zip" class="export" disabled data-i18n="parts.exportZip">파츠 ZIP 내보내기</button>
+      </div>
+    </section>
     <section>
       <h2 data-i18n="info.title">정보</h2>
       <dl id="info" class="info">

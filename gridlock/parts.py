@@ -1,0 +1,500 @@
+"""v2.0 Step 4: semi-automatic parts split (proposal + non-destructive editing).
+
+Pure numpy + Pillow.  Operates on an existing ``1x`` Indexed result
+(``idx`` uint8, 0 = transparent, 1..N = palette index + 1).
+
+Partition integrity invariant (checked by :func:`check_partition`):
+
+* every transparent pixel (``idx == 0``) has ``part_id == 0``
+* every opaque pixel (``idx > 0``) has exactly one ``part_id`` in ``1..K``
+* part ids are contiguous ``1..K``
+
+Compositing the per-part layers (``idx`` masked by ``part_map == p``) back
+together reproduces the original index grid pixel-for-pixel.  The original
+``1x`` sprite is never modified: a proposal is only a partition map, and the
+user inspects / edits it before exporting.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Iterable, Sequence
+
+import numpy as np
+
+from .color_space import srgb8_to_oklab
+from .topology import label_components
+
+PROPOSE_DEFAULTS = {
+    "max_parts": 24,
+    "min_part_px": 16,
+    "conn8": True,
+    "split_large": True,
+    "split_min_island_px": 400,
+    "color_split_delta_e": 0.16,
+}
+
+
+# --- small helpers -----------------------------------------------------------
+
+def _hex_to_rgb(h: str) -> tuple[int, int, int]:
+    h = h.strip().lstrip("#")
+    return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+
+
+def _bbox(mask: np.ndarray) -> list[int]:
+    ys = np.flatnonzero(mask.any(axis=1))
+    xs = np.flatnonzero(mask.any(axis=0))
+    if ys.size == 0:
+        return [0, 0, 0, 0]
+    return [int(xs[0]), int(ys[0]), int(xs[-1] - xs[0] + 1), int(ys[-1] - ys[0] + 1)]
+
+
+def _shift(arr: np.ndarray, dy: int, dx: int, fill=0) -> np.ndarray:
+    out = np.full_like(arr, fill)
+    h, w = arr.shape
+    ys0, ys1 = max(0, dy), min(h, h + dy)
+    xs0, xs1 = max(0, dx), min(w, w + dx)
+    yd0, yd1 = max(0, -dy), min(h, h - dy)
+    xd0, xd1 = max(0, -dx), min(w, w - dx)
+    if ys1 > ys0 and xs1 > xs0:
+        out[ys0:ys1, xs0:xs1] = arr[yd0:yd1, xd0:xd1]
+    return out
+
+
+def _erode(mask: np.ndarray, r: int) -> np.ndarray:
+    m = mask.copy()
+    for _ in range(r):
+        m = m & _shift(m, 1, 0, False) & _shift(m, -1, 0, False) \
+              & _shift(m, 0, 1, False) & _shift(m, 0, -1, False)
+    return m
+
+
+def _grow_labels(labels: np.ndarray, region: np.ndarray, steps: int) -> np.ndarray:
+    """Grow labelled seeds into ``region`` (4-neighbourhood), up to ``steps`` rings."""
+    lab = labels.copy()
+    for _ in range(steps):
+        unknown = region & (lab == 0)
+        if not unknown.any():
+            break
+        cand = np.zeros_like(lab)
+        for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            cand = np.maximum(cand, _shift(lab, dy, dx, 0))
+        lab = np.where(unknown & (cand > 0), cand, lab)
+    return lab
+
+
+def _fill_remaining(labels: np.ndarray, region: np.ndarray) -> np.ndarray:
+    """Assign any unlabelled pixels of ``region`` to a neighbouring label (BFS)."""
+    lab = labels.copy()
+    guard = 0
+    while True:
+        unknown = region & (lab == 0)
+        if not unknown.any():
+            break
+        cand = np.zeros_like(lab)
+        for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+            cand = np.maximum(cand, _shift(lab, dy, dx, 0))
+        nxt = np.where(unknown & (cand > 0), cand, lab)
+        if np.array_equal(nxt, lab):
+            # isolated island with no seed (should not happen): seed it here
+            ys, xs = np.nonzero(unknown)
+            nxt[ys[0], xs[0]] = int(lab.max()) + 1
+        lab = nxt
+        guard += 1
+        if guard > 4096:
+            break
+    return lab
+
+
+# --- proposal ----------------------------------------------------------------
+
+def _families_for(idx: np.ndarray, palette_hex: Sequence[str], delta_e: float) -> np.ndarray:
+    """Palette index -> colour-family id.  Families are greedily merged by OKLab."""
+    fam = np.zeros(256, dtype=np.int32)
+    vals = [int(v) for v in np.unique(idx[idx > 0])]
+    if not vals:
+        return fam
+    labs = []
+    for v in vals:
+        h = palette_hex[v - 1] if v - 1 < len(palette_hex) else "#000000"
+        labs.append(srgb8_to_oklab(_hex_to_rgb(h)))
+    labs = np.asarray(labs, dtype=np.float64)
+    reps: list[int] = []          # index into labs
+    for i in range(len(vals)):
+        d = np.sqrt(((labs[reps] - labs[i]) ** 2).sum(axis=1)) if reps else np.array([])
+        if d.size and float(d.min()) <= delta_e:
+            fam[vals[i]] = int(np.argmin(d)) + 1
+        else:
+            reps.append(i)
+            fam[vals[i]] = len(reps)
+    return fam
+
+
+def _is_balanced(lab: np.ndarray, region: np.ndarray, max_dominant: float = 0.92) -> bool:
+    """Reject a split where one piece swallowed almost everything.
+
+    A meaningful proposal leaves at least two pieces of substance: the largest
+    piece holds at most ``max_dominant`` of the region and the second largest
+    at least 8% of it (or 4x min_part_px, whichever is smaller).
+    """
+    sizes = sorted((int(c) for c in np.bincount(lab[region].ravel())[1:] if c > 0), reverse=True)
+    if len(sizes) < 2:
+        return False
+    area = int(region.sum())
+    return sizes[0] <= max_dominant * area and sizes[1] >= max(16, 0.05 * area)
+
+
+def _split_island(island: np.ndarray, idx: np.ndarray, palette_hex: Sequence[str],
+                  opts: dict[str, Any], budget: int) -> tuple[np.ndarray, str]:
+    """Try to split one connected island into at most ``budget`` pieces.
+
+    Strategy order: (1) morphological bottleneck separation — erode until the
+    body breaks into 2+ substantial pieces, then grow the seeds back;
+    (2) colour-family regions — connected components inside each OKLab colour
+    family (a dragon's body, wings, flames and eyes land in different
+    families).  Tiny fragments are always absorbed into a neighbour so a
+    complex sprite never shatters into hundreds of 1-2 px shards.
+    Returns ``(label map 0..m, source)``.
+    """
+    h, w = island.shape
+    area = int(island.sum())
+    min_px = int(opts["min_part_px"])
+    budget = max(1, int(budget))
+    whole = np.zeros((h, w), dtype=np.int32)
+    whole[island] = 1
+    if not opts.get("split_large") or area < int(opts["split_min_island_px"]) or budget < 2:
+        return whole, "island"
+
+    def _cap(lab: np.ndarray, k: int) -> np.ndarray | None:
+        """Keep the k largest pieces (>= min_px) and absorb the rest."""
+        ids = [int(i) for i in np.unique(lab[island]) if i > 0]
+        sizes = sorted(((int((lab == i).sum()), i) for i in ids), reverse=True)
+        big = [i for c, i in sizes if c >= min_px]
+        if len(big) < 2:
+            return None
+        keep = set(big[:k])
+        # drop the kept ids from the map, then re-add them so absorb can grow them
+        out = np.where(np.isin(lab, list(keep)), lab, 0)
+        out = _fill_remaining(out, island)
+        out = _absorb_small(out, island, min_px)
+        ids2 = [int(i) for i in np.unique(out[island]) if i > 0]
+        if len(ids2) < 2:
+            return None
+        _, inv = np.unique(out[island], return_inverse=True)
+        res = np.zeros((h, w), dtype=np.int32)
+        res[island] = inv + 1
+        return res
+
+    candidates: list[tuple[np.ndarray, str]] = []
+
+    # 1) bottleneck separation
+    max_r = int(opts.get("bottleneck_max_radius", 10))
+    for r in range(1, max_r + 1):
+        er = _erode(island, r)
+        if not er.any():
+            break
+        seeds, n = label_components(er, conn8=True)
+        if n < 2:
+            continue
+        counts = np.bincount(seeds.ravel())[1:]
+        big = [i + 1 for i, c in enumerate(counts) if c >= min_px]
+        if len(big) < 2:
+            continue
+        seeds = np.where(np.isin(seeds, big[:budget]), seeds, 0)
+        full = _grow_labels(seeds, island, r + 2)
+        full = _fill_remaining(full, island)
+        full = _absorb_small(full, island, min_px)
+        capped = _cap(full, budget)
+        if capped is not None and _is_balanced(capped, island):
+            candidates.append((capped, "bottleneck"))
+            break
+
+    # 2) colour-family regions
+    fam = _families_for(idx, palette_hex, float(opts["color_split_delta_e"]))
+    fidx = fam[idx]
+    combined = np.zeros((h, w), dtype=np.int32)
+    nxt = 0
+    for f in [int(x) for x in np.unique(fidx[island]) if x > 0]:
+        fm = island & (fidx == f)
+        if not fm.any():
+            continue
+        sub, n = label_components(fm, conn8=True)
+        counts = np.bincount(sub.ravel())[1:]
+        for b in range(1, n + 1):
+            if counts[b - 1] >= min_px:
+                nxt += 1
+                combined[sub == b] = nxt
+    if nxt >= 2:
+        combined = _fill_remaining(combined, island)
+        combined = _absorb_small(combined, island, min_px)
+        capped = _cap(combined, budget)
+        if capped is not None and _is_balanced(capped, island):
+            candidates.append((capped, "region"))
+    if candidates:
+        # prefer the richer proposal: more pieces (both already passed the
+        # balance check, so neither is a "one piece swallowed everything" split)
+        candidates.sort(key=lambda c: (-int(c[0].max()), c[1] != "region"))
+        return candidates[0]
+    return whole, "island"
+
+
+def _absorb_small(labels: np.ndarray, region: np.ndarray, min_px: int) -> np.ndarray:
+    """Merge label components smaller than ``min_px`` into a neighbouring label."""
+    lab = labels.copy()
+    for _ in range(8):
+        changed = False
+        ids = [int(i) for i in np.unique(lab[region]) if i > 0]
+        sizes = {i: int((lab == i).sum()) for i in ids}
+        small = [i for i in ids if sizes[i] < min_px]
+        if len(small) == len(ids) or not small:
+            break
+        for s in small:
+            m = lab == s
+            neigh = np.zeros_like(lab)
+            for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                neigh = np.maximum(neigh, _shift(lab, dy, dx, 0))
+            nb = neigh[m]
+            nb = nb[nb > 0]
+            nb = nb[nb != s]
+            if nb.size:
+                lab[m] = int(np.bincount(nb).argmax())
+                changed = True
+        if not changed:
+            break
+    return lab
+
+
+def propose_parts(idx: np.ndarray, palette_hex: Sequence[str], *,
+                  max_parts: int = PROPOSE_DEFAULTS["max_parts"],
+                  min_part_px: int = PROPOSE_DEFAULTS["min_part_px"],
+                  conn8: bool = True,
+                  split_large: bool = True,
+                  split_min_island_px: int = PROPOSE_DEFAULTS["split_min_island_px"],
+                  color_split_delta_e: float = PROPOSE_DEFAULTS["color_split_delta_e"],
+                  bottleneck_max_radius: int = 10) -> dict[str, Any]:
+    """Propose a part partition for an indexed grid.
+
+    Returns ``{"part_map": int32 (H,W), "parts": [...metadata...]}``.
+    """
+    idx = np.asarray(idx)
+    if idx.ndim != 2 or idx.dtype != np.uint8:
+        raise ValueError("idx must be a 2-D uint8 array")
+    h, w = idx.shape
+    opts = {
+        "max_parts": int(max(1, max_parts)),
+        "min_part_px": int(max(1, min_part_px)),
+        "split_large": bool(split_large),
+        "split_min_island_px": int(split_min_island_px),
+        "color_split_delta_e": float(color_split_delta_e),
+        "bottleneck_max_radius": int(bottleneck_max_radius),
+    }
+    opaque = idx > 0
+    part_map = np.zeros((h, w), dtype=np.int32)
+    sources: list[str] = []
+    if not opaque.any():
+        return {"part_map": part_map, "parts": []}
+
+    islands, n_isl = label_components(opaque, conn8=conn8)
+    isl_ids = [int(i) for i in range(1, n_isl + 1)]
+    isl_sizes = {i: int((islands == i).sum()) for i in isl_ids}
+
+    # Tiny islands (anti-alias specks, stray embers) never become their own
+    # parts: they are collected into ONE "Specks" part at the end so complex
+    # sprites do not shatter into hundreds of 1-2 px shards.
+    tiny = [i for i in isl_ids if isl_sizes[i] < opts["min_part_px"]]
+    big_ids = [i for i in isl_ids if isl_sizes[i] >= opts["min_part_px"]]
+
+    # keep at most max_parts big islands; smallest overflow islands go to a misc part
+    keep = big_ids
+    misc: list[int] = []
+    room = opts["max_parts"] - (1 if tiny else 0)
+    if len(big_ids) > max(1, room):
+        order = sorted(big_ids, key=lambda i: (-isl_sizes[i], i))
+        keep = order[: max(1, room - 1)]
+        misc = order[max(1, room - 1):]
+        keep_set = set(keep)
+        keep = [i for i in big_ids if i in keep_set]
+
+    reserve = 1 if (tiny or misc) else 0
+    nxt = 0
+    for i in keep:
+        im = islands == i
+        sub, src = _split_island(im, idx, palette_hex, opts,
+                                 max(1, opts["max_parts"] - nxt - reserve))
+        # cap: if adding this island's pieces would exceed max_parts, keep whole
+        m = int(sub.max())
+        remaining = opts["max_parts"] - nxt
+        if m > remaining:
+            sub = np.zeros((h, w), dtype=np.int32)
+            sub[im] = 1
+            src = "island"
+            m = 1
+        sel = sub > 0
+        part_map[sel] = sub[sel] + nxt
+        sources.extend([src] * m)
+        nxt += m
+
+    if misc:
+        nxt += 1
+        msk = np.isin(islands, misc)
+        part_map[msk] = nxt
+        sources.append("island")
+
+    if tiny:
+        nxt += 1
+        msk = np.isin(islands, tiny)
+        part_map[msk] = nxt
+        sources.append("specks")
+
+    names = [f"Part {i}" for i in range(1, nxt + 1)]
+    meta = part_metadata(idx, part_map, palette_hex, names, sources)
+    return {"part_map": part_map, "parts": meta["parts"], "sources": sources}
+
+
+def part_metadata(idx: np.ndarray, part_map: np.ndarray, palette_hex: Sequence[str],
+                  names: Sequence[str], sources: Sequence[str] | None = None) -> dict[str, Any]:
+    k = int(part_map.max()) if part_map.size else 0
+    parts: list[dict[str, Any]] = []
+    for p in range(1, k + 1):
+        m = part_map == p
+        cnt = int(m.sum())
+        if cnt == 0:
+            parts.append({"id": p, "name": names[p - 1] if p - 1 < len(names) else f"Part {p}",
+                          "pixel_count": 0, "bbox": [0, 0, 0, 0], "dominant_color": None,
+                          "source": (sources[p - 1] if sources and p - 1 < len(sources) else "island")})
+            continue
+        vals = idx[m]
+        vals = vals[vals > 0]
+        dom = None
+        if vals.size:
+            c = int(np.bincount(vals).argmax())
+            if 0 < c <= len(palette_hex):
+                dom = palette_hex[c - 1].upper()
+        parts.append({
+            "id": p,
+            "name": names[p - 1] if p - 1 < len(names) else f"Part {p}",
+            "pixel_count": cnt,
+            "bbox": _bbox(m),
+            "dominant_color": dom,
+            "source": (sources[p - 1] if sources and p - 1 < len(sources) else "island"),
+        })
+    return {"parts": parts, "count": k}
+
+
+# --- partition integrity -----------------------------------------------------
+
+def check_partition(idx: np.ndarray, part_map: np.ndarray) -> None:
+    """Raise ValueError if the partition integrity invariant is violated."""
+    idx = np.asarray(idx)
+    part_map = np.asarray(part_map)
+    if idx.shape != part_map.shape:
+        raise ValueError("shape mismatch")
+    if not np.array_equal(part_map == 0, idx == 0):
+        raise ValueError("transparent/opaque pixels do not match part_id 0")
+    if (part_map < 0).any():
+        raise ValueError("negative part id")
+    ids = np.unique(part_map[part_map > 0])
+    k = int(part_map.max()) if part_map.size else 0
+    if ids.size and (ids.min() != 1 or ids.max() != k or ids.size != k):
+        raise ValueError("part ids are not contiguous 1..K")
+
+
+def compose_parts(idx: np.ndarray, part_map: np.ndarray) -> list[np.ndarray]:
+    """One index grid per part (pixels of other parts become 0).  Union == idx."""
+    k = int(part_map.max()) if part_map.size else 0
+    out = []
+    for p in range(1, k + 1):
+        layer = np.zeros_like(idx)
+        m = part_map == p
+        layer[m] = idx[m]
+        out.append(layer)
+    return out
+
+
+# --- non-destructive edits ---------------------------------------------------
+
+def _renumber(part_map: np.ndarray) -> np.ndarray:
+    ids = [int(i) for i in np.unique(part_map) if i > 0]
+    lut = np.zeros(int(part_map.max()) + 1 if part_map.size else 1, dtype=np.int32)
+    for n, i in enumerate(ids, start=1):
+        lut[i] = n
+    return lut[part_map]
+
+
+def reassign_pixels(part_map: np.ndarray, idx: np.ndarray, coords: Iterable[Sequence[int]],
+                    target_part_id: int) -> np.ndarray:
+    """Move opaque pixels in ``coords`` to ``target_part_id``.  Transparent pixels stay 0."""
+    pm = np.array(part_map, dtype=np.int32, copy=True)
+    idx = np.asarray(idx)
+    h, w = pm.shape
+    tgt = int(target_part_id)
+    if tgt < 1:
+        raise ValueError("target part id must be >= 1")
+    for xy in coords:
+        x, y = int(xy[0]), int(xy[1])
+        if 0 <= x < w and 0 <= y < h and idx[y, x] > 0:
+            pm[y, x] = tgt
+    return pm
+
+
+def merge_parts(part_map: np.ndarray, part_ids: Sequence[int]) -> np.ndarray:
+    """Merge 2+ parts into the lowest id; ids are renumbered contiguously."""
+    pm = np.array(part_map, dtype=np.int32, copy=True)
+    ids = sorted({int(i) for i in part_ids if int(i) > 0})
+    if len(ids) < 2:
+        raise ValueError("need at least two part ids to merge")
+    for i in ids:
+        if i > pm.max():
+            raise ValueError(f"unknown part id {i}")
+    keep = ids[0]
+    for i in ids[1:]:
+        pm[pm == i] = keep
+    return _renumber(pm)
+
+
+def create_part(part_map: np.ndarray, idx: np.ndarray, coords: Iterable[Sequence[int]]) -> np.ndarray:
+    """Move opaque pixels in ``coords`` into a brand-new part id (K+1)."""
+    pm = np.array(part_map, dtype=np.int32, copy=True)
+    idx = np.asarray(idx)
+    h, w = pm.shape
+    new_id = int(pm.max()) + 1 if pm.size else 1
+    for xy in coords:
+        x, y = int(xy[0]), int(xy[1])
+        if 0 <= x < w and 0 <= y < h and idx[y, x] > 0:
+            pm[y, x] = new_id
+    if new_id > pm.max() or (pm == new_id).sum() == 0:
+        raise ValueError("no opaque pixels selected")
+    return pm
+
+
+def split_part(part_map: np.ndarray, part_id: int, coords: Iterable[Sequence[int]],
+               idx: np.ndarray | None = None) -> np.ndarray:
+    """Carve the selected opaque pixels of ``part_id`` into a new part."""
+    pm = np.array(part_map, dtype=np.int32, copy=True)
+    pid = int(part_id)
+    coords = [(int(x), int(y)) for x, y in coords]
+    if idx is None:
+        idx = (pm > 0).astype(np.uint8)
+    return create_part(pm, idx, [(x, y) for (x, y) in coords if pm[y, x] == pid])
+
+
+def rename_part(names: Sequence[str], part_id: int, name: str) -> list[str]:
+    out = list(names)
+    i = int(part_id) - 1
+    if i < 0 or i >= len(out):
+        raise ValueError("unknown part id")
+    nm = (name or "").strip()[:64]
+    out[i] = nm or out[i]
+    return out
+
+
+def sync_names(names: Sequence[str], count: int, sources: Sequence[str] | None = None,
+               old_sources: Sequence[str] | None = None) -> tuple[list[str], list[str]]:
+    """Keep name/source lists the same length as the part count after edits."""
+    nm = list(names[:count])
+    while len(nm) < count:
+        nm.append(f"Part {len(nm) + 1}")
+    src = list((old_sources or [])[:count])
+    while len(src) < count:
+        src.append("island")
+    return nm, src

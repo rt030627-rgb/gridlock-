@@ -256,3 +256,15 @@ button.danger { color: #ffb3ab; border-color: #7a3d38; }
 /* v2.0 Step 2: sheet ZIP atlas palette hint + palette-lock notice */
 .atlas-hint { max-width: 320px; white-space: normal; line-height: 1.35; }
 .atlas-hint.warn { color: #f0b45a; }
+
+/* v2.0 Step 4: Parts Split (Beta) */
+.parts-list { display: flex; flex-direction: column; gap: 2px; max-height: 220px; overflow-y: auto; margin: 6px 0; }
+.parts-row { display: flex; align-items: center; gap: 6px; padding: 2px 4px; border-radius: 4px; font-size: 12px; cursor: pointer; }
+.parts-row:hover { background: rgba(91,157,217,0.12); }
+.parts-row.active { background: rgba(91,157,217,0.25); outline: 1px solid rgba(91,157,217,0.6); }
+.parts-row.off { opacity: 0.45; }
+.parts-swatch { width: 12px; height: 12px; border-radius: 2px; border: 1px solid rgba(0,0,0,0.35); flex: none; }
+.parts-name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.parts-name[contenteditable="true"] { outline: 1px solid rgba(91,157,217,0.8); background: rgba(255,255,255,0.08); }
+.parts-px { color: #888; font-size: 11px; flex: none; }
+.mini-num { width: 52px; }

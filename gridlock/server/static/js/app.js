@@ -20,6 +20,18 @@
     palette: [],         // hex list (index 0 = transparent, palette[i] maps idx i+1)
     paletteEdited: false,
     atlasPaletteMode: "shared",   // v2.0 Step 2: sheet ZIP palette mode
+    // v2.0 Step 4: Parts Split (Beta) — a proposal lives beside the 1x result
+    parts: null,            // last payload from /frames/{fid}/parts
+    partsPartMap: null,     // Uint8Array rows*cols (0 = transparent)
+    partsFid: null,
+    partsHidden: new Set(),
+    partsSelected: new Set(),
+    partsActive: 1,
+    partsNewTarget: false,
+    partsBrushOn: false,
+    partsBrushSize: 2,
+    partsOverlay: null,     // cached overlay canvas
+    partsStroke: null,
     paletteLockApplied: false,     // v2.0 Step 2: palette lock was applied to this sheet
     before: null,        // HTMLImageElement of source
     beforeURL: null,
@@ -436,6 +448,14 @@
     renderInfo();
     updateStatusBadge();
     enableExport(true);
+    // v2.0 Step 4: a new frame/result reloads its parts proposal
+    if (state.partsFid !== state.activeFid || !state.parts) {
+      resetPartsUi();
+      loadParts();
+    } else {
+      invalidatePartsOverlay();
+      draw();
+    }
     draw();
     warnSlowWebPitch(payload);
   }
@@ -699,6 +719,7 @@
   function draw() {
     const canvas = $("canvas");
     if (!canvas || !state.result) return;
+    if (state.partsPartMap && !state.partsOverlay) buildPartsOverlay();
     const W = state.imgW, H = state.imgH;
     canvas.width = W; canvas.height = H;
     const ctx = canvas.getContext("2d");
@@ -754,6 +775,7 @@
       ctx.beginPath(); ctx.rect(x0, 0, x1 - x0, H); ctx.clip();
       ctx.drawImage(chk, 0, 0);
       ctx.drawImage(after, 0, 0);
+      if (state.partsPartMap && state.partsOverlay) ctx.drawImage(state.partsOverlay, 0, 0);
       ctx.restore();
     }
     function drawBeforeClip(x0, x1) {
@@ -1100,6 +1122,9 @@
     state.a0Suggestions = []; state.hitlUndo = 0; state.hitlApplied = [];
     state.bgRemove = "auto"; state.wandOn = false;
     state.pickedIdx = null; state.pickCanvas = null;
+    resetPartsUi();
+    state.partsBrushOn = false;
+    if ($("parts-brush")) $("parts-brush").classList.remove("primary");
     renderBgRemoveToggle(); renderWandToggle();
     if (state.previewAbort) { state.previewAbort.abort(); state.previewAbort = null; }
     clearTimeout(state.previewTimer);
@@ -2037,6 +2062,7 @@
 
     vp.addEventListener("pointerdown", function (e) {
       if (e.target.closest("#split-handle")) { state.draggingSplit = true; return; }
+      if (state.partsBrushOn && state.partsPartMap) { partsBrushDown(e); vp.setPointerCapture(e.pointerId); return; }
       if (state.wandOn && state.result) { wandClick(e); return; }
       if (state.maskOn && state.result) { maskClick(e); return; }
       state.draggingPan = true;
@@ -2046,6 +2072,7 @@
       state._clickStart = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
     });
     vp.addEventListener("pointermove", function (e) {
+      if (state.partsStroke) { partsBrushMove(e); return; }
       if (state.draggingSplit) {
         const r = vp.getBoundingClientRect();
         const x = (e.clientX - r.left - state.panX) / (state.imgW * state.zoom);
@@ -2064,6 +2091,7 @@
     });
     ["pointerup", "pointercancel"].forEach(function (ev) {
       vp.addEventListener(ev, function (e) {
+        if (state.partsStroke) { partsBrushUp(); }
         const cs = state._clickStart;
         state._clickStart = null;
         state.draggingPan = false; state.draggingSplit = false;
@@ -2189,6 +2217,30 @@
     if (bgT) bgT.addEventListener("click", toggleBgRemove);
     const wandT = $("wand-toggle");
     if (wandT) wandT.addEventListener("click", toggleWand);
+    // v2.0 Step 4: Parts Split (Beta)
+    if ($("parts-propose")) $("parts-propose").addEventListener("click", partsPropose);
+    if ($("parts-reset")) $("parts-reset").addEventListener("click", function () {
+      if (state.parts && state.parts.exists) partsEdit("reset", {}, true);
+    });
+    if ($("parts-undo")) $("parts-undo").addEventListener("click", function () { partsEdit("undo", {}, true); });
+    if ($("parts-redo")) $("parts-redo").addEventListener("click", function () { partsEdit("redo", {}, true); });
+    if ($("parts-merge")) $("parts-merge").addEventListener("click", function () {
+      const ids = Array.from(state.partsSelected);
+      if (ids.length < 2) return;
+      state.partsSelected = new Set();
+      partsEdit("merge", { part_ids: ids }, true);
+    });
+    if ($("parts-brush")) $("parts-brush").addEventListener("click", partsToggleBrush);
+    if ($("parts-brush-size")) $("parts-brush-size").addEventListener("change", function (e) {
+      state.partsBrushSize = Math.max(1, Math.min(32, parseInt(e.target.value, 10) || 1));
+    });
+    if ($("parts-new-part")) $("parts-new-part").addEventListener("click", function () {
+      state.partsNewTarget = !state.partsNewTarget;
+      $("parts-new-part").classList.toggle("primary", state.partsNewTarget);
+      renderPartsList();
+    });
+    if ($("parts-export-aseprite")) $("parts-export-aseprite").addEventListener("click", function () { partsExport("aseprite"); });
+    if ($("parts-export-zip")) $("parts-export-zip").addEventListener("click", function () { partsExport("zip"); });
     $("undo-btn").addEventListener("click", undoPalette);
     $("redo-btn").addEventListener("click", redoPalette);
     const hitlUndoBtn = $("hitl-undo");
@@ -2247,6 +2299,267 @@
     state.palette = state.redo.pop();
     state.pickedIdx = null;
     renderPalette(); draw(); pushPalette();
+  }
+
+  // ---- v2.0 Step 4: Parts Split (Beta) -----------------------------------
+  // A proposal is a partition map of the existing 1x grid.  The original
+  // sprite is never touched; edits (boundary reassign / merge / split /
+  // rename) are stored beside the result and can be undone.
+  function partsUrl(suffix) {
+    return "/api/projects/" + state.pid + "/frames/" + encodeURIComponent(state.activeFid) + "/parts" + suffix;
+  }
+  function partColor(id) {
+    const h = Math.round((id * 137.508) % 360);
+    return "hsl(" + h + ",70%,55%)";
+  }
+  function invalidatePartsOverlay() { state.partsOverlay = null; }
+  function buildPartsOverlay() {
+    if (!state.partsPartMap || !state.result) { state.partsOverlay = null; return; }
+    const W = state.imgW, H = state.imgH;
+    const g = state.result.grid;
+    const ex = edgesFromGrid(g, state.cols, W);
+    const ey = edgesYFromGrid(g, state.rows, H);
+    const cv = document.createElement("canvas");
+    cv.width = W; cv.height = H;
+    const c2 = cv.getContext("2d");
+    const pm = state.partsPartMap;
+    for (let r = 0; r < state.rows; r++) {
+      for (let c = 0; c < state.cols; c++) {
+        const id = pm[r * state.cols + c];
+        if (!id) continue;
+        if (state.partsHidden.has(id)) continue;
+        const active = (id === state.partsActive);
+        c2.globalAlpha = active ? 0.55 : 0.32;
+        c2.fillStyle = partColor(id);
+        c2.fillRect(ex[c], ey[r], ex[c + 1] - ex[c], ey[r + 1] - ey[r]);
+      }
+    }
+    c2.globalAlpha = 1;
+    state.partsOverlay = cv;
+  }
+  function applyPartsPayload(j) {
+    if (!j) return;
+    state.parts = j;
+    state.partsFid = state.activeFid;
+    if (j.part_map_b64 && j.size) {
+      state.partsPartMap = b64ToBytes(j.part_map_b64);
+      const ids = new Set();
+      for (let i = 0; i < state.partsPartMap.length; i++) if (state.partsPartMap[i]) ids.add(state.partsPartMap[i]);
+      Array.from(state.partsSelected).forEach(function (id) { if (!ids.has(id)) state.partsSelected.delete(id); });
+      Array.from(state.partsHidden).forEach(function (id) { if (!ids.has(id)) state.partsHidden.delete(id); });
+      if (!ids.has(state.partsActive)) state.partsActive = ids.size ? Math.min.apply(null, Array.from(ids)) : 0;
+    } else {
+      state.partsPartMap = null;
+    }
+    invalidatePartsOverlay();
+    renderPartsList();
+    draw();
+  }
+  function resetPartsUi() {
+    state.parts = null; state.partsPartMap = null; state.partsFid = null;
+    state.partsHidden = new Set(); state.partsSelected = new Set();
+    state.partsActive = 1; state.partsNewTarget = false;
+    invalidatePartsOverlay();
+    renderPartsList();
+  }
+  async function loadParts() {
+    if (!state.pid || !state.result) return;
+    try {
+      const r = await api(partsUrl(""));
+      if (!r.ok) return;
+      const j = await r.json();
+      if (j.frame_id === state.activeFid) applyPartsPayload(j);
+    } catch (e) { /* optional panel */ }
+  }
+  function partsEditBody(op, extra) {
+    return Object.assign({ op: op }, extra || {});
+  }
+  async function partsEdit(op, extra, quiet) {
+    try {
+      const r = await api(partsUrl("/edit"), {
+        method: "POST",
+        headers: { "content-type": "application/json", "if-match": '"' + state.revision + '"' },
+        body: JSON.stringify(partsEditBody(op, extra)),
+      });
+      const j = await r.json().catch(function () { return {}; });
+      if (!r.ok) { toast(t("toast.partsEditFail", { msg: errText(j, r.status) }), true); return false; }
+      parseRevision(r);
+      applyPartsPayload(j);
+      if (!quiet) toast(t("toast.partsEdited"));
+      return true;
+    } catch (e) { toast(t("toast.partsEditFail", { msg: e.message }), true); return false; }
+  }
+  async function partsPropose() {
+    if (!state.pid || !state.result) return;
+    const maxEl = $("parts-max"), minEl = $("parts-min-px");
+    const body = {};
+    if (maxEl && maxEl.value) body.max_parts = parseInt(maxEl.value, 10) || 24;
+    if (minEl && minEl.value) body.min_part_px = parseInt(minEl.value, 10) || 16;
+    try {
+      const r = await api(partsUrl("/propose"), {
+        method: "POST",
+        headers: { "content-type": "application/json", "if-match": '"' + state.revision + '"' },
+        body: JSON.stringify(body),
+      });
+      const j = await r.json().catch(function () { return {}; });
+      if (!r.ok) { toast(t("toast.partsProposeFail", { msg: errText(j, r.status) }), true); return; }
+      parseRevision(r);
+      state.partsSelected = new Set();
+      state.partsHidden = new Set();
+      applyPartsPayload(j);
+      toast(t("toast.partsProposed", { count: j.count || 0 }));
+    } catch (e) { toast(t("toast.partsProposeFail", { msg: e.message }), true); }
+  }
+  async function partsExport(fmt) {
+    if (!state.pid || !state.parts || !state.parts.exists) return;
+    try {
+      const r = await api(partsUrl("/export?format=" + fmt), {
+        method: "POST", headers: { "if-match": '"' + state.revision + '"' },
+      });
+      if (!r.ok) {
+        const j = await r.json().catch(function () { return {}; });
+        toast(t("toast.partsExportFail", { msg: errText(j, r.status) }), true);
+        return;
+      }
+      const blob = await r.blob();
+      const cd = r.headers.get("content-disposition") || "";
+      const name = downloadName(cd, fmt === "zip" ? "parts.zip" : "parts.aseprite");
+      const bridge = window.pywebview && window.pywebview.api && window.pywebview.api.save_file;
+      if (typeof bridge === "function") {
+        const b64 = await blobToB64(blob);
+        const res = await bridge(name, b64);
+        if (res && res.status === "saved") toast(t("toast.saved", { path: res.path || name }));
+        else if (res && res.status !== "cancelled") toast(t("toast.partsExportFail", { msg: "error" }), true);
+        return;
+      }
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      toast(t("toast.partsExported", { name: name }));
+    } catch (e) { toast(t("toast.partsExportFail", { msg: e.message }), true); }
+  }
+  function renderPartsList() {
+    const list = $("parts-list"); if (!list) return;
+    const j = state.parts;
+    const has = !!(j && j.exists && j.parts && j.parts.length);
+    list.innerHTML = "";
+    const empty = $("parts-empty"); if (empty) empty.hidden = has;
+    const cnt = $("parts-count"); if (cnt) cnt.textContent = has ? t("parts.countFmt", { count: j.count }) : "";
+    ["parts-reset", "parts-undo", "parts-redo"].forEach(function (id) {
+      const b = $(id); if (b) b.disabled = !has;
+    });
+    if ($("parts-undo")) $("parts-undo").disabled = !(has && j.can_undo);
+    if ($("parts-redo")) $("parts-redo").disabled = !(has && j.can_redo);
+    ["parts-export-aseprite", "parts-export-zip"].forEach(function (id) {
+      const b = $(id); if (b) b.disabled = !has;
+    });
+    const mergeBtn = $("parts-merge"); if (mergeBtn) mergeBtn.disabled = state.partsSelected.size < 2;
+    const tgt = $("parts-target");
+    if (tgt) tgt.textContent = state.partsNewTarget ? t("parts.targetNew") : t("parts.targetFmt", { id: state.partsActive });
+    if (!has) return;
+    j.parts.forEach(function (p) {
+      const row = document.createElement("div");
+      row.className = "parts-row" + (p.id === state.partsActive && !state.partsNewTarget ? " active" : "")
+        + (state.partsHidden.has(p.id) ? " off" : "");
+      row.dataset.id = p.id;
+      const cb = document.createElement("input");
+      cb.type = "checkbox"; cb.checked = state.partsSelected.has(p.id);
+      cb.addEventListener("change", function () {
+        if (cb.checked) state.partsSelected.add(p.id); else state.partsSelected.delete(p.id);
+        if ($("parts-merge")) $("parts-merge").disabled = state.partsSelected.size < 2;
+      });
+      const sw = document.createElement("span");
+      sw.className = "parts-swatch"; sw.style.background = p.dominant_color || partColor(p.id);
+      const nm = document.createElement("span");
+      nm.className = "parts-name"; nm.textContent = p.name; nm.title = p.name;
+      nm.addEventListener("dblclick", function (ev) {
+        ev.stopPropagation();
+        nm.contentEditable = "true"; nm.focus();
+      });
+      nm.addEventListener("blur", function () {
+        nm.contentEditable = "false";
+        const v = (nm.textContent || "").trim();
+        if (v && v !== p.name) partsEdit("rename", { part_id: p.id, name: v }, true);
+        else nm.textContent = p.name;
+      });
+      nm.addEventListener("keydown", function (ev) { if (ev.key === "Enter") { ev.preventDefault(); nm.blur(); } });
+      const px = document.createElement("span");
+      px.className = "parts-px"; px.textContent = t("parts.pxFmt", { px: p.pixel_count });
+      const eye = document.createElement("button");
+      eye.className = "mini"; eye.textContent = state.partsHidden.has(p.id) ? t("parts.show") : t("parts.hide");
+      eye.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        if (state.partsHidden.has(p.id)) state.partsHidden.delete(p.id); else state.partsHidden.add(p.id);
+        invalidatePartsOverlay(); renderPartsList(); draw();
+      });
+      row.appendChild(cb); row.appendChild(sw); row.appendChild(nm); row.appendChild(px); row.appendChild(eye);
+      row.addEventListener("click", function () {
+        state.partsActive = p.id; state.partsNewTarget = false;
+        invalidatePartsOverlay(); renderPartsList(); draw();
+      });
+      list.appendChild(row);
+    });
+  }
+  function partsBrushAt(e) {
+    if (!state.partsPartMap || !state.result) return null;
+    const vp = $("viewport").getBoundingClientRect();
+    const x = (e.clientX - vp.left - state.panX) / state.zoom;
+    const y = (e.clientY - vp.top - state.panY) / state.zoom;
+    const g = state.result.grid;
+    const c = Math.floor((x - g.phase_x) / g.pitch_x);
+    const r = Math.floor((y - g.phase_y) / g.pitch_y);
+    if (r < 0 || c < 0 || r >= state.rows || c >= state.cols) return null;
+    return { r: r, c: c };
+  }
+  function partsBrushStroke(cell) {
+    const n = Math.max(1, state.partsBrushSize | 0);
+    const half = Math.floor((n - 1) / 2);
+    const out = [];
+    const pm = state.partsPartMap;
+    for (let dy = -half; dy <= half; dy++) {
+      for (let dx = -half; dx <= half; dx++) {
+        const r = cell.r + dy, c = cell.c + dx;
+        if (r < 0 || c < 0 || r >= state.rows || c >= state.cols) continue;
+        const k = r * state.cols + c;
+        if (!pm[k]) continue;              // transparent pixels stay 0
+        if (state.partsStroke.seen.has(k)) continue;
+        state.partsStroke.seen.add(k);
+        out.push([c, r]);
+      }
+    }
+    return out;
+  }
+  function partsBrushDown(e) {
+    const cell = partsBrushAt(e);
+    if (!cell) return;
+    state.partsStroke = { coords: [], seen: new Set() };
+    partsBrushStroke(cell).forEach(function (xy) { state.partsStroke.coords.push(xy); });
+  }
+  function partsBrushMove(e) {
+    if (!state.partsStroke) return;
+    const cell = partsBrushAt(e);
+    if (!cell) return;
+    partsBrushStroke(cell).forEach(function (xy) { state.partsStroke.coords.push(xy); });
+  }
+  function partsBrushUp() {
+    if (!state.partsStroke) return;
+    const coords = state.partsStroke.coords;
+    state.partsStroke = null;
+    if (!coords.length) return;
+    if (state.partsNewTarget) partsEdit("reassign", { coords: coords, create_new: true }, true);
+    else partsEdit("reassign", { coords: coords, target_part_id: state.partsActive }, true);
+  }
+  function partsToggleBrush() {
+    state.partsBrushOn = !state.partsBrushOn;
+    if (state.partsBrushOn) {
+      state.maskOn = false; state.wandOn = false;
+      const mt = $("mask-toggle"); if (mt) mt.classList.remove("primary");
+      renderWandToggle();
+    }
+    const b = $("parts-brush"); if (b) b.classList.toggle("primary", state.partsBrushOn);
   }
 
   // ---- boot -------------------------------------------------------------

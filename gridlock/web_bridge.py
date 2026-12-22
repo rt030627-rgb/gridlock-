@@ -498,6 +498,53 @@ class WebBridge:
                 return self._file(data, media, fname, rev)
             return _json(200, {"exported": True, "revision": rev}, {"etag": f'"{rev}"'})
 
+        # --- v2.0 Step 4: Parts Split (Beta) ----------------------------------
+        mm = re.match(r"^/api/projects/([^/]+)/frames/([^/]+)/parts$", route)
+        if mm and m == "GET":
+            from .server import parts_state as parts_mod
+
+            pid, fid = unquote(mm.group(1)), unquote(mm.group(2))
+            if not frames_mod.valid_fid(fid):
+                raise _err(400, "E_BAD_FRAME_ID")
+            try:
+                return _json(200, parts_mod.payload(self.store, pid, fid))
+            except ValueError as e:
+                raise _err(400, str(e)[:60])
+
+        mm = re.match(r"^/api/projects/([^/]+)/frames/([^/]+)/parts/(propose|edit|export)$", route)
+        if mm and m == "POST":
+            from .server import parts_state as parts_mod
+
+            pid, fid, verb = unquote(mm.group(1)), unquote(mm.group(2)), mm.group(3)
+            rev = self._check_if_match(headers, pid)
+            if not frames_mod.valid_fid(fid):
+                raise _err(400, "E_BAD_FRAME_ID")
+            if verb == "export":
+                fmt = q.get("format", "aseprite")
+                if fmt not in ("aseprite", "zip"):
+                    raise _err(400, "E_BAD_PARTS_FORMAT")
+                try:
+                    if fmt == "aseprite":
+                        data, fname = parts_mod.export_aseprite(self.store, pid, fid)
+                        media = "application/octet-stream"
+                    else:
+                        data, fname = parts_mod.export_parts_zip(self.store, pid, fid)
+                        media = "application/zip"
+                except ValueError as e:
+                    raise _err(400, str(e)[:60])
+                return self._file(data, media, fname, rev)
+            body_obj = self._json_body(body) if body else {}
+            try:
+                if verb == "propose":
+                    out = parts_mod.propose(self.store, pid, fid, body_obj)
+                else:
+                    out = parts_mod.edit(self.store, pid, fid, str(body_obj.get("op") or ""), body_obj)
+            except ValueError as e:
+                code = str(e)[:60]
+                raise _err(409 if code in ("E_NOTHING_TO_UNDO", "E_NOTHING_TO_REDO") else 400, code)
+            r2 = self._bump_rev(pid)
+            return _json(200, {**out, "revision": r2}, {"etag": f'"{r2}"'})
+
         raise _err(404, "E_NOT_FOUND")
 
     # --- body helpers ---------------------------------------------------------

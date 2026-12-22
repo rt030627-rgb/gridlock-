@@ -736,6 +736,106 @@ def create_app(project_root: str | Path, security: Security | None = None,
         return JSONResponse({"exported": True, "revision": rev},
                             headers={"ETag": sec.etag(rev)})
 
+    # --- v2.0 Step 4: Parts Split (Beta) ------------------------------------
+    @app.get("/api/projects/{pid}/frames/{fid}/parts")
+    async def parts_get(pid: str, fid: str):
+        from . import parts_state as parts_mod
+
+        if not sheet_mod.valid_fid(fid):
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_FRAME_ID"})
+        try:
+            return JSONResponse(parts_mod.payload(store, pid, fid))
+        except ValueError as e:
+            return JSONResponse(status_code=400, content={"error_code": str(e)[:60],
+                                                          "message": str(e)[:200]})
+
+    @app.post("/api/projects/{pid}/frames/{fid}/parts/propose")
+    async def parts_propose(pid: str, fid: str, request: Request):
+        from . import parts_state as parts_mod
+
+        rev, err = _check_if_match(request, pid)
+        if err:
+            return err
+        if not sheet_mod.valid_fid(fid):
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_FRAME_ID"})
+        raw = await request.body()
+        body = json.loads(raw) if raw else {}
+        if not isinstance(body, dict):
+            body = {}
+        try:
+            out = parts_mod.propose(store, pid, fid, body)
+        except ValueError as e:
+            return JSONResponse(status_code=400, content={"error_code": str(e)[:60],
+                                                          "message": str(e)[:200]})
+        meta = store.read_meta(pid)
+        meta["revision"] = rev + 1
+        store.write_meta(pid, meta)
+        store.append_event(pid, {"type": "parts_propose", "fid": fid, "revision": meta["revision"],
+                                 "count": out.get("count"), "at": time.time()})
+        return JSONResponse({**out, "revision": meta["revision"]},
+                            headers={"ETag": sec.etag(meta["revision"])})
+
+    @app.post("/api/projects/{pid}/frames/{fid}/parts/edit")
+    async def parts_edit(pid: str, fid: str, request: Request):
+        from . import parts_state as parts_mod
+
+        rev, err = _check_if_match(request, pid)
+        if err:
+            return err
+        if not sheet_mod.valid_fid(fid):
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_FRAME_ID"})
+        raw = await request.body()
+        try:
+            body = json.loads(raw) if raw else {}
+        except Exception:
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_REQUEST"})
+        if not isinstance(body, dict):
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_REQUEST"})
+        op = str(body.get("op") or "")
+        try:
+            out = parts_mod.edit(store, pid, fid, op, body)
+        except ValueError as e:
+            code = str(e)[:60]
+            status = 409 if code in ("E_NOTHING_TO_UNDO", "E_NOTHING_TO_REDO") else 400
+            return JSONResponse(status_code=status, content={"error_code": code,
+                                                             "message": str(e)[:200]})
+        meta = store.read_meta(pid)
+        meta["revision"] = rev + 1
+        store.write_meta(pid, meta)
+        store.append_event(pid, {"type": "parts_edit", "fid": fid, "op": op,
+                                 "revision": meta["revision"], "at": time.time()})
+        return JSONResponse({**out, "revision": meta["revision"]},
+                            headers={"ETag": sec.etag(meta["revision"])})
+
+    @app.post("/api/projects/{pid}/frames/{fid}/parts/export")
+    async def parts_export(pid: str, fid: str, request: Request):
+        from . import parts_state as parts_mod
+
+        rev, err = _check_if_match(request, pid)
+        if err:
+            return err
+        if not sheet_mod.valid_fid(fid):
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_FRAME_ID"})
+        fmt = request.query_params.get("format", "aseprite")
+        if fmt not in ("aseprite", "zip"):
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_PARTS_FORMAT",
+                                                          "message": "format must be aseprite or zip"})
+        try:
+            if fmt == "aseprite":
+                data, fname = parts_mod.export_aseprite(store, pid, fid)
+                media = "application/octet-stream"
+            else:
+                data, fname = parts_mod.export_parts_zip(store, pid, fid)
+                media = "application/zip"
+        except ValueError as e:
+            return JSONResponse(status_code=400, content={"error_code": str(e)[:60],
+                                                          "message": str(e)[:200]})
+        store.save_exported(pid, fname, data)
+        store.append_event(pid, {"type": "parts_export", "fid": fid, "format": fmt, "at": time.time()})
+        return Response(content=data, media_type=media, headers={
+            "Content-Disposition": content_disposition(fname),
+            "ETag": sec.etag(rev)})
+
     @app.websocket("/ws/jobs/{job_id}")
     async def ws_jobs(websocket: WebSocket, job_id: str):
         bearer = websocket.headers.get("authorization", "").startswith("Bearer ")
