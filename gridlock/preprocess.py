@@ -765,6 +765,38 @@ def detect_corner_watermark_scaled(fg: np.ndarray, max_side: int = 256,
     if not keep:
         return None
     full = np.isin(lab, keep)
+    # grow: on a noisy backdrop the sparkle breaks into several small full-res
+    # components; pull in nearby small components that stay inside a corner
+    # zone.  If a large (subject-sized) component is within reach, reject the
+    # whole hit — never eat subject pixels.
+    zx, zy = corner_frac * w, corner_frac * h
+    gap = 12
+    for _ in range(6 if step > 1 else 0):
+        ys, xs = np.nonzero(full)
+        if ys.size == 0:
+            return None
+        y0, y1, x0, x1 = int(ys.min()), int(ys.max()), int(xs.min()), int(xs.max())
+        cand = np.zeros_like(full)
+        cand[max(0, y0 - gap):y1 + gap + 1, max(0, x0 - gap):x1 + gap + 1] = True
+        ids = np.unique(lab[cand & fg])
+        ids = ids[ids > 0]
+        grow_ids: list[int] = []
+        for i in ids:
+            if int(areas[i]) >= max_frac * total_fg:
+                return None
+            yy, xx = np.nonzero(lab == i)
+            in_corner = ((xx.max() < zx and yy.max() < zy)
+                         or (xx.min() >= w - zx and yy.max() < zy)
+                         or (xx.max() < zx and yy.min() >= h - zy)
+                         or (xx.min() >= w - zx and yy.min() >= h - zy))
+            if in_corner:
+                grow_ids.append(int(i))
+        if not grow_ids:
+            return None
+        nxt = np.isin(lab, grow_ids)
+        if nxt.sum() == full.sum():
+            break
+        full = nxt
     px = int(full.sum())
     if px < min_pixels:
         return None

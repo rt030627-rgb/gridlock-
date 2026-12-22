@@ -343,9 +343,10 @@ class GridLockNormalize:
                 "status": "disabled" if not wm_toggle else "not_detected",
             }
             if wm_toggle:
-                det = _detect_corner_watermark(a0.fg)
-                if det is None:
+                if max(h, w) > 256:
                     det = detect_corner_watermark_scaled(a0.fg)
+                else:
+                    det = _detect_corner_watermark(a0.fg)
                 if det is not None:
                     fg2 = a0.fg.copy()
                     fg2[det["mask"]] = False

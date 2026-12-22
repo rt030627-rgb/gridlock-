@@ -210,3 +210,34 @@ def test_node_telemetry_distinguishes_not_detected_from_disabled():
                                     bg_model="gradient", remove_corner_watermark=True)
     assert json.loads(ij)["watermark"] == {
         "enabled": True, "detected": False, "removed": False, "status": "not_detected"}
+
+
+# --- fragmented sparkle on a noisy backdrop (grow step) ----------------------
+
+def _fixture_wm_color(wm_color, wm_r=30, noise=6.0, q=85, w=672, h=378):
+    rgba, msk, wmm = _fixture(noise=noise, q=q, wm=True, w=w, h=h)
+    # repaint the sparkle with a given colour (white sparkle on off-white bg)
+    arr = rgba.copy()
+    arr[wmm, :3] = np.array(wm_color, dtype=np.uint8)
+    return arr, msk, wmm
+
+
+def test_watermark_fragmented_sparkle_is_mostly_covered_on_noisy_backdrop():
+    from gridlock.preprocess import step_a0_gradient, detect_corner_watermark_scaled
+
+    rgba, msk, wmm = _fixture_wm_color((255, 255, 255), wm_r=30, noise=6.0, q=85)
+    a0 = step_a0_gradient(rgba, tau_bg=0.06, adaptive=True)
+    det = detect_corner_watermark_scaled(a0.fg)
+    assert det is not None
+    sparkle_fg = a0.fg & wmm
+    assert int((det["mask"] & sparkle_fg).sum()) >= 0.9 * int(sparkle_fg.sum())
+    assert int((det["mask"] & msk).sum()) == 0
+
+
+def test_watermark_scaled_detector_rejects_when_subject_is_within_reach():
+    from gridlock.preprocess import step_a0_gradient, detect_corner_watermark_scaled
+
+    rgba, msk, _ = _fixture(noise=4, q=88, wm=False, touch=True)
+    a0 = step_a0_gradient(rgba, tau_bg=0.06, adaptive=True)
+    det = detect_corner_watermark_scaled(a0.fg)
+    assert det is None or int((det["mask"] & msk).sum()) == 0
