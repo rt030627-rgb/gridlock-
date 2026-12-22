@@ -211,6 +211,8 @@ jobs:
           body: |
             ## GridLock ${{ github.ref_name }}
 
+            ![ComfyUI workflow — GridLock Normalize, MASK wired, alpha_cutoff 200](https://raw.githubusercontent.com/rt030627-rgb/gridlock-/${{ github.ref_name }}/docs/assets/04_comfyui_workflow.png)
+
             Build artifacts are produced by GitHub Actions and verified by the
             built-app smoke test (`--smoke-test`: static shell 200 → session
             exchange → sample upload / Stage A → PNG export).
@@ -225,6 +227,9 @@ jobs:
               `check_version.py`
             - **Checksums:** see `SHA256SUMS.txt`
             - **Speed (v0.6.0):** bit-identical 1.9×–4.2× desktop / 2.1×–2.6× WASM
+            - **Sheet ZIP atlas palette mode:** `shared` (default) / `per_frame` — each frame keeps its own colours
+
+            ![Sheet ZIP with per_frame atlas palette mode](https://raw.githubusercontent.com/rt030627-rgb/gridlock-/${{ github.ref_name }}/docs/assets/07_sheet_per_frame.png)
             - **Accuracy (v0.5.0):** Gate A1 `clean_nearest` 100% · Gate A2
               `grid_exact` mean 0.8828 (16 corruption categories, ≥ 80% pass)
             - **Platforms:** Windows x64 zip is attached. The macOS arm64 zip
