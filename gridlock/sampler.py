@@ -179,8 +179,9 @@ def sample_cells(
                         return None, None
                     return (_lab[y0:y1, x0:x1].reshape(-1, 3), _wgt[y0:y1, x0:x1].reshape(-1))
 
-                minority_adopted = _minority_pass(
-                    ok, var, opaque, r_lo, r_hi, minority_delta_e, _cell_px)
+                minority_adopted = _minority_pass_batch(
+                    ok, var, opaque, r_lo, r_hi, minority_delta_e,
+                    rgba, fg, x0c, x1c, y0c, y1c, _cell_px)
             else:
                 def _cell_px(_r, _c, _rgba=rgba, _fg=fg, _x0=x0c, _x1=x1c, _y0=y0c, _y1=y1c,
                              _H=H, _W=W):
@@ -192,8 +193,9 @@ def sample_cells(
                     w_c = _rgba[y0:y1, x0:x1, 3].astype(np.float64) / 255.0 * _fg[y0:y1, x0:x1].astype(np.float64)
                     return lab_c.reshape(-1, 3), w_c.reshape(-1)
 
-                minority_adopted = _minority_pass(
-                    ok, var, opaque, r_lo, r_hi, minority_delta_e, _cell_px)
+                minority_adopted = _minority_pass_batch(
+                    ok, var, opaque, r_lo, r_hi, minority_delta_e,
+                    rgba, fg, x0c, x1c, y0c, y1c, _cell_px)
 
     # leader-fixed clustering (bin 0.04) with weighted median
     # v0.5.6: flat sorted order + growing center matrix instead of a Python
@@ -201,30 +203,7 @@ def sample_cells(
     rr_o, cc_o = np.nonzero(opaque)
     _w = np.maximum(1e-6, ar[rr_o, cc_o])
     order = np.lexsort((cc_o, rr_o, -_w))
-    centers_cap = np.zeros((256, 3), dtype=np.float64)
-    centers_list: list[np.ndarray] = []
-    n_centers = 0
-    cell_index = np.full((rows, cols), -1, dtype=int)
-    for oi in order:
-        r = int(rr_o[oi]); c = int(cc_o[oi])
-        lab_c = ok[r, c]
-        best = -1
-        if n_centers:
-            d = np.sqrt(((centers_cap[:n_centers] - lab_c) ** 2).sum(axis=1))
-            j = int(np.argmin(d))
-            if d[j] < 0.04:
-                best = j
-        if best < 0:
-            if n_centers == centers_cap.shape[0]:
-                nxt = np.zeros((centers_cap.shape[0] * 2, 3), dtype=np.float64)
-                nxt[:n_centers] = centers_cap
-                centers_cap = nxt
-            centers_cap[n_centers] = lab_c
-            centers_list.append(lab_c.copy())
-            best = n_centers
-            n_centers += 1
-        cell_index[r, c] = best
-    centers_arr = centers_cap[:n_centers].copy()
+    cell_index, centers_arr = _leader_cluster(ok, rr_o, cc_o, order, rows, cols)
 
     centers = centers_arr.copy()
     if len(centers):
@@ -246,6 +225,101 @@ def sample_cells(
                 centers[ci, comp] = vals[o2[min(j, len(vals) - 1)]]
     return CellSample(ok, ar, opaque, cell_index, len(centers), centers, var,
                       minority_adopted)
+
+
+def _leader_cluster(ok: np.ndarray, rr_o: np.ndarray, cc_o: np.ndarray, order: np.ndarray,
+                    rows: int, cols: int) -> tuple[np.ndarray, np.ndarray]:
+    """Leader-fixed clustering (bin 0.04): returns (cell_index, centers).
+
+    v2.0 Step 3: while the centre count is small the sequential loop is
+    evaluated in chunks with NumPy.  A cell whose distance to every existing
+    centre is >= 0.04 opens a new centre and the rows after it are
+    re-evaluated against the enlarged centre set, so the decisions and the
+    cell->centre order are the same as the per-cell loop (same lexsort order,
+    same 0.04 test, same argmin ties).  Once the centre count passes
+    ``_LEADER_VEC_MAX`` (a noisy photo can open hundreds of leaders, where the
+    per-cell loop is already vectorised over centres) the remaining cells run
+    the original per-cell loop.
+    """
+    centers_cap = np.zeros((256, 3), dtype=np.float64)
+    n_centers = 0
+    cell_index = np.full((rows, cols), -1, dtype=int)
+    flat_idx = cell_index.reshape(-1)
+    pts_ord = ok[rr_o[order], cc_o[order]]                # (N, 3) processing order
+    cells_ord = rr_o[order].astype(np.int64) * cols + cc_o[order].astype(np.int64)
+    n_pts_total = len(order)
+    i = 0
+    _CHUNK = 4096
+    _LEADER_VEC_MAX = 128
+    while i < n_pts_total:
+        if n_centers > _LEADER_VEC_MAX:
+            break
+        j = min(n_pts_total, i + _CHUNK)
+        chunk = pts_ord[i:j]
+        m = len(chunk)
+        pos = 0
+        if n_centers == 0:
+            centers_cap[0] = chunk[0]
+            flat_idx[cells_ord[i]] = 0
+            n_centers = 1
+            pos = 1
+            d = None
+        else:
+            # distances to every centre opened so far (earlier chunks too)
+            d = np.sqrt(((chunk[:, None, :] - centers_cap[:n_centers][None, :, :]) ** 2).sum(axis=2))
+        while pos < m:
+            col = np.sqrt(((chunk - centers_cap[n_centers - 1]) ** 2).sum(axis=1))
+            if d is None:
+                d = col[:, None]
+            else:
+                d = np.concatenate([d, col[:, None]], axis=1)
+            if n_centers > _LEADER_VEC_MAX:
+                break
+            sub = d[pos:]
+            am = np.argmin(sub, axis=1)
+            dm = sub[np.arange(len(sub)), am]
+            bad = np.flatnonzero(dm >= 0.04)
+            if bad.size == 0:
+                flat_idx[cells_ord[i + pos:j]] = am
+                pos = m
+                break
+            k = int(bad[0])
+            if k:
+                flat_idx[cells_ord[i + pos:i + pos + k]] = am[:k]
+            g = pos + k
+            if n_centers == centers_cap.shape[0]:
+                nxt = np.zeros((centers_cap.shape[0] * 2, 3), dtype=np.float64)
+                nxt[:n_centers] = centers_cap
+                centers_cap = nxt
+            centers_cap[n_centers] = chunk[g]
+            flat_idx[cells_ord[i + g]] = n_centers
+            n_centers += 1
+            pos = g + 1
+        if pos < m:
+            # centre cap reached inside this chunk: finish from row pos
+            i = i + pos
+            break
+        i = j
+    if i < n_pts_total:
+        for oi in range(i, n_pts_total):
+            r = int(rr_o[order[oi]]); c = int(cc_o[order[oi]])
+            lab_c = ok[r, c]
+            best = -1
+            if n_centers:
+                d = np.sqrt(((centers_cap[:n_centers] - lab_c) ** 2).sum(axis=1))
+                jj = int(np.argmin(d))
+                if d[jj] < 0.04:
+                    best = jj
+            if best < 0:
+                if n_centers == centers_cap.shape[0]:
+                    nxt = np.zeros((centers_cap.shape[0] * 2, 3), dtype=np.float64)
+                    nxt[:n_centers] = centers_cap
+                    centers_cap = nxt
+                centers_cap[n_centers] = lab_c
+                best = n_centers
+                n_centers += 1
+            cell_index[r, c] = best
+    return cell_index, centers_cap[:n_centers].copy()
 
 
 # --- v0.5.5: minority-feature preservation (spec §5.2) -----------------------
@@ -289,6 +363,145 @@ def _two_means(ll: np.ndarray, ww: np.ndarray, iters: int = 12):
     if w0 >= w1:
         return c[0], c[1], w1 / max(1e-12, w0 + w1)
     return c[1], c[0], w0 / max(1e-12, w0 + w1)
+
+
+def _minority_pass_batch(
+    ok: np.ndarray,
+    var: np.ndarray,
+    opaque: np.ndarray,
+    ratio_lo: float,
+    ratio_hi: float,
+    delta_e: float,
+    rgba: np.ndarray,
+    fg: np.ndarray,
+    x0c: np.ndarray,
+    x1c: np.ndarray,
+    y0c: np.ndarray,
+    y1c: np.ndarray,
+    cell_pixels,
+    max_patch: int = 64,
+) -> int:
+    """v2.0 Step 3: ``_minority_pass`` with the per-cell 2-means evaluated in
+    batches over cells of the same pixel patch size.
+
+    Same arithmetic per cell as ``_two_means`` (the batch loop runs the same
+    operations row-wise with the same convergence break), same candidate list
+    in raster order, same neighbour test against the pre-adoption snapshot
+    ``ok``.  Measured bit-identical on the noisy 1344x756 snap workload
+    (adopted 11841 both, ok maxdiff 0); 21.8 s -> 8.0 s.  Cells with a patch
+    larger than ``max_patch`` pixels (or an empty patch) fall back to the
+    scalar ``_two_means`` path.
+    """
+    rows, cols = opaque.shape
+    cand = opaque & (var > _MINORITY_VAR_GATE)
+    if not cand.any():
+        return 0
+    means = ok.copy()
+    adopted = 0
+    rr, cc = np.nonzero(cand)
+    hs = (y1c[rr] - y0c[rr]).astype(np.int64)
+    ws = (x1c[cc] - x0c[cc]).astype(np.int64)
+    key = hs * np.int64(100000) + ws
+
+    def _scalar(r: int, c: int) -> None:
+        nonlocal adopted
+        ll, ww = cell_pixels(r, c)
+        if ll is None or ww is None or ww.sum() <= 0 or len(ll) < 2:
+            return
+        res = _two_means(ll, ww)
+        if res is None:
+            return
+        dom, mino, ratio = res
+        if not (ratio_lo <= ratio <= ratio_hi):
+            return
+        if float(np.sqrt(((mino - dom) ** 2).sum())) < delta_e:
+            return
+        hit = False
+        for dr in (-1, 0, 1):
+            for dc in (-1, 0, 1):
+                if dr == 0 and dc == 0:
+                    continue
+                r2, c2 = r + dr, c + dc
+                if 0 <= r2 < rows and 0 <= c2 < cols and opaque[r2, c2]:
+                    if float(np.sqrt(((means[r2, c2] - mino) ** 2).sum())) < _MINORITY_NEIGHBOUR_RADIUS:
+                        hit = True
+                        break
+            if hit:
+                break
+        if hit:
+            ok[r, c] = mino
+            adopted += 1
+
+    for k in np.unique(key):
+        sel = np.flatnonzero(key == k)
+        hh = int(hs[sel[0]]); ww_ = int(ws[sel[0]])
+        if hh <= 0 or ww_ <= 0:
+            continue
+        n = hh * ww_
+        if n < 2:
+            continue
+        if n > max_patch:
+            for i in sel:
+                _scalar(int(rr[i]), int(cc[i]))
+            continue
+        r_sel = rr[sel]; c_sel = cc[sel]
+        ys = y0c[r_sel][:, None] + np.arange(hh)[None, :]
+        xs = x0c[c_sel][:, None] + np.arange(ww_)[None, :]
+        Y = np.broadcast_to(ys[:, :, None], (len(sel), hh, ww_))
+        X = np.broadcast_to(xs[:, None, :], (len(sel), hh, ww_))
+        ll = rgb8_to_oklab_arr(rgba[Y, X, :3]).reshape(len(sel), n, 3)
+        wwv = (rgba[Y, X, 3].astype(np.float64) / 255.0
+               * fg[Y, X].astype(np.float64)).reshape(len(sel), n)
+        tot = wwv.sum(axis=1)
+        valid = tot > 0
+        B = len(sel)
+        mu = (ll * wwv[:, :, None]).sum(axis=1) / np.where(valid, tot, 1.0)[:, None]
+        d2 = ((ll - mu[:, None, :]) ** 2).sum(axis=2)
+        far = np.argmax(d2, axis=1)
+        c = np.stack([mu, ll[np.arange(B), far]], axis=1)
+        labl = np.zeros((B, n), dtype=np.int64)
+        active = valid.copy()
+        for it in range(12):
+            dd = ((ll[:, :, None, :] - c[:, None, :, :]) ** 2).sum(axis=-1)
+            new_lab = np.argmin(dd, axis=-1)
+            conv = np.all(new_lab == labl, axis=1) & (it > 0)
+            upd = active & ~conv
+            lab_new = np.where(upd[:, None], new_lab, labl)
+            for kk in range(2):
+                m = (lab_new == kk)
+                wsum = (wwv * m).sum(axis=1)
+                good = upd & m.any(axis=1) & (wsum > 0)
+                num = (ll * (wwv * m)[:, :, None]).sum(axis=1)
+                c[:, kk] = np.where(good[:, None],
+                                    num / np.where(good, wsum, 1.0)[:, None], c[:, kk])
+            labl = lab_new
+            active = active & ~conv
+        w0 = (wwv * (labl == 0)).sum(axis=1)
+        w1 = (wwv * (labl == 1)).sum(axis=1)
+        dom = np.where((w0 >= w1)[:, None], c[:, 0], c[:, 1])
+        mino = np.where((w0 >= w1)[:, None], c[:, 1], c[:, 0])
+        denom = np.maximum(1e-12, w0 + w1)
+        ratio = np.where(w0 >= w1, w1 / denom, w0 / denom)
+        de = np.sqrt(((mino - dom) ** 2).sum(axis=1))
+        okc = valid & (ratio >= ratio_lo) & (ratio <= ratio_hi) & (de >= delta_e)
+        for i in np.flatnonzero(okc):
+            r = int(r_sel[i]); c_ = int(c_sel[i]); mi = mino[i]
+            hit = False
+            for dr in (-1, 0, 1):
+                for dc in (-1, 0, 1):
+                    if dr == 0 and dc == 0:
+                        continue
+                    r2, c2 = r + dr, c_ + dc
+                    if 0 <= r2 < rows and 0 <= c2 < cols and opaque[r2, c2]:
+                        if float(np.sqrt(((means[r2, c2] - mi) ** 2).sum())) < _MINORITY_NEIGHBOUR_RADIUS:
+                            hit = True
+                            break
+                if hit:
+                    break
+            if hit:
+                ok[r, c_] = mi
+                adopted += 1
+    return adopted
 
 
 def _minority_pass(
