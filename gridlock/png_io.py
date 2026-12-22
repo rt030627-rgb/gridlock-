@@ -115,6 +115,40 @@ def encode_indexed_png(
     )
 
 
+def encode_rgba_png(
+    width: int,
+    height: int,
+    rgba: bytes,
+    deterministic: bool = True,
+) -> bytes:
+    """Truecolour + alpha PNG (color type 6, 8-bit, filter 0).
+
+    Used when a per-frame atlas palette union exceeds the 255 opaque colours an
+    8-bit indexed PNG can carry.  ``rgba`` is row-major R,G,B,A bytes
+    (width*height*4).  Chunk order: IHDR -> IDAT -> IEND (no PLTE/tRNS).
+    """
+    if len(rgba) != width * height * 4:
+        raise ValueError("rgba length must equal width*height*4")
+    stride = width * 4
+    raw = bytearray()
+    for y in range(height):
+        raw.append(0)  # filter type None
+        raw += rgba[y * stride : (y + 1) * stride]
+    if deterministic:
+        idat = _stored_deflate(bytes(raw))
+    else:
+        idat = zlib.compress(bytes(raw), 9)
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    return b"".join(
+        (
+            PNG_SIGNATURE,
+            _chunk(b"IHDR", ihdr),
+            _chunk(b"IDAT", idat),
+            _chunk(b"IEND", b""),
+        )
+    )
+
+
 def decode_indexed_png(data: bytes) -> tuple[int, int, list[tuple[int, int, int]], bytes]:
     """Decode an indexed PNG written by this module back to (w,h,palette_rgb,grid).
 

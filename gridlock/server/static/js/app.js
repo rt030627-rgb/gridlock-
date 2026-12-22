@@ -19,6 +19,8 @@
     cols: 0, rows: 0,
     palette: [],         // hex list (index 0 = transparent, palette[i] maps idx i+1)
     paletteEdited: false,
+    atlasPaletteMode: "shared",   // v2.0 Step 2: sheet ZIP palette mode
+    paletteLockApplied: false,     // v2.0 Step 2: palette lock was applied to this sheet
     before: null,        // HTMLImageElement of source
     beforeURL: null,
     imgW: 0, imgH: 0,
@@ -203,6 +205,7 @@
     updateManualUi();
     updateTargetSizeMax();
     renderFilmstrip();
+    renderAtlasHint();
   }
 
   let toastTimer = null;
@@ -1285,8 +1288,28 @@
       if (!r.ok) return;
       const j = await r.json();
       state.sheetFrames = j.frames || [];
+      if (typeof j.palette_lock_applied === "boolean") state.paletteLockApplied = j.palette_lock_applied;
       renderFilmstrip();
+      renderAtlasHint();
     } catch (e) { /* ignore */ }
+  }
+
+  // v2.0 Step 2: per-frame atlas palette hint + palette-lock honesty notice
+  function renderAtlasHint() {
+    const hint = $("atlas-hint");
+    const sel = $("atlas-palette-mode");
+    if (hint) {
+      const perFrame = sel && sel.value === "per_frame";
+      hint.hidden = !perFrame;
+      hint.textContent = perFrame
+        ? (state.paletteLockApplied ? t("atlas.lockNotice") : t("atlas.hint"))
+        : "";
+      hint.classList.toggle("warn", !!(perFrame && state.paletteLockApplied));
+    }
+    if (sel) {
+      sel.title = (sel.value === "per_frame" && state.paletteLockApplied)
+        ? t("atlas.lockNotice") : t("atlas.title");
+    }
   }
 
   function renderFilmstrip() {
@@ -1614,8 +1637,13 @@
     if (state.lockBusy) { toast(t("film.busy"), true); return; }
     const scaleSel = $("export-scale");
     const scale = scaleSel ? scaleSel.value : "1";
+    const atlasSel = $("atlas-palette-mode");
+    const atlasMode = (atlasSel && atlasSel.value === "per_frame") ? "per_frame" : "shared";
+    const params = [];
+    if (scale !== "1") params.push("scale=" + scale);
+    if (atlasMode !== "shared") params.push("atlas_palette_mode=" + atlasMode);
     try {
-      const r = await sheetApi("/sheet/export" + (scale !== "1" ? "?scale=" + scale : ""), {
+      const r = await sheetApi("/sheet/export" + (params.length ? "?" + params.join("&") : ""), {
         method: "POST", headers: { "if-match": '"' + state.revision + '"' },
       });
       if (!r.ok) {
@@ -1700,8 +1728,10 @@
         setLockProgress(j.total || 0, j.total || 0, t("palette.lockDone"));
         toast(t("toast.lockApplied"));
         state.undo = []; state.redo = [];  // old palettes would undo the lock
+        state.paletteLockApplied = true;
         await loadSheet();
         await reloadActiveFrame();
+        renderAtlasHint();
         $("lock-progress").hidden = true;
       } else if (j.status === "cancelled") {
         toast(t("toast.lockCancelled"));
@@ -2129,6 +2159,8 @@
 
     // v0.3.0 Step 3: sheet controls
     $("btn-sheet-zip").addEventListener("click", doSheetExport);
+    const atlasSel = $("atlas-palette-mode");
+    if (atlasSel) atlasSel.addEventListener("change", function () { renderAtlasHint(); });
     $("sheet-lock").addEventListener("click", startSheetLock);
     $("lock-cancel").addEventListener("click", cancelSheetLock);
 

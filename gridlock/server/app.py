@@ -385,15 +385,22 @@ def create_app(project_root: str | Path, security: Security | None = None,
             return JSONResponse(status_code=400, content={"error_code": "E_BAD_SCALE",
                                                           "message": "scale must be 1, 4 or 8"})
         scale = int(scale_raw)
+        atlas_mode = request.query_params.get("atlas_palette_mode", "shared")
+        if atlas_mode not in sheet_mod.ATLAS_PALETTE_MODES:
+            return JSONResponse(status_code=400, content={
+                "error_code": "E_BAD_ATLAS_PALETTE_MODE",
+                "message": "atlas_palette_mode must be shared or per_frame"})
         try:
-            data, fname = sheet_mod.sheet_export_bytes(store, pid, scale)
+            data, fname = sheet_mod.sheet_export_bytes(store, pid, scale,
+                                                       atlas_palette_mode=atlas_mode)
         except ValueError as e:
             code = str(e)[:60]
             status = 413 if code == "E_EXPORT_TOO_LARGE" else 400
             return JSONResponse(status_code=status, content={"error_code": code,
                                                              "message": str(e)[:200]})
         store.save_exported(pid, fname, data)
-        store.append_event(pid, {"type": "sheet_export", "scale": scale, "at": time.time()})
+        store.append_event(pid, {"type": "sheet_export", "scale": scale,
+                                 "atlas_palette_mode": atlas_mode, "at": time.time()})
         return Response(content=data, media_type="application/zip", headers={
             "Content-Disposition": content_disposition(fname),
             "ETag": sec.etag(rev)})

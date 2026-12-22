@@ -252,3 +252,7 @@ button.danger { color: #ffb3ab; border-color: #7a3d38; }
 .banner.autopz { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 10px 0; padding: 8px 12px; background: #1d3a2a; color: #d6f5e0; border: 1px solid #2f6b48; border-radius: 6px; font-size: 13px; }
 .banner.autopz[hidden] { display: none; }
 .banner.autopz .autopz-actions { display: flex; gap: 6px; flex: 0 0 auto; }
+
+/* v2.0 Step 2: sheet ZIP atlas palette hint + palette-lock notice */
+.atlas-hint { max-width: 320px; white-space: normal; line-height: 1.35; }
+.atlas-hint.warn { color: #f0b45a; }

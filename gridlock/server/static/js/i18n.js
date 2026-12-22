@@ -179,7 +179,14 @@
     "web.loadSize": "First visit downloads ~25–40 MB (Python + NumPy + Pillow WebAssembly). Usually 10–20 seconds, then it loads from the browser cache.",
     "web.loadHint": "Everything runs locally in your browser — images never leave this device.",
     "web.modeBadge": "Web demo",
-    "toast.webSlow": "Web demo: pitch {pitch} may be slow in the browser. The desktop app runs it at native speed."
+    "toast.webSlow": "Web demo: pitch {pitch} may be slow in the browser. The desktop app runs it at native speed.",
+    "atlas.title": "Sheet ZIP palette mode: shared (all frames use frame 1's palette) or per-frame (keep each frame's own colours)",
+    "atlas.label": "Atlas palette",
+    "atlas.shared": "Shared (default)",
+    "atlas.perFrame": "Per-frame colors",
+    "atlas.hint": "Per-frame colors: each frame keeps its own palette (sheet.png stays Indexed up to 255 colours, else lossless RGBA).",
+    "atlas.lockNotice": "Palette Lock was already applied to this sheet — frames remapped to the shared palette cannot automatically revert to their original colours. Re-apply or re-add the frames if you need the original colours.",
+    "err.E_BAD_ATLAS_PALETTE_MODE": "Invalid atlas palette mode — use shared or per_frame."
   },
   "ko": {
     "badge.idle": "이미지를 열어주세요",
@@ -354,7 +361,14 @@
     "web.loadSize": "첫 방문에는 약 25~40MB(Python + NumPy + Pillow WebAssembly)를 내려받아요. 보통 10~20초 걸리고, 다음부터는 브라우저 캐시에서 불러와요.",
     "web.loadHint": "모든 처리는 브라우저 안에서 돕니다 — 이미지는 기기를 떠나지 않아요.",
     "web.modeBadge": "웹 데모",
-    "toast.webSlow": "웹 데모: pitch {pitch}는 브라우저에서 느릴 수 있어요. 데스크톱 앱은 원래 속도로 처리해요."
+    "toast.webSlow": "웹 데모: pitch {pitch}는 브라우저에서 느릴 수 있어요. 데스크톱 앱은 원래 속도로 처리해요.",
+    "atlas.title": "시트 ZIP 팔레트 방식: 공유(모든 프레임이 첫 프레임 팔레트 사용) 또는 프레임별(각 프레임 색 유지)",
+    "atlas.label": "아틀라스 팔레트",
+    "atlas.shared": "공유 (기본)",
+    "atlas.perFrame": "프레임별 색 유지",
+    "atlas.hint": "프레임별 색 유지: 각 프레임이 자기 팔레트를 그대로 씁니다 (sheet.png는 255색 이하면 Indexed, 넘으면 무손실 RGBA).",
+    "atlas.lockNotice": "이 시트에는 팔레트 락이 이미 적용됐어요 — 공유 팔레트로 바뀐 프레임은 원래 색으로 자동 복원되지 않습니다. 원래 색이 필요하면 다시 적용하거나 프레임을 다시 추가해 주세요.",
+    "err.E_BAD_ATLAS_PALETTE_MODE": "아틀라스 팔레트 방식이 올바르지 않아요 — shared 또는 per_frame만 됩니다."
   },
   "ja": {
     "badge.idle": "画像を開いてください",
@@ -529,7 +543,14 @@
     "web.loadSize": "初回は約25〜40MB（Python + NumPy + Pillow WebAssembly）をダウンロードします。通常10〜20秒かかり、次回からはブラウザキャッシュから読み込みます。",
     "web.loadHint": "処理はすべてブラウザ内で行われます — 画像が端末の外に出ることはありません。",
     "web.modeBadge": "Webデモ",
-    "toast.webSlow": "Webデモ: pitch {pitch} はブラウザでは遅い場合があります。デスクトップ版はネイティブ速度で処理します。"
+    "toast.webSlow": "Webデモ: pitch {pitch} はブラウザでは遅い場合があります。デスクトップ版はネイティブ速度で処理します。",
+    "atlas.title": "シート ZIP のパレット方式: 共有(全フレームが 1 フレーム目のパレットを使う) または フレームごと(各フレームの色を保持)",
+    "atlas.label": "アトラスパレット",
+    "atlas.shared": "共有 (既定)",
+    "atlas.perFrame": "フレームごとの色",
+    "atlas.hint": "フレームごとの色: 各フレームが自分のパレットを保持します (sheet.png は 255 色以下なら Indexed、超えると可逆 RGBA)。",
+    "atlas.lockNotice": "このシートにはパレットロックが適用済みです — 共有パレットに変換されたフレームは元の色に自動で戻りません。元の色が必要なら再適用するかフレームを追加し直してください。",
+    "err.E_BAD_ATLAS_PALETTE_MODE": "アトラスパレット方式が正しくありません — shared または per_frame を指定してください。"
   },
   "zh": {
     "badge.idle": "请打开一张图片",
@@ -704,7 +725,14 @@
     "web.loadSize": "首次访问会下载约 25~40MB（Python + NumPy + Pillow WebAssembly）。通常需要 10~20 秒，之后从浏览器缓存加载。",
     "web.loadHint": "所有处理都在浏览器中完成 — 图片不会离开此设备。",
     "web.modeBadge": "Web 演示",
-    "toast.webSlow": "Web 演示：pitch {pitch} 在浏览器中可能较慢。桌面版以原生速度处理。"
+    "toast.webSlow": "Web 演示：pitch {pitch} 在浏览器中可能较慢。桌面版以原生速度处理。",
+    "atlas.title": "精灵表 ZIP 调色板模式：共享（所有帧使用第 1 帧的调色板）或 逐帧（保留每帧自己的颜色）",
+    "atlas.label": "图集调色板",
+    "atlas.shared": "共享（默认）",
+    "atlas.perFrame": "逐帧保留颜色",
+    "atlas.hint": "逐帧保留颜色：每帧保留自己的调色板（sheet.png 在 255 色以内为 Indexed，超过则转为无损 RGBA）。",
+    "atlas.lockNotice": "此精灵表已应用过调色板锁定 — 被转换到共享调色板的帧无法自动恢复原色。如需原色，请重新应用或重新添加帧。",
+    "err.E_BAD_ATLAS_PALETTE_MODE": "图集调色板模式无效 — 请使用 shared 或 per_frame。"
   }
 };
   function detectLang(navLang) {
