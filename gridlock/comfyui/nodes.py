@@ -11,6 +11,21 @@ Node B ``GridLockSaveAssets`` (``OUTPUT_NODE = True``): writes the bundle's
 true ``1×`` ``mode=P`` PNGs, ``.gpl`` palette(s) and (optional) Sheet ZIP into
 the ComfyUI output directory.
 
+Transparency: ``alpha_cutoff`` (default ``200``; ``0`` = off) treats pixels
+with ``alpha < alpha_cutoff`` (0..254) as transparent before A0/A2 — this is
+how semi-transparent ground shadows baked into an RGBA cutout are dropped while
+opaque (``alpha == 255``) body pixels stay untouched.  Output is always 1-bit
+transparency (``mode=P`` with ``tRNS = 0``), so soft/glass alpha was never
+preserved in the 1x sprite anyway.
+
+Cleanup toggles (all optional; defaults chosen to avoid false deletions):
+``alpha_cutoff=200`` drops semi-transparent (alpha < 200) shadow/ghost pixels
+on RGBA inputs (0 = off); ``remove_corner_watermark=False`` (heuristic);
+``remove_enclosed_holes=False`` (heuristic; needed for opaque RGB inputs);
+``remove_shadows=False`` (opaque RGB contact shadow; RGBA inputs use
+``alpha_cutoff``); ``remove_specks_max_px=0`` (off; ``speck_mode="isolated"``,
+``speck_min_gap_px=4``).
+
 ``torch`` and ComfyUI's ``folder_paths`` are optional: the IMAGE bridge accepts
 ``torch.Tensor`` or ``numpy.ndarray`` and returns ``torch.Tensor`` only when
 ``torch`` can be imported (otherwise ``numpy.ndarray``), and ``folder_paths`` is
@@ -281,7 +296,7 @@ class GridLockNormalize:
                 "speck_mode": (list(_SPECK_MODES), {"default": "isolated"}),
                 "speck_min_gap_px": ("INT", {"default": 4, "min": 1, "max": 128, "step": 1}),
                 "remove_shadows": ("BOOLEAN", {"default": False}),
-                "alpha_cutoff": ("INT", {"default": 0, "min": 0, "max": 254, "step": 1}),
+                "alpha_cutoff": ("INT", {"default": 200, "min": 0, "max": 254, "step": 1}),
             },
             "optional": {
                 "mask": ("MASK",),
@@ -299,7 +314,7 @@ class GridLockNormalize:
                   speck_mode: str = "isolated",
                   speck_min_gap_px: int = 4,
                   remove_shadows: bool = False,
-                  alpha_cutoff: int = 0,
+                  alpha_cutoff: int = 200,
                   mask: Any = None) -> tuple[Any, Any, dict[str, Any], str]:
         from ..server.studio import _gpl_text
 

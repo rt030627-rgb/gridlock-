@@ -1,22 +1,46 @@
 {
   "last_node_id": 3,
-  "last_link_id": 2,
+  "last_link_id": 4,
   "nodes": [
     {
       "id": 1,
       "type": "LoadImage",
       "title": "Load Image (sprite)",
-      "pos": [40, 120],
-      "size": [320, 360],
+      "pos": [
+        40,
+        120
+      ],
+      "size": [
+        320,
+        360
+      ],
       "flags": {},
       "order": 0,
       "mode": 0,
       "outputs": [
-        {"name": "IMAGE", "type": "IMAGE", "links": [1], "slot_index": 0},
-        {"name": "MASK", "type": "MASK", "links": null}
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            1
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [
+            4
+          ]
+        }
       ],
-      "properties": {"Node name for S&R": "LoadImage"},
-      "widgets_values": ["example.png", "image"],
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "widgets_values": [
+        "example.png",
+        "image"
+      ],
       "color": "#2a363b",
       "bgcolor": "#3f5159"
     },
@@ -24,22 +48,77 @@
       "id": 2,
       "type": "GridLockNormalize",
       "title": "GridLock Normalize",
-      "pos": [420, 120],
-      "size": [360, 260],
+      "pos": [
+        420,
+        120
+      ],
+      "size": [
+        360,
+        260
+      ],
       "flags": {},
       "order": 1,
       "mode": 0,
       "inputs": [
-        {"name": "image", "type": "IMAGE", "link": 1}
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 1
+        },
+        {
+          "name": "mask",
+          "type": "MASK",
+          "link": 4
+        }
       ],
       "outputs": [
-        {"name": "image", "type": "IMAGE", "links": [2], "slot_index": 0},
-        {"name": "mask", "type": "MASK", "links": null, "slot_index": 1},
-        {"name": "gridlock_bundle", "type": "GRIDLOCK_BUNDLE", "links": null, "slot_index": 2},
-        {"name": "info_json", "type": "STRING", "links": null, "slot_index": 3}
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "links": [
+            2
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "mask",
+          "type": "MASK",
+          "links": null,
+          "slot_index": 1
+        },
+        {
+          "name": "gridlock_bundle",
+          "type": "GRIDLOCK_BUNDLE",
+          "links": null,
+          "slot_index": 2
+        },
+        {
+          "name": "info_json",
+          "type": "STRING",
+          "links": null,
+          "slot_index": 3
+        }
       ],
-      "properties": {"Node name for S&R": "GridLockNormalize"},
-      "widgets_values": ["auto", 64, 0, "auto", 0.0, true, "corner", 0.06, false],
+      "properties": {
+        "Node name for S&R": "GridLockNormalize"
+      },
+      "widgets_values": [
+        "auto",
+        64,
+        0,
+        "auto",
+        0.0,
+        true,
+        "corner",
+        0.06,
+        false,
+        false,
+        0,
+        "isolated",
+        4,
+        false,
+        200
+      ],
       "color": "#3f789e",
       "bgcolor": "#2a4f68"
     },
@@ -47,19 +126,41 @@
       "id": 3,
       "type": "GridLockSaveAssets",
       "title": "GridLock Save Assets",
-      "pos": [830, 120],
-      "size": [340, 220],
+      "pos": [
+        830,
+        120
+      ],
+      "size": [
+        340,
+        220
+      ],
       "flags": {},
       "order": 2,
       "mode": 0,
       "inputs": [
-        {"name": "gridlock_bundle", "type": "GRIDLOCK_BUNDLE", "link": 3}
+        {
+          "name": "gridlock_bundle",
+          "type": "GRIDLOCK_BUNDLE",
+          "link": 3
+        }
       ],
       "outputs": [
-        {"name": "saved_paths", "type": "STRING", "links": null, "slot_index": 0}
+        {
+          "name": "saved_paths",
+          "type": "STRING",
+          "links": null,
+          "slot_index": 0
+        }
       ],
-      "properties": {"Node name for S&R": "GridLockSaveAssets"},
-      "widgets_values": ["gridlock", true, true, false],
+      "properties": {
+        "Node name for S&R": "GridLockSaveAssets"
+      },
+      "widgets_values": [
+        "gridlock",
+        true,
+        true,
+        false
+      ],
       "color": "#3f789e",
       "bgcolor": "#2a4f68"
     },
@@ -67,25 +168,74 @@
       "id": 4,
       "type": "PreviewImage",
       "title": "Preview 1x (indexed)",
-      "pos": [830, 380],
-      "size": [320, 280],
+      "pos": [
+        830,
+        380
+      ],
+      "size": [
+        320,
+        280
+      ],
       "flags": {},
       "order": 3,
       "mode": 0,
       "inputs": [
-        {"name": "images", "type": "IMAGE", "link": 2}
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 2
+        }
       ],
-      "properties": {"Node name for S&R": "PreviewImage"},
+      "properties": {
+        "Node name for S&R": "PreviewImage"
+      },
       "widgets_values": []
     }
   ],
   "links": [
-    [1, 1, 0, 2, 0, "IMAGE"],
-    [2, 2, 0, 4, 0, "IMAGE"],
-    [3, 2, 2, 3, 0, "GRIDLOCK_BUNDLE"]
+    [
+      1,
+      1,
+      0,
+      2,
+      0,
+      "IMAGE"
+    ],
+    [
+      2,
+      2,
+      0,
+      4,
+      0,
+      "IMAGE"
+    ],
+    [
+      3,
+      2,
+      2,
+      3,
+      0,
+      "GRIDLOCK_BUNDLE"
+    ],
+    [
+      4,
+      1,
+      1,
+      2,
+      1,
+      "MASK"
+    ]
   ],
   "groups": [],
   "config": {},
-  "extra": {"ds": {"scale": 1.0, "offset": [0, 0]}},
+  "extra": {
+    "ds": {
+      "scale": 1.0,
+      "offset": [
+        0,
+        0
+      ]
+    }
+  },
   "version": 0.4
 }

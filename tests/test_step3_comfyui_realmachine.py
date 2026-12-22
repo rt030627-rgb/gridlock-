@@ -973,7 +973,7 @@ def test_alpha_cutoff_removes_semi_transparent_shadow_only():
     rgba, body, sh = _fixture_alpha_shadow(alpha=160)
     img = rgba[None, :, :, :].astype(np.float32) / 255.0
     _, _, _, ij0 = _norm().normalize(img, mode="snap", manual_pitch=3.0,
-                                     bg_model="gradient")
+                                     bg_model="gradient", alpha_cutoff=0)
     d0 = json.loads(ij0)
     assert d0["alpha_cutoff"]["alpha_cutoff"] == 0
     assert d0["alpha_cutoff"]["applied"] is False
@@ -994,7 +994,7 @@ def test_alpha_cutoff_zero_is_bit_identical_and_body_untouched():
     rgba, body, sh = _fixture_alpha_shadow(alpha=160)
     img = rgba[None, :, :, :].astype(np.float32) / 255.0
     i0, m0, _, ij0 = _norm().normalize(img, mode="snap", manual_pitch=3.0,
-                                       bg_model="gradient")
+                                       bg_model="gradient", alpha_cutoff=0)
     i1, m1, _, ij1 = _norm().normalize(img, mode="snap", manual_pitch=3.0,
                                        bg_model="gradient", alpha_cutoff=0)
     assert np.array_equal(np.asarray(i0), np.asarray(i1))
@@ -1091,3 +1091,46 @@ def test_inspect_region_reports_bg_ref(tmp_path):
          str(p), "--bg-model", "gradient", "--inspect-bbox", "180,70,300,180"], text=True)
     rep = json.loads(out)
     assert rep["bg_ref"]["valid"] is True
+
+
+# --- follow-up 7: alpha_cutoff default 200 and semi-transparency trade-off
+
+def _fixture_ghost(alpha: int = 160):
+    """Opaque body + a semi-transparent ghost/glass patch (same 1x sprite)."""
+    rgba, body, sh = _fixture_alpha_shadow(alpha=alpha)
+    return rgba, body, sh
+
+
+def test_alpha_cutoff_default_is_200_and_removes_ghost_but_not_body():
+    from gridlock.comfyui.nodes import GridLockNormalize
+
+    it = GridLockNormalize.INPUT_TYPES()["required"]
+    assert it["alpha_cutoff"][1]["default"] == 200
+    rgba, body, sh = _fixture_ghost(160)
+    img = rgba[None, :, :, :].astype(np.float32) / 255.0
+    _, m_def, _, ij_def = _norm().normalize(img, mode="snap", manual_pitch=3.0,
+                                            bg_model="gradient")
+    d_def = json.loads(ij_def)
+    assert d_def["alpha_cutoff"]["alpha_cutoff"] == 200
+    assert d_def["alpha_cutoff"]["applied"] is True
+    assert d_def["alpha_cutoff"]["removed_pixels"] == int(sh.sum())
+    _, m_off, _, ij_off = _norm().normalize(img, mode="snap", manual_pitch=3.0,
+                                            bg_model="gradient", alpha_cutoff=0)
+    d_off = json.loads(ij_off)
+    assert d_off["alpha_cutoff"]["applied"] is False
+    # opaque body cells unchanged between default (200) and off (0)
+    b0 = np.asarray(m_off)[0]
+    b1 = np.asarray(m_def)[0]
+    assert np.array_equal(b0[20:63, 57:103], b1[20:63, 57:103])
+
+
+def test_alpha_cutoff_200_sweep_removes_below_keeps_at_or_above():
+    # cutoff semantics: alpha < cutoff -> transparent; alpha >= cutoff stays
+    for a, expect_removed in ((160, True), (192, True), (200, False),
+                              (220, False), (255, False)):
+        rgba, body, sh = _fixture_ghost(a)
+        img = rgba[None, :, :, :].astype(np.float32) / 255.0
+        _, _, _, ij = _norm().normalize(img, mode="snap", manual_pitch=3.0,
+                                        bg_model="gradient", alpha_cutoff=200)
+        ac = json.loads(ij)["alpha_cutoff"]
+        assert (ac["removed_pixels"] == int(sh.sum())) is expect_removed, (a, ac)

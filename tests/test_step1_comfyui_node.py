@@ -477,7 +477,7 @@ def test_input_types_shape():
     assert ni["speck_mode"][1]["default"] == "isolated"
     assert ni["speck_min_gap_px"][1]["default"] == 4
     assert ni["remove_shadows"][1]["default"] is False
-    assert ni["alpha_cutoff"][1]["default"] == 0
+    assert ni["alpha_cutoff"][1]["default"] == 200
     assert ni["mode"][0] == ["auto", "snap", "pixelize"]
     assert ni["bg_remove"][0] == ["auto", "off"]
     assert ni["manual_pitch"][1]["max"] == 64.0
@@ -505,6 +505,21 @@ def test_example_workflow_json_is_valid_and_wired():
     assert links[3][2] == 2 and links[3][3] == by_id[3]["id"]
     saver = next(n for n in wf["nodes"] if n["type"] == "GridLockSaveAssets")
     assert saver["inputs"][0]["type"] == "GRIDLOCK_BUNDLE"
+    # LoadImage.MASK -> GridLockNormalize.mask (alpha travels as MASK)
+    mask_links = [l for l in wf["links"] if l[5] == "MASK"]
+    assert len(mask_links) == 1
+    ml = mask_links[0]
+    assert ml[1] == by_id[1]["id"] and ml[2] == 1      # LoadImage output slot 1 = MASK
+    assert ml[3] == by_id[2]["id"] and ml[4] == 1      # GridLockNormalize input slot 1 = mask
+    gl = by_id[2]
+    assert gl["inputs"][1]["name"] == "mask" and gl["inputs"][1]["link"] == ml[0]
+    assert by_id[1]["outputs"][1]["name"] == "MASK" and by_id[1]["outputs"][1]["links"] == [ml[0]]
+    # widget count matches INPUT_TYPES required widgets
+    from gridlock.comfyui.nodes import GridLockNormalize
+    it = GridLockNormalize.INPUT_TYPES()["required"]
+    widgets = [k for k, v in it.items() if v[0] in ("INT", "FLOAT", "BOOLEAN") or isinstance(v[0], list)]
+    assert len(gl["widgets_values"]) == len(widgets), (gl["widgets_values"], widgets)
+    assert gl["widgets_values"][widgets.index("alpha_cutoff")] == 200
 
 
 def test_smoke_script_runs_end_to_end(tmp_path):
