@@ -35,7 +35,8 @@ from ..cancel import BudgetExceeded, resolve_upload_mode, snap_time_budget
 from ..filename_safety import _win_safe_component, sanitize_filename
 from ..pipeline import run_stage_a
 from ..png_io import encode_indexed_png
-from ..preprocess import A0Result, _detect_corner_watermark, step_a0, step_a0_gradient
+from ..preprocess import (A0Result, _detect_corner_watermark,
+                          detect_corner_watermark_scaled, step_a0, step_a0_gradient)
 from ..schemas import DEFAULT_PARAMS
 from ..stage_b import pack_frames
 
@@ -179,7 +180,8 @@ def _prepare_a0(rgba: np.ndarray, bg_remove: str, bg_model: str = "corner",
     else:
         fg = a0.fg
         bg_mode = a0.bg_mode
-    return A0Result(rgba, fg, bg_mode, a0.bg_confidence, None, warns)
+    return A0Result(rgba, fg, bg_mode, a0.bg_confidence, None, warns,
+                    effective_tau=a0.effective_tau)
 
 
 def _resolve_mode(mode: str, w: int, h: int, pixelize_size: int,
@@ -336,15 +338,22 @@ class GridLockNormalize:
             m, tgt, auto_pz = _resolve_mode(mode, w, h, pz, mp)
             a0 = _prepare_a0(rgba, bg_remove, bg_model, bg_tol,
                              alpha_present=(alpha_src != "none"))
-            wm_info: dict[str, Any] = {"removed": False}
+            wm_info: dict[str, Any] = {
+                "enabled": wm_toggle, "detected": False, "removed": False,
+                "status": "disabled" if not wm_toggle else "not_detected",
+            }
             if wm_toggle:
                 det = _detect_corner_watermark(a0.fg)
+                if det is None:
+                    det = detect_corner_watermark_scaled(a0.fg)
                 if det is not None:
                     fg2 = a0.fg.copy()
                     fg2[det["mask"]] = False
                     a0 = A0Result(a0.rgba, fg2, a0.bg_mode, a0.bg_confidence,
-                                  a0.opacity, a0.warnings)
-                    wm_info = {"removed": True, "pixels": int(det["pixels"]),
+                                  a0.opacity, a0.warnings,
+                                  effective_tau=a0.effective_tau)
+                    wm_info = {"enabled": True, "detected": True, "removed": True,
+                               "status": "removed", "pixels": int(det["pixels"]),
                                "bbox": list(det["bbox"]), "ratio": float(det["ratio"])}
             kwargs: dict[str, Any] = dict(
                 mode=m,
@@ -390,6 +399,7 @@ class GridLockNormalize:
                 "mode_used": m,
                 "auto_pixelized": bool(auto_pz),
                 "bg_mode": str(a0.bg_mode),
+                "effective_tau": a0.effective_tau,
                 "alpha_source": alpha_src,
                 "watermark": wm_info,
                 "transparent_ratio": round(float((idx == 0).mean()), 6),
@@ -416,6 +426,8 @@ class GridLockNormalize:
         palette_hex = (list(frames[0]["palette_hex"]) if palette_shared
                        else [f["palette_hex"] for f in frames])
 
+        a0_effective_tau = (frames[0]["effective_tau"] if batch == 1
+                            else [f["effective_tau"] for f in frames])
         elapsed_ms = int(round((time.perf_counter() - t0) * 1000.0))
         pad_anchor = "top-left" if padded else "none"
 
@@ -436,6 +448,7 @@ class GridLockNormalize:
             "transparent_ratio": _per_frame("transparent_ratio"),
             "bg_model": bg_model,
             "bg_tolerance": bg_tol,
+            "bg_tolerance_effective": a0_effective_tau,
             "alpha_source": _per_frame("alpha_source"),
             "watermark": _per_frame("watermark"),
             "elapsed_ms": elapsed_ms,

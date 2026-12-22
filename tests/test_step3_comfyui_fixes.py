@@ -78,7 +78,7 @@ def test_defaults_identical_to_explicit_corner_defaults():
     assert ia["palette_count"] == ib["palette_count"]
     assert ia["bg_model"] == "corner" and ia["bg_tolerance"] == 0.06
     assert ia["alpha_source"] == "none"
-    assert ia["watermark"] == {"removed": False}
+    assert ia["watermark"] == {"enabled": False, "detected": False, "removed": False, "status": "disabled"}
     assert b[2]["frames"][0]["alpha_source"] == "none"
 
 
@@ -222,8 +222,9 @@ def test_watermark_true_and_detected_removes_only_fg_blob_and_records_info():
     _, _, b0, i0 = _norm().normalize(img, mode="snap", remove_corner_watermark=False)
     _, _, b1, i1 = _norm().normalize(img, mode="snap", remove_corner_watermark=True)
     w0, w1 = json.loads(i0)["watermark"], json.loads(i1)["watermark"]
-    assert w0 == {"removed": False}
-    assert w1["removed"] is True
+    assert w0 == {"enabled": False, "detected": False, "removed": False, "status": "disabled"}
+    assert w1["enabled"] is True and w1["detected"] is True
+    assert w1["removed"] is True and w1["status"] == "removed"
     assert w1["pixels"] == 16                       # the 4x4-px blob
     assert w1["bbox"] == [4, 0, 8, 4]
     assert 0.0 < w1["ratio"] < 0.03
@@ -239,7 +240,8 @@ def test_watermark_true_not_detected_is_noop():
     img = _watermarked_sprite(False)[None, ...]
     _, _, b0, i0 = _norm().normalize(img, mode="snap", remove_corner_watermark=False)
     _, _, b1, i1 = _norm().normalize(img, mode="snap", remove_corner_watermark=True)
-    assert json.loads(i1)["watermark"] == {"removed": False}
+    assert json.loads(i1)["watermark"] == {
+        "enabled": True, "detected": False, "removed": False, "status": "not_detected"}
     assert json.loads(i0)["transparent_ratio"] == json.loads(i1)["transparent_ratio"]
     assert np.array_equal(b0["frames"][0]["idx"], b1["frames"][0]["idx"])
 

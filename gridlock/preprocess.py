@@ -47,6 +47,7 @@ class A0Result:
     opacity: np.ndarray | None = None   # float32 0..1 per pixel (fg weight)
     warnings: list[str] = field(default_factory=list)
     trim_offset: tuple[int, int] = (0, 0)
+    effective_tau: float | None = None   # gradient model: tau actually used
 
 
 def read_image_header(path: str | os.PathLike) -> tuple[int, int, str]:
@@ -537,9 +538,62 @@ def _bilinear_bg_field(rgba: np.ndarray, patch: int = 6) -> np.ndarray:
     return np.clip(field + 0.5, 0, 255).astype(np.uint8)
 
 
+#: ComfyUI gradient model — adaptive tolerance bounds (see step_a0_gradient).
+GRADIENT_ADAPT_PCT = 99.9      # percentile of the passable residual used to size tau
+GRADIENT_ADAPT_MULT = 1.8      # safety factor over that percentile
+GRADIENT_ADAPT_CAP_ABS = 0.12  # absolute cap (OKLab ΔE)
+GRADIENT_ADAPT_CAP_REL = 3.0   # cap relative to the requested tolerance
+GRADIENT_ADAPT_MIN_FRAC = 0.05 # need at least this much passable area to measure
+GRADIENT_ADAPT_MAX_BORDER_FG = 0.05  # give up if the first pass leaves the border fg
+
+
+def _gradient_bg_mask(d: np.ndarray, tau: float) -> np.ndarray:
+    """Corner-seeded 4-connected flood over ``d <= tau``."""
+    h, w = d.shape
+    passable = d <= tau
+    bg_mask = np.zeros((h, w), dtype=bool)
+    for seed in ((0, 0), (0, w - 1), (h - 1, 0), (h - 1, w - 1)):
+        if passable[seed]:
+            bg_mask |= _flood_fill_bool(passable, seed)
+    return bg_mask
+
+
+def gradient_effective_tau(d: np.ndarray, tau: float) -> float:
+    """Adaptive tolerance for the gradient background model (data-backed).
+
+    A fixed OKLab ΔE threshold cannot fit both a clean backdrop and a JPEG-noisy
+    or vignetted one: with 0.06 the passable region stops at noise pockets, so
+    background chunks survive around the subject (and become extra foreground
+    components that drown the watermark detector).  The residual distribution of
+    the *passable* region itself tells how noisy the backdrop is:
+
+    * run the base flood at ``tau``;
+    * if it covers at least ``GRADIENT_ADAPT_MIN_FRAC`` of the frame and leaves
+      the image border (almost) fully background, take its ``p99.9`` residual
+      and scale it by ``GRADIENT_ADAPT_MULT``;
+    * clamp to ``[tau, min(GRADIENT_ADAPT_CAP_ABS, tau * GRADIENT_ADAPT_CAP_REL)]``.
+
+    A clean backdrop gives ``p99.9 ≈ 0`` and keeps ``tau`` unchanged.  A
+    subject that touches the border or a subject coloured close to the backdrop
+    fails the guard and keeps the caller's explicit ``tau``.
+    """
+    h, w = d.shape
+    bg0 = _gradient_bg_mask(d, tau)
+    if bg0.sum() < GRADIENT_ADAPT_MIN_FRAC * h * w:
+        return float(tau)
+    border = np.zeros((h, w), dtype=bool)
+    border[0, :] = border[-1, :] = border[:, 0] = border[:, -1] = True
+    if float((~bg0)[border].mean()) > GRADIENT_ADAPT_MAX_BORDER_FG:
+        return float(tau)
+    p = float(np.percentile(d[bg0], GRADIENT_ADAPT_PCT))
+    cap = min(max(float(tau), GRADIENT_ADAPT_CAP_ABS), float(tau) * GRADIENT_ADAPT_CAP_REL)
+    return float(min(max(float(tau), p * GRADIENT_ADAPT_MULT), cap))
+
+
 def step_a0_gradient(rgba: np.ndarray, tau_bg: float = 0.06,
                      alpha_threshold: int = ALPHA_TRANSPARENT,
-                     warnings_out: list[str] | None = None) -> A0Result:
+                     warnings_out: list[str] | None = None,
+                     adaptive: bool = True) -> A0Result:
     """v2.0 ComfyUI option: background = bilinear field of the four corners.
 
     A gradient / uneven studio backdrop is modelled as a bilinear colour field
@@ -547,6 +601,10 @@ def step_a0_gradient(rgba: np.ndarray, tau_bg: float = 0.06,
     field are passable and flood-filled from the corners (4-connected).  The
     default ``step_a0`` path is untouched; this is only used when the ComfyUI
     node is asked for ``bg_model="gradient"``.
+
+    ``adaptive=True`` (default) lets :func:`gradient_effective_tau` widen
+    ``tau_bg`` for a noisy backdrop so chunks are not left behind; the
+    effective value is recorded on the result as ``A0Result.effective_tau``.
     """
     from .color_arr import rgb8_to_oklab_arr
 
@@ -563,17 +621,14 @@ def step_a0_gradient(rgba: np.ndarray, tau_bg: float = 0.06,
     lab = rgb8_to_oklab_arr(rgba[:, :, :3])
     blab = rgb8_to_oklab_arr(bg)
     d = np.sqrt(((lab - blab) ** 2).sum(-1))
-    passable = d <= tau_bg
-    bg_mask = np.zeros((h, w), dtype=bool)
-    for seed in ((0, 0), (0, w - 1), (h - 1, 0), (h - 1, w - 1)):
-        if passable[seed]:
-            bg_mask |= _flood_fill_bool(passable, seed)
+    tau_eff = gradient_effective_tau(d, tau_bg) if adaptive else float(tau_bg)
+    bg_mask = _gradient_bg_mask(d, tau_eff)
     fg = ~bg_mask
     frac = float(fg.mean())
     if frac < 0.01 or frac > 0.99 or bg_mask.sum() <= 0.02 * h * w:
-        return A0Result(rgba, fg, "needs_hitl", 0.5, None, warns)
-    fg = _strip_blend_ring(rgba, fg, tau_bg)
-    return A0Result(rgba, fg, "gradient", 0.8, None, warns)
+        return A0Result(rgba, fg, "needs_hitl", 0.5, None, warns, effective_tau=tau_eff)
+    fg = _strip_blend_ring(rgba, fg, tau_eff)
+    return A0Result(rgba, fg, "gradient", 0.8, None, warns, effective_tau=tau_eff)
 
 
 # --- v0.5.5: A0 HITL suggestions (detect only — never auto-remove) -----------
@@ -630,6 +685,93 @@ def _detect_corner_watermark(fg: np.ndarray, corner_frac: float = 0.2,
     mask = lab == i
     return {"kind": "corner_watermark", "pixels": int(a), "bbox": list(bbox),
             "ratio": round(a / max(1.0, total), 4), "mask": mask}
+
+
+def detect_corner_watermark_scaled(fg: np.ndarray, max_side: int = 256,
+                                   corner_frac: float = 0.2,
+                                   max_frac: float = 0.03,
+                                   min_pixels: int = 16,
+                                   max_components: int = 64) -> dict | None:
+    """Corner watermark detection for full-resolution foreground masks.
+
+    The Studio detector (``detect_a0_suggestions``) runs ``_detect_corner_watermark``
+    on a ≤256 px downsampled foreground and upsamples the mask.  Running the same
+    detector on the full-resolution mask fails on a noisy gradient backdrop: JPEG
+    speckles turn the foreground into hundreds of tiny components, and
+    ``_detect_corner_watermark`` gives up as soon as ``n > 64``.  This mirrors the
+    Studio path and then refines the mask back to whole full-resolution
+    components that intersect the downsampled hit, so the whole sparkle is removed
+    and the subject is never touched (components at/above ``max_frac`` of the
+    foreground are rejected).
+    """
+    from .topology import label_components
+
+    h, w = fg.shape
+    if not fg.any():
+        return None
+    step = max(1, int(np.ceil(max(h, w) / float(max_side))))
+    sf = np.ascontiguousarray(fg[::step, ::step]) if step > 1 else fg
+    det = _detect_corner_watermark(sf, corner_frac=corner_frac, max_frac=max_frac)
+    if det is None:
+        # noisy backdrop: too many speckles for the base detector's n<=64 limit.
+        # Retry on the same downsampled mask with the count limit lifted, picking
+        # the largest detached corner-zone component under max_frac of foreground.
+        lab_s, n = label_components(sf, conn8=True)
+        if n < 2:
+            return None
+        areas = np.bincount(lab_s.reshape(-1), minlength=n + 1)
+        main = int(np.argmax(areas[1:])) + 1
+        total = float(areas[1:].sum())
+        sh, sw = sf.shape
+        zx, zy = corner_frac * sw, corner_frac * sh
+        best = None
+        for i in range(1, n + 1):
+            if i == main:
+                continue
+            a = int(areas[i])
+            if a <= 0 or a >= max_frac * total:
+                continue
+            ys, xs = np.nonzero(lab_s == i)
+            y0, y1, x0, x1 = int(ys.min()), int(ys.max()), int(xs.min()), int(xs.max())
+            in_corner = ((x1 < zx and y1 < zy) or (x0 >= sw - zx and y1 < zy)
+                         or (x1 < zx and y0 >= sh - zy) or (x0 >= sw - zx and y0 >= sh - zy))
+            if not in_corner:
+                continue
+            if best is None or a > best[0]:
+                best = (a, i)
+        if best is None:
+            return None
+        det = {"kind": "corner_watermark", "pixels": int(best[0]),
+               "ratio": round(best[0] / max(1.0, total), 4), "mask": lab_s == best[1]}
+    m = det["mask"]
+    if step > 1:
+        up = np.repeat(np.repeat(m, step, axis=0), step, axis=1)[:h, :w]
+        seed = np.zeros_like(fg)
+        seed[:up.shape[0], :up.shape[1]] = up
+        seed &= fg
+    else:
+        seed = m & fg
+    if not seed.any():
+        return None
+    # refine: whole full-resolution components that intersect the seed
+    lab, n = label_components(fg, conn8=True)
+    ids = np.unique(lab[seed])
+    ids = ids[ids > 0]
+    if ids.size == 0:
+        return None
+    areas = np.bincount(lab.reshape(-1), minlength=n + 1)
+    total_fg = float(fg.sum())
+    keep = [int(i) for i in ids if areas[i] < max_frac * total_fg]
+    if not keep:
+        return None
+    full = np.isin(lab, keep)
+    px = int(full.sum())
+    if px < min_pixels:
+        return None
+    ys, xs = np.nonzero(full)
+    return {"kind": "corner_watermark", "pixels": px,
+            "bbox": [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1],
+            "ratio": round(px / max(1.0, total_fg), 4), "mask": full}
 
 
 def _detect_double_background(rgba: np.ndarray, a0: "A0Result", tau: float = 0.06,
