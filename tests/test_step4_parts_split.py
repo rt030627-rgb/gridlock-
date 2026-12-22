@@ -682,11 +682,14 @@ def test_e2e_parts_panel_checkbox_merge_rename_brush(tmp_path):
             }""")
             assert pos is not None
             pg.mouse.move(pos["x"], pos["y"]); pg.mouse.down(); pg.mouse.up()
-            pg.wait_for_function("window.__gl.parts.can_undo === true", timeout=20000)
+            # can_undo may already be true from the earlier undo, so wait on the map itself
+            pg.wait_for_function(
+                "b => Array.from(window.__gl.partsPartMap).join('') !== b", arg=before, timeout=20000)
             after = pg.evaluate("Array.from(window.__gl.partsPartMap).join('')")
             assert after != before
             pg.click("#parts-undo")
-            pg.wait_for_timeout(1200)
+            pg.wait_for_function(
+                "b => Array.from(window.__gl.partsPartMap).join('') === b", arg=before, timeout=20000)
             assert pg.evaluate("Array.from(window.__gl.partsPartMap).join('')") == before
             assert errs == [], errs[:3]
             br.close()
