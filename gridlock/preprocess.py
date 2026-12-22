@@ -1356,21 +1356,37 @@ def remove_contact_shadows(rgba: np.ndarray, a0: "A0Result", bg_model: str = "co
     out = a0.fg.copy()
     info: dict = {"enabled": True, "detected": False, "removed": False,
                   "status": "not_detected", "pixels": 0, "components": 0,
-                  "rejected_count": 0, "rejected": []}
+                  "rejected_count": 0, "rejected": [],
+                  "funnel": {"fg_pixels": int(a0.fg.sum()), "neutral_pixels": 0,
+                             "darker_pixels": 0, "bg_adjacent_pixels": 0,
+                             "candidate_components": 0,
+                             "area_passed_components": 0}}
     fg = a0.fg
     if not fg.any() or fg.all():
         return out, info
     d, chroma, lum_delta = _shadow_fields(rgba, a0, bg_model)
-    neutral_dark = fg & (chroma <= max_chroma) & (lum_delta < -0.01)
-    if not neutral_dark.any():
+    neutral = fg & (chroma <= max_chroma)
+    darker = neutral & (lum_delta < -0.01)
+    info["funnel"]["neutral_pixels"] = int(neutral.sum())
+    info["funnel"]["darker_pixels"] = int(darker.sum())
+    if not darker.any():
         return out, info
-    lab_cc, n = label_components(neutral_dark, conn8=True)
+    lab_cc, n = label_components(darker, conn8=True)
     if n == 0:
         return out, info
     areas = np.bincount(lab_cc.reshape(-1), minlength=n + 1)
     total = float(fg.sum())
     h, w = fg.shape
     outer_bg = ~fg
+    info["funnel"]["candidate_components"] = int(n)
+    # pixels of the darker-neutral mask that are 4-adjacent to the outer bg
+    bg_adj = np.zeros_like(darker)
+    bg_adj[1:, :] |= outer_bg[:-1, :]; bg_adj[:-1, :] |= outer_bg[1:, :]
+    bg_adj[:, 1:] |= outer_bg[:, :-1]; bg_adj[:, :-1] |= outer_bg[:, 1:]
+    info["funnel"]["bg_adjacent_pixels"] = int((darker & bg_adj).sum())
+    info["funnel"]["area_passed_components"] = int(
+        sum(1 for i in range(1, n + 1)
+            if min_frac <= int(areas[i]) / max(1.0, total) <= max_frac))
     keep: list[int] = []
     rejected: list[dict] = []
     for i in range(1, n + 1):
@@ -1423,103 +1439,136 @@ def remove_contact_shadows(rgba: np.ndarray, a0: "A0Result", bg_model: str = "co
     return out, info
 
 
-def speck_gap_hist(fg: np.ndarray, max_px: int) -> dict:
+def _component_gaps(lab: np.ndarray, n: int, areas: np.ndarray, max_px: int,
+                    cap: int = 256) -> tuple[int, dict[int, int]]:
+    """8-connected gap (dilation steps over the whole image, background included)
+    from the main component to every other component of area <= ``max_px``.
+
+    The same distance is used by :func:`remove_stray_specks` (``isolated``
+    mode) and :func:`speck_gap_hist`, so telemetry and the removal rule can
+    never disagree.
+    """
+    main = int(np.argmax(areas[1:])) + 1
+    small = [i for i in range(1, n + 1) if i != main and int(areas[i]) <= max_px]
+    gaps: dict[int, int] = {}
+    if not small:
+        return main, gaps
+    remaining = set(small)
+    frontier = lab == main
+    seen = frontier.copy()
+    for step in range(1, cap + 1):
+        g = _dilate_bool(frontier, 1) & ~seen
+        if not g.any():
+            break
+        seen |= g
+        frontier = g
+        hit = np.unique(lab[g & (lab > 0)])
+        for i in hit:
+            ii = int(i)
+            if ii in remaining:
+                gaps[ii] = step
+                remaining.discard(ii)
+        if not remaining:
+            break
+    for i in remaining:
+        gaps[i] = cap + 1
+    return main, gaps
+
+
+def speck_gap_hist(fg: np.ndarray, max_px: int, min_gap_px: int = 4) -> dict:
     """Gap histogram of detached small components to the main component.
 
-    Buckets (full-res 8-connected gap px): ``0_2``, ``3_5``, ``6_11``, ``12_plus``.
-    Reported in ``speck_cleanup.gap_hist`` so the owner can pick a gap.
+    Buckets (8-connected gap px, whole-image dilation so a speck across a
+    background gap is measured correctly): ``0_2``, ``3_5``, ``6_11``,
+    ``12_plus``, plus ``le_min_gap`` = components the ``isolated`` rule keeps
+    as near-subject (gap <= ``min_gap_px``).  ``sum(buckets)`` equals
+    ``removed_components + kept_near_subject + kept_high_contrast`` and
+    ``le_min_gap == kept_near_subject`` in ``isolated`` mode.
     """
     from .topology import label_components
 
-    hist = {"0_2": 0, "3_5": 0, "6_11": 0, "12_plus": 0}
+    hist = {"0_2": 0, "3_5": 0, "6_11": 0, "12_plus": 0, "le_min_gap": 0}
     if max_px <= 0 or not fg.any():
         return hist
     lab, n = label_components(fg, conn8=True)
     if n <= 1:
         return hist
     areas = np.bincount(lab.reshape(-1), minlength=n + 1)
-    main = int(np.argmax(areas[1:])) + 1
-    # distance (in 8-connected steps, capped at 13) from the main component,
-    # only over foreground pixels
-    dist = np.full(fg.shape, 13, dtype=np.int16)
-    main_mask = lab == main
-    dist[main_mask] = 0
-    frontier = main_mask.copy()
-    for step in range(1, 13):
-        g = _dilate_bool(frontier, 1) & fg & (dist > step)
-        if not g.any():
-            break
-        dist[g] = step
-        frontier = g
-    for i in range(1, n + 1):
-        if i == main or int(areas[i]) > max_px:
-            continue
-        gmin = int(dist[lab == i].min())
-        if gmin <= 2:
+    _, gaps = _component_gaps(lab, n, areas, max_px)
+    for g in gaps.values():
+        if g <= 2:
             hist["0_2"] += 1
-        elif gmin <= 5:
+        elif g <= 5:
             hist["3_5"] += 1
-        elif gmin <= 11:
+        elif g <= 11:
             hist["6_11"] += 1
         else:
             hist["12_plus"] += 1
+        if g <= min_gap_px:
+            hist["le_min_gap"] += 1
     return hist
 
 
 def remove_stray_specks(fg: np.ndarray, d: np.ndarray, max_px: int,
-                        mode: str = "bg_like", min_gap_px: int = 12,
+                        mode: str = "bg_like", min_gap_px: int = 4,
                         max_delta_e: float = 0.15) -> tuple[np.ndarray, dict]:
     """Drop tiny disconnected foreground islands (stray dots / embers).
 
     A speck is a foreground component that is not the main subject and has at
     most ``max_px`` full-resolution pixels.  ``mode`` decides which ones go:
 
-    * ``bg_like`` (default, most conservative): only components whose median
-      OKLab distance to the background model ``d`` is <= ``max_delta_e``
-      (background-coloured noise).  Coloured embers are kept.
-    * ``isolated``: components farther than ``min_gap_px`` full-resolution
-      pixels (8-connected gap) from the main subject component — stray embers
-      detached from the silhouette.  Flame tongues near or attached to the body
-      stay.
+    * ``bg_like`` (conservative): only components whose median OKLab distance
+      to the background model ``d`` is <= ``max_delta_e`` (background noise).
+      Coloured embers are kept.
+    * ``isolated``: components whose 8-connected gap to the main subject
+      (measured over the whole image, background included) is greater than
+      ``min_gap_px`` full-resolution pixels — stray embers detached from the
+      silhouette.  Flame tongues near or attached to the body stay.
     * ``all_small``: every detached component up to ``max_px`` pixels.
 
     Subject parts connected to the main component (eyes, teeth) are never
     touched in any mode.  Returns ``(fg_new, info)`` with ``removed_components``,
-    ``removed_pixels``, ``kept_high_contrast`` and ``kept_near_subject``.
+    ``removed_pixels``, ``kept_high_contrast``, ``kept_near_subject`` and
+    ``gap_hist`` computed from the very same gap values.
     """
     from .topology import label_components
 
     out = fg.copy()
     info = {"removed_components": 0, "removed_pixels": 0,
-            "kept_high_contrast": 0, "kept_near_subject": 0}
+            "kept_high_contrast": 0, "kept_near_subject": 0,
+            "gap_hist": {"0_2": 0, "3_5": 0, "6_11": 0, "12_plus": 0,
+                         "le_min_gap": 0}}
     if max_px <= 0 or not fg.any() or mode not in SPECK_MODES:
         return out, info
     lab, n = label_components(fg, conn8=True)
     if n <= 1:
         return out, info
     areas = np.bincount(lab.reshape(-1), minlength=n + 1)
-    main = int(np.argmax(areas[1:])) + 1
-    near_main = None
-    if mode == "isolated":
-        near_main = _dilate_bool(lab == main, int(min_gap_px))
-    for i in range(1, n + 1):
-        if i == main:
-            continue
-        a = int(areas[i])
-        if a > max_px:
-            continue
+    main, gaps = _component_gaps(lab, n, areas, max_px)
+    hist = info["gap_hist"]
+    for i, g in gaps.items():
+        if g <= 2:
+            hist["0_2"] += 1
+        elif g <= 5:
+            hist["3_5"] += 1
+        elif g <= 11:
+            hist["6_11"] += 1
+        else:
+            hist["12_plus"] += 1
+        if g <= min_gap_px:
+            hist["le_min_gap"] += 1
         sel = lab == i
         if mode == "bg_like":
             if float(np.median(d[sel])) > max_delta_e:
                 info["kept_high_contrast"] += 1
                 continue
         elif mode == "isolated":
-            if near_main is not None and bool((near_main & sel).any()):
+            if g <= min_gap_px:
                 info["kept_near_subject"] += 1
                 continue
         out[sel] = False
         info["removed_components"] += 1
-        info["removed_pixels"] += a
+        info["removed_pixels"] += int(areas[i])
     return out, info
 
 

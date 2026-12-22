@@ -440,14 +440,14 @@ class GridLockNormalize:
                 "min_gap_px": sgap,
                 "removed_components": 0, "removed_pixels": 0,
                 "kept_high_contrast": 0, "kept_near_subject": 0,
-                "gap_hist": {"0_2": 0, "3_5": 0, "6_11": 0, "12_plus": 0},
+                "gap_hist": {"0_2": 0, "3_5": 0, "6_11": 0, "12_plus": 0,
+                             "le_min_gap": 0},
             }
-            if speck_max > 0:
-                sp_info["gap_hist"] = speck_gap_hist(a0.fg, speck_max)
             if speck_max > 0:
                 d_bg = bg_distance_map(rgba, a0, bg_model)
                 fg4, sp = remove_stray_specks(a0.fg, d_bg, speck_max, mode=smode,
                                               min_gap_px=sgap)
+                sp_info["gap_hist"] = dict(sp["gap_hist"])
                 if sp["removed_components"] > 0:
                     a0 = A0Result(a0.rgba, fg4, a0.bg_mode, a0.bg_confidence,
                                   a0.opacity, a0.warnings,

@@ -538,7 +538,8 @@ def test_node_speck_cleanup_toggle_and_telemetry():
         "enabled": False, "mode": "isolated", "threshold": 0, "min_gap_px": 4,
         "removed_components": 0, "removed_pixels": 0,
         "kept_high_contrast": 0, "kept_near_subject": 0,
-        "gap_hist": {"0_2": 0, "3_5": 0, "6_11": 0, "12_plus": 0}}
+        "gap_hist": {"0_2": 0, "3_5": 0, "6_11": 0, "12_plus": 0,
+                     "le_min_gap": 0}}
     _, _, _, ij1 = _norm().normalize(img, mode="snap", manual_pitch=3.0,
                                      bg_model="gradient", remove_specks_max_px=24,
                                      speck_mode="bg_like")
@@ -795,9 +796,10 @@ def test_speck_gap_hist_reports_buckets():
     rgba, _, _, _, _, _, emb = _fixture_ground_shadow(dark=0.0, embers=True)
     a0 = step_a0_gradient(rgba, tau_bg=0.06, adaptive=True)
     h = speck_gap_hist(a0.fg, 24)
-    assert set(h) == {"0_2", "3_5", "6_11", "12_plus"}
+    assert set(h) == {"0_2", "3_5", "6_11", "12_plus", "le_min_gap"}
     assert h["12_plus"] >= 1                             # far embers
-    assert speck_gap_hist(a0.fg, 0) == {"0_2": 0, "3_5": 0, "6_11": 0, "12_plus": 0}
+    assert speck_gap_hist(a0.fg, 0) == {"0_2": 0, "3_5": 0, "6_11": 0,
+                                        "12_plus": 0, "le_min_gap": 0}
 
 
 def test_node_speck_cleanup_gap_hist_present():
@@ -806,8 +808,9 @@ def test_node_speck_cleanup_gap_hist_present():
     _, _, _, ij = _norm().normalize(img, mode="snap", manual_pitch=3.0,
                                     bg_model="gradient", remove_specks_max_px=24)
     sp = json.loads(ij)["speck_cleanup"]
-    assert set(sp["gap_hist"]) == {"0_2", "3_5", "6_11", "12_plus"}
-    assert sum(sp["gap_hist"].values()) >= 1
+    gh = sp["gap_hist"]
+    assert set(gh) == {"0_2", "3_5", "6_11", "12_plus", "le_min_gap"}
+    assert sum(gh[k] for k in ("0_2", "3_5", "6_11", "12_plus")) >= 1
 
 
 def test_enclosed_holes_rejected_includes_touching_outer_bg():
@@ -821,3 +824,92 @@ def test_enclosed_holes_rejected_includes_touching_outer_bg():
     # and the rejection is now listed rather than silent
     reasons = [r["reason"] for r in eh["rejected"]]
     assert "touches_border" in reasons or eh["mask"] is None
+
+
+# --- follow-up 4: shadow funnel telemetry, gap_hist invariants, region inspector
+
+def test_shadow_funnel_reports_each_step():
+    from gridlock.preprocess import step_a0_gradient, remove_contact_shadows
+
+    rgba, msk, sh, arm, rk, mt, _ = _fixture_ground_shadow(
+        dark=0.14, armor=True, rock=True, metal=True)
+    a0 = step_a0_gradient(rgba, tau_bg=0.06, adaptive=True)
+    fg2, info = remove_contact_shadows(rgba, a0, bg_model="gradient")
+    f = info["funnel"]
+    assert set(f) == {"fg_pixels", "neutral_pixels", "darker_pixels",
+                      "bg_adjacent_pixels", "candidate_components",
+                      "area_passed_components"}
+    assert f["fg_pixels"] == int(a0.fg.sum())
+    assert 0 < f["neutral_pixels"] <= f["fg_pixels"]
+    assert 0 < f["darker_pixels"] <= f["neutral_pixels"]
+    assert 0 < f["bg_adjacent_pixels"] <= f["darker_pixels"]
+    assert f["candidate_components"] >= 1
+    assert f["area_passed_components"] >= 1
+    assert info["status"] == "removed"
+    # a pure-colour subject with no neutral shadow: funnel shows where it stops
+    rgba2, _, _, _, _, _, _ = _fixture_ground_shadow(dark=0.0)
+    a02 = step_a0_gradient(rgba2, tau_bg=0.06, adaptive=True)
+    _, info2 = remove_contact_shadows(rgba2, a02, bg_model="gradient")
+    assert info2["status"] == "not_detected"
+    assert info2["funnel"]["darker_pixels"] == 0 or info2["funnel"]["candidate_components"] >= 1
+
+
+def test_speck_gap_hist_matches_removed_and_kept_one_to_one():
+    from gridlock.preprocess import step_a0_gradient, bg_distance_map, remove_stray_specks
+
+    for fixture in ("_fixture_shadow_hole", "_fixture_holes"):
+        if fixture == "_fixture_shadow_hole":
+            rgba, msk, eye, _, emb, near = _fixture_shadow_hole(embers=True, near_flame=True)
+        else:
+            rgba, msk, eye, spm, flm = _fixture_holes()
+        a0 = step_a0_gradient(rgba, tau_bg=0.06, adaptive=True)
+        d = bg_distance_map(rgba, a0, "gradient")
+        for gap in (2, 4, 8, 12):
+            for mode in ("isolated", "bg_like"):
+                _, info = remove_stray_specks(a0.fg, d, 24, mode=mode, min_gap_px=gap)
+                gh = info["gap_hist"]
+                total = sum(gh[k] for k in ("0_2", "3_5", "6_11", "12_plus"))
+                assert total == (info["removed_components"] + info["kept_near_subject"]
+                                 + info["kept_high_contrast"]), (fixture, gap, mode, info)
+                if mode == "isolated":
+                    assert gh["le_min_gap"] == info["kept_near_subject"], (fixture, gap, info)
+                    assert gh["le_min_gap"] + info["removed_components"] == total
+
+
+def test_node_gap_hist_consistent_with_counts():
+    rgba, _, _, _, emb, near = _fixture_shadow_hole(embers=True, near_flame=True)
+    img = rgba[None, :, :, :3].astype(np.float32) / 255.0
+    _, _, _, ij = _norm().normalize(img, mode="snap", manual_pitch=3.0,
+                                    bg_model="gradient", remove_specks_max_px=24)
+    sp = json.loads(ij)["speck_cleanup"]
+    gh = sp["gap_hist"]
+    total = sum(gh[k] for k in ("0_2", "3_5", "6_11", "12_plus"))
+    assert total == sp["removed_components"] + sp["kept_near_subject"] + sp["kept_high_contrast"]
+    assert gh["le_min_gap"] == sp["kept_near_subject"]
+
+
+def test_inspect_region_cli_bbox_and_auto(tmp_path):
+    import subprocess
+    from PIL import Image as _Image
+
+    rgba, msk, sh, _, _, _, _ = _fixture_ground_shadow(dark=0.14)
+    p = tmp_path / "shadow.png"
+    _Image.fromarray(rgba[:, :, :3], "RGB").save(p)
+    script = Path(__file__).resolve().parents[1] / "scripts" / "inspect_region.py"
+    out = subprocess.check_output(
+        [sys.executable, str(script), str(p), "--bg-model", "gradient",
+         "--bbox", "310,300,360,360"], text=True)
+    rep = json.loads(out)
+    r = rep["region"]
+    assert set(r) >= {"fg_pixels", "bg_pixels", "chroma", "lum_delta_vs_bg",
+                      "d_bg", "median_rgb", "median_bg_rgb",
+                      "touches_outer_bg", "connected_to_main_fg"}
+    assert r["fg_pixels"] > 0
+    assert r["chroma"]["p90"] <= 0.02            # neutral shadow
+    assert r["lum_delta_vs_bg"]["p50"] < 0        # darker than bg
+    assert r["connected_to_main_fg"] is True
+    out2 = subprocess.check_output(
+        [sys.executable, str(script), str(p), "--bg-model", "gradient"], text=True)
+    rep2 = json.loads(out2)
+    assert rep2["neutral_fg_pixels"] > 0
+    assert len(rep2["neutral_fg_patches"]) >= 1
