@@ -9,7 +9,7 @@ byte-stable since v0.1.0 and every release keeps the golden corpus at 0 diff.
 
 ---
 
-## [v0.6.0-preview] — 2026-12-22 (pre-release · package version `0.6.0rc1`)
+## [v0.6.0] — 2026-12-23
 
 **ComfyUI custom node · Sheet ZIP atlas palette mode · bit-identical speedups.**
 
@@ -34,10 +34,18 @@ byte-stable since v0.1.0 and every release keeps the golden corpus at 0 diff.
   **2.1×–2.6×** on WASM, golden 168 cases 0 diff.
 - Tests: 319 baseline → **437 passed, 10 skipped** (Step 1 +82, Step 3 +29, Step 2 +17;
   447 collected). Licence audit 0 copyleft. Web build 38 files / 154,910 B.
-- Version: package version `0.6.0rc1` (PEP 440); tag `v0.6.0-preview` (pre-release, not
-  marked Latest). `scripts/check_version.py` accepts a `preview`/`rc`/`alpha`/`beta` tag for
-  a matching PEP 440 pre-release of the same base version; the Release workflow marks such
-  tags as pre-release and leaves `Latest` on the previous stable release.
+- **ComfyUI install is manual** (`git clone` into `custom_nodes` — not in the ComfyUI
+  Registry yet). The example workflow's LoadImage points at ComfyUI's sample `example.png`
+  and ships with default widget values; for an RGBA cutout set `mode=snap`,
+  `manual_pitch=3.0`, `bg_model=gradient`, cleanup toggles on, `alpha_cutoff=200`, and wire
+  `LoadImage.MASK → GridLockNormalize.mask`.
+- **Real-machine verified (owner, 2026-12-23):** Windows x64 app — dragon 3501 ms, 72%
+  transparent; Web demo — 3887 ms; ComfyUI node — `alpha_cutoff=200`, mask wired, clean output.
+  macOS arm64 bundle is a best-effort build (not manually verified).
+- Version: package version `0.6.0`; tag `v0.6.0` (Latest). `scripts/check_version.py` also
+  accepts a `preview`/`rc`/`alpha`/`beta` tag for a matching PEP 440 pre-release of the same
+  base version; the Release workflow marks such tags as pre-release and leaves `Latest` on
+  the previous stable release.
 
 ---
 

@@ -28,6 +28,11 @@
 
 **4358% 拡大のクローズアップ。** 頭・目・首の鱗・翼の爪が 1px のカリカリの格子で残り、鉛筆で1マスずつそのまま編集できます。
 
+
+![GridLock の結果 — 天国シーン、448×252 インデックスドット絵](docs/assets/06_heaven_448x252.png)
+
+**`448×252` の 1× Indexed PNG 結果** — 同じ ComfyUI ワークフローで出力した単色背景イラスト（`bg_remove=off`）を、すっきりしたドット絵スプライトにパレット整理したもの。
+
 <details>
 <summary>スクリーンショットをもっと見る</summary>
 
@@ -67,7 +72,7 @@ gridlock snap input.jpg -o output.png   # ゼロトークン CLI
 - **macOS 14 以前：** アプリを右クリック → **開く** → **開く**。
 - 上級者向け：`xattr -dr com.apple.quarantine /Applications/GridLock.app`。
 
-**アップデート。** GridLock を終了し、アプリフォルダを新しいバンドルに置き換えてください（プロジェクトは `~/.gridlock` に残ります）。
+**アップデート。** GridLock を終了し、アプリフォルダを新しいバンドルに置き換えてください（プロジェクトは `~/.gridlock` に残ります）。ソースから実行している場合はチェックアウトで `git pull`、依存が変わったら `pip install -e ".[web,app]"`。
 **アンインストール。** アプリフォルダと `~/.gridlock`（プロジェクト・設定・ログ）を削除してください。
 
 **その他のプラットフォーム。** Intel Mac・Linux：ソースから `pip install -e ".[web,app]"` の後に `gridlock app`。
@@ -93,6 +98,14 @@ ComfyUI を再起動すると **GridLock** カテゴリ（`GridLock Normalize`�
 
 - **サンプルワークフロー:** [`examples/comfyui_gridlock_workflow.json`](examples/comfyui_gridlock_workflow.json) —
   LoadImage → GridLock Normalize → GridLock Save Assets（+ PreviewImage）。
+  サンプルの LoadImage は ComfyUI のサンプル `example.png` を指すため、そのファイルがない環境もあります —
+  **LoadImage** ノードで自分の画像を選びます（ファイル選択／アップロード）。
+- **サンプルは既定のウィジェット値のまま**です（`mode=auto`、`pixelize_size=64`、`bg_model=corner`、整理トグルはオフ）—
+  そのまま Queue しても下のドラゴンのようなきれいな結果は再現されません。下のドラゴンのような RGBA
+  カットアウトなら **`mode=snap`、`manual_pitch=3.0`、`bg_model=gradient`** にして
+  **`remove_corner_watermark`、`remove_enclosed_holes`、`remove_shadows`** と
+  **`remove_specks_max_px=24`** をオンにします（`alpha_cutoff` は `200` のまま）。アルファのない
+  単色背景なら `bg_remove=off` と合う `bg_model` を使います。
 - **mask の接続:** `LoadImage` の **MASK** 出力を `GridLock Normalize` の **mask** 入力につなぎます。
   ComfyUI は RGBA 画像のアルファを IMAGE テンソルではなく MASK として渡すため、この接続がないと
   アルファが失われ、半透明の影を切り落とせません。
@@ -103,7 +116,16 @@ ComfyUI を再起動すると **GridLock** カテゴリ（`GridLock Normalize`�
   `remove_shadows`、`remove_specks_max_px`（`0` = オフ）。
 - フォルダを外して ComfyUI を再起動すると、ワークフローに「ノードパックが不足 / 不明なパック」だけが
   表示されインストールボタンはありません — `custom_nodes` に再クローンすれば復旧します。
+- **ノードの更新:** `cd ComfyUI/custom_nodes/gridlock- && git pull` の後に ComfyUI を再起動。
 - ComfyUI なしでの確認: `python scripts/smoke_comfyui_node.py image.png --out out_dir`。
+
+![ComfyUI ワークフロー — ドラゴンに GridLock Normalize、MASK 接続、alpha_cutoff 200](docs/assets/04_comfyui_workflow.png)
+
+**ComfyUI — ドラゴンに適用したサンプルワークフロー。** `LoadImage.MASK → GridLock Normalize.mask` 接続、`mode=snap`、`manual_pitch=3.0`、`bg_model=gradient`、整理トグルオン、`alpha_cutoff=200` → `448×252` インデックス出力。
+
+![ComfyUI ワークフロー — 単色背景の天国シーン](docs/assets/05_comfyui_workflow_heaven.png)
+
+**同じワークフローを単色背景のシーンに**（`bg_remove=off`）。
 
 ### ダウンロードの検証
 
@@ -133,6 +155,11 @@ ComfyUI を再起動すると **GridLock** カテゴリ（`GridLock Normalize`�
 - **マルチフレームフィルムストリップ** — 画像を2枚以上ドロップするとフィルムストリップが表示され、`+ フレーム追加` で追加、切り替え・削除・並べ替えができます。フレームごとにグリッド・パレット・undo/redo・手動グリッド・モード・保護マスクが独立です。
 - **パレットロック（全フレーム）** — 現在のパレットを全フレームに一括（全部か無しか）で適用し、進捗とキャンセルを提供します。
 - **Aseprite 互換 `Sheet ZIP`** — `sheet.png` + `sheet.json`（フレーム座標が 1×/4×/8× の倍率に合わせて拡大）+ `palette.gpl`。
+- **アトラスパレットモード** — `shared`（既定）は全フレームを 1 つのパレットに固定、`per_frame` はフレームごとに自分の色を保持します（255 色以下ならインデックス、超えたら RGBA）。`palettes/NNN_*.gpl` を書き出し、スタジオ・API/Web ブリッジ・`gridlock sheet --atlas-palette-mode per_frame` から使えます。
+
+![Sheet ZIP の per_frame アトラスパレットモード — 天国・料理・武器・ドラゴン](docs/assets/07_sheet_per_frame.png)
+
+**`per_frame` パレットの Sheet ZIP** — 天国・料理・武器・ドラゴンの 4 フレームが 1 枚のシートでそれぞれの色を保ちます。
 
 ### 便利な機能
 
@@ -145,6 +172,10 @@ ComfyUI を再起動すると **GridLock** カテゴリ（`GridLock Normalize`�
 ## ゲームツール連携ガイド
 
 - **Aseprite** — `1×` Indexed PNG を `File → Open` で開き、`Palette → Load Palette` で `.gpl` を読み込みます。スプライトシートは `Sheet ZIP`（`sheet.png` + `sheet.json` + `palette.gpl`）を Aseprite シートとしてインポートします。
+
+![Aseprite でドラゴンの 1× Indexed PNG とパレットを開いた画面](docs/assets/08_aseprite_dragon.png)
+
+**ドラゴンの書き出しをそのまま開いた Aseprite** — 左のパレットがスプライトの色と一致します。
 - **Pixelorama（無料・オープンソース）** — `1×` PNG と `.gpl` をウィンドウにドラッグ＆ドロップ。シートは `Spritesheet (new project)` で `sheet.png` を読み込みます。
 - **Godot / Unity** — `1×` Indexed PNG を Nearest フィルター（Point・ミップマップなし）でインポートし、`sheet.json` のフレーム矩形でアニメーションを組みます。
 
@@ -253,8 +284,8 @@ dist/GridLock/GridLock --smoke-test smoke.json    # ヘッドレス確認
 - **v0.3.5 — 総点検 · ハードニング** — 入力境界（CLI `--pitch/--grid`、スタジオ手動グリッド）/ `batch` が自分の出力を再探索しない・シンボリックリンク安全・Windows 予約語・大文字小文字衝突 `~2` / サーバー同時ロックジョブ `409`・コミット直前キャンセル再確認・フレーム ID 検証・`scale` 厳格検証・ZIP 64MB 上限 / スタジオ UI ロック中の編集ロック・削除後のフィルムストリップ復帰・バナー更新 / ステージング・fd・RSS ストレステスト再検証。
 - **完了：** M0 ベースライン · M1 Stage A（Gate A1 100%、Gate A2 87.5%）· M2 ローカルサーバーセキュリティ + パフォーマンス予算 · M3 Stage B + エクスポーター · Desktop Studio (A-17) · v0.1.5 スタジオ安定化 · v0.2.0 単体 `.exe` / `.app` パッケージング + 自動リリースパイプライン (A-19) · v0.2.5 A1/A0 ベクトル化・条件付きノイズ除去・スタジオストレステスト · v0.3.0 グリッド直接入力、フォルダ一括 CLI、マルチフレームシートスタジオ + 原子的パレットロック、Gate A3 観測ハーネス · v0.3.5 総点検ハードニング · v0.4.0 実機バグ6件修正 · v0.4.1 フレーム分離 + 協調的キャンセル · v0.4.2 プレビューキャッシュ · 先取りキャンセル · A4 加速 · v0.4.5 Pixelize 縦横比 · 高解像度トースト統一 · スタジオ i18n · v0.5.0 A1 グリッド検出 ablation · v0.5.5 A3 クラスター重みマージ · A2 少数特徴の保持 · A0 HITL 背景ヒント · v0.5.6 ビット同一の高速化 · 高解像度自動 Pixelize · v0.5.7 CJK ファイル名 · 背景除去トグル · 背景消しゴム · 囲われた穴のヒント · v0.5.8 ドットクリックでパレットハイライト · v0.5.9 MotW ロケールダイアログ · ブラウザデモ.
 - **不採用（v0.3.0 Stretch）：** 2次微分境界補助信号 — `bilinear` は 0.5→0.75 に上がったが `bicubic` が 0.375→0.25 に下がったため「他カテゴリの低下なし」の規則により却下（キャリブレーション専用の実験）。
-- **v0.6.0-preview — ComfyUI カスタムノード · Sheet ZIP アトラスパレットモード · ビット同一の高速化** — 手動インストールの ComfyUI ノード（`GridLock Normalize`、`GridLock Save Assets`；`alpha_cutoff=200` 既定、サンプルワークフローに `LoadImage.MASK → mask` を配線）、Sheet ZIP の `shared` / `per_frame` アトラスパレットモード + `gridlock sheet` CLI、ビット同一の 1.9×–4.2× デスクトップ / 2.1×–2.6× WASM 高速化。パッケージ版 `0.6.0rc1`。
+- **v0.6.0 — ComfyUI カスタムノード · Sheet ZIP アトラスパレットモード · ビット同一の高速化** — 手動インストールの ComfyUI ノード（`GridLock Normalize`、`GridLock Save Assets`；`alpha_cutoff=200` 既定、サンプルワークフローに `LoadImage.MASK → mask` を配線）、Sheet ZIP の `shared` / `per_frame` アトラスパレットモード + `gridlock sheet` CLI、ビット同一の 1.9×–4.2× デスクトップ / 2.1×–2.6× WASM 高速化。パッケージ版 `0.6.0`。
 
-全マイルストーン（v0.1.0 → v0.6.0-preview）：[`CHANGELOG.md`](CHANGELOG.md)。
+全マイルストーン（v0.1.0 → v0.6.0）：[`CHANGELOG.md`](CHANGELOG.md)。
 
 *気になったら Star か sponsor を押してください。*

@@ -28,6 +28,11 @@
 
 **放大到 4358% 的特写。** 头部、眼睛、颈部鳞片、翼爪都保持 1px 锐利网格，用铅笔可逐格编辑。
 
+
+![GridLock 结果 — 天国场景，448×252 索引像素画](docs/assets/06_heaven_448x252.png)
+
+**`448×252` 的 1× Indexed PNG 结果** — 用同一 ComfyUI 工作流输出的纯色背景插画（`bg_remove=off`），整理为干净的像素精灵调色板。
+
 <details>
 <summary>更多截图</summary>
 
@@ -67,7 +72,7 @@ gridlock snap input.jpg -o output.png   # 零令牌 CLI
 - **macOS 14 及更早：** 右键点击应用 → **打开** → **打开**。
 - 高级用户：`xattr -dr com.apple.quarantine /Applications/GridLock.app`。
 
-**更新。** 退出 GridLock，用新的应用包替换应用文件夹（项目保存在 `~/.gridlock`）。
+**更新。** 退出 GridLock，用新的应用包替换应用文件夹（项目保存在 `~/.gridlock`）。从源码运行时在仓库中执行 `git pull`，依赖有变化时执行 `pip install -e ".[web,app]"`。
 **卸载。** 删除应用文件夹和 `~/.gridlock`（项目、设置、日志）。
 
 **其他平台。** Intel Mac 与 Linux：从源码执行 `pip install -e ".[web,app]"` 后运行 `gridlock app`。
@@ -92,6 +97,8 @@ numpy 和 Pillow，ComfyUI 环境已自带。文件夹名保持 `gridlock-`（�
 
 - **示例工作流:** [`examples/comfyui_gridlock_workflow.json`](examples/comfyui_gridlock_workflow.json) —
   LoadImage → GridLock Normalize → GridLock Save Assets（+ PreviewImage）。
+  示例的 LoadImage 指向 ComfyUI 自带的 `example.png`，有的环境没有这个文件 — 请在 **LoadImage** 节点里选择自己的图片（选择文件／上传）。
+- **示例保留默认控件值**（`mode=auto`、`pixelize_size=64`、`bg_model=corner`、清理开关关闭）— 直接 Queue 不会复现下面龙图的干净结果。对下面龙图这类 RGBA 抠图，请设为 **`mode=snap`、`manual_pitch=3.0`、`bg_model=gradient`**，并打开 **`remove_corner_watermark`、`remove_enclosed_holes`、`remove_shadows`** 与 **`remove_specks_max_px=24`**（`alpha_cutoff` 保持 `200`）。没有 alpha 的纯色背景可用 `bg_remove=off` 和合适的 `bg_model`。
 - **连接 mask:** 把 `LoadImage` 的 **MASK** 输出接到 `GridLock Normalize` 的 **mask** 输入。ComfyUI
   通过 MASK 而不是 IMAGE 张量传递 RGBA 图像的 alpha；缺少这条连接会丢失 alpha，无法切掉半透明阴影。
 - **`alpha_cutoff`**（默认 `200`，`0` = 关闭）: 在 Stage A 之前把 `alpha < 200` 的像素视为透明，去掉烘焙在
@@ -100,7 +107,16 @@ numpy 和 Pillow，ComfyUI 环境已自带。文件夹名保持 `gridlock-`（�
   `remove_specks_max_px`（`0` = 关闭）。
 - 移除文件夹并重启 ComfyUI 后，工作流只显示「缺少节点包 / 未知包」且没有安装按钮 — 重新 clone 到
   `custom_nodes` 即可恢复。
+- **更新节点:** `cd ComfyUI/custom_nodes/gridlock- && git pull` 后重启 ComfyUI。
 - 无需 ComfyUI 的检查: `python scripts/smoke_comfyui_node.py image.png --out out_dir`。
+
+![ComfyUI 工作流 — 龙图上使用 GridLock Normalize、连接 MASK、alpha_cutoff 200](docs/assets/04_comfyui_workflow.png)
+
+**ComfyUI — 在龙图上运行的示例工作流。** 已连接 `LoadImage.MASK → GridLock Normalize.mask`，`mode=snap`、`manual_pitch=3.0`、`bg_model=gradient`、清理开关开启、`alpha_cutoff=200` → `448×252` 索引输出。
+
+![ComfyUI 工作流 — 纯色背景的天国场景](docs/assets/05_comfyui_workflow_heaven.png)
+
+**同一工作流用于纯色背景场景**（`bg_remove=off`）。
 
 ### 校验下载
 
@@ -130,6 +146,11 @@ numpy 和 Pillow，ComfyUI 环境已自带。文件夹名保持 `gridlock-`（�
 - **多帧胶片条** — 拖入 2 张以上图片会出现胶片条，可用 `+ 添加帧` 追加，并可切换、删除、排序。每帧各自独立保存网格、调色板、undo/redo、手动网格、模式和保护蒙版。
 - **调色板锁定（全部帧）** — 将当前调色板一次性（全有或全无）应用到所有帧，并提供进度与取消。
 - **兼容 Aseprite 的 `Sheet ZIP`** — `sheet.png` + `sheet.json`（帧坐标随导出倍率 1×/4×/8× 放大）+ `palette.gpl`。
+- **图集调色板模式** — `shared`（默认）把所有帧锁定到一个调色板；`per_frame` 让每帧保留自己的颜色（≤255 色则索引，否则 RGBA），写出 `palettes/NNN_*.gpl`，可在工作台、API/Web 桥接与 `gridlock sheet --atlas-palette-mode per_frame` 中使用。
+
+![Sheet ZIP 的 per_frame 图集调色板模式 — 天国、食物、武器、龙](docs/assets/07_sheet_per_frame.png)
+
+**`per_frame` 调色板的 Sheet ZIP** — 天国、食物、武器、龙四帧在同一张图集中各自保留颜色。
 
 ### 便捷功能
 
@@ -142,6 +163,10 @@ numpy 和 Pillow，ComfyUI 环境已自带。文件夹名保持 `gridlock-`（�
 ## 游戏工具导入指南
 
 - **Aseprite** — 用 `File → Open` 打开 `1×` 索引 PNG，用 `Palette → Load Palette` 载入 `.gpl`。精灵表用 `Sheet ZIP`（`sheet.png` + `sheet.json` + `palette.gpl`）作为 Aseprite 表导入。
+
+![在 Aseprite 中打开龙的 1× Indexed PNG 与调色板](docs/assets/08_aseprite_dragon.png)
+
+**直接打开龙导出的 Aseprite** — 左侧调色板与精灵颜色一致。
 - **Pixelorama（免费开源）** — 把 `1×` PNG 和 `.gpl` 直接拖入窗口。精灵表用 `Spritesheet (new project)` 选择 `sheet.png`。
 - **Godot / Unity** — 以 Nearest 过滤（Point，关闭 mipmap）导入 `1×` 索引 PNG，用 `sheet.json` 的帧矩形构建动画。
 
@@ -250,8 +275,8 @@ dist/GridLock/GridLock --smoke-test smoke.json    # 无头检查
 - **v0.3.5 — 全面漏洞审计 · 加固** — 输入边界（CLI `--pitch/--grid`、工作台手动网格）/ `batch` 不重复发现自身输出、符号链接安全、Windows 保留名、大小写冲突 `~2` / 服务器并发锁任务 `409`、提交前取消复查、帧 ID 校验、严格校验 `scale`、ZIP 64MB 上限 / 工作台 UI 锁定期间禁止编辑、删除后胶片条恢复、横幅刷新 / 暂存、fd、RSS 压力复测。
 - **已完成：** M0 基线 · M1 Stage A（Gate A1 100%，Gate A2 87.5%）· M2 本地服务器安全 + 性能预算 · M3 Stage B + 导出器 · Desktop Studio (A-17) · v0.1.5 工作台稳定化 · v0.2.0 独立 `.exe` / `.app` 打包 + 自动发布管线 (A-19) · v0.2.5 A1/A0 向量化、条件式噪声去除、工作台压力测试 · v0.3.0 手动网格输入、文件夹批量 CLI、多帧图集工作台 + 原子调色板锁定、Gate A3 观测工具 · v0.3.5 全面审计加固 · v0.4.0 6 项实机缺陷修复 · v0.4.1 帧隔离 + 协作式取消 · v0.4.2 预览缓存 · 抢占取消 · A4 加速 · v0.4.5 Pixelize 宽高比 · 高分辨率提示统一 · 工作台 i18n · v0.5.0 A1 网格检测 ablation · v0.5.5 A3 簇权值合并 · A2 少数特征保留 · A0 HITL 背景建议 · v0.5.6 比特一致提速 · 高分辨率自动 Pixelize · v0.5.7 CJK 文件名 · 背景移除开关 · 背景橡皮 · 封闭孔洞提示 · v0.5.8 点击像素高亮调色板 · v0.5.9 MotW 区域对话框 · 浏览器演示。
 - **未采用（v0.3.0 Stretch）：** 二阶导数边界辅助信号 — `bilinear` 从 0.5 升至 0.75，但 `bicubic` 从 0.375 降至 0.25，依“其他类别不得下降”规则被否决（仅用于校准集的实验）。
-- **v0.6.0-preview — ComfyUI 自定义节点 · Sheet ZIP 图集调色板模式 · 比特一致的提速** — 手动安装的 ComfyUI 节点（`GridLock Normalize`、`GridLock Save Assets`；默认 `alpha_cutoff=200`，示例工作流已连接 `LoadImage.MASK → mask`）、Sheet ZIP `shared` / `per_frame` 图集调色板模式 + `gridlock sheet` CLI、比特一致的 1.9×–4.2× 桌面 / 2.1×–2.6× WASM 提速。包版本 `0.6.0rc1`。
+- **v0.6.0 — ComfyUI 自定义节点 · Sheet ZIP 图集调色板模式 · 比特一致的提速** — 手动安装的 ComfyUI 节点（`GridLock Normalize`、`GridLock Save Assets`；默认 `alpha_cutoff=200`，示例工作流已连接 `LoadImage.MASK → mask`）、Sheet ZIP `shared` / `per_frame` 图集调色板模式 + `gridlock sheet` CLI、比特一致的 1.9×–4.2× 桌面 / 2.1×–2.6× WASM 提速。包版本 `0.6.0`。
 
-完整里程碑（v0.1.0 → v0.6.0-preview）：[`CHANGELOG.md`](CHANGELOG.md)。
+完整里程碑（v0.1.0 → v0.6.0）：[`CHANGELOG.md`](CHANGELOG.md)。
 
 *觉得不错就点 Star 或 sponsor 支持一下吧。*

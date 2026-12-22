@@ -28,6 +28,11 @@
 
 **4358%로 확대한 클로즈업.** 머리·눈·목 비늘·날개 발톱이 1px 칼격자로 살아 있어, 연필로 한 칸씩 바로 편집할 수 있습니다.
 
+
+![GridLock 결과 — 천국 장면, 448×252 인덱스 도트](docs/assets/06_heaven_448x252.png)
+
+**`448×252` 1× Indexed PNG 결과** — 같은 ComfyUI 워크플로로 뽑은 단색 배경 일러스트(`bg_remove=off`)를 깔끔한 도트 스프라이트로 팔레트 정리한 결과입니다.
+
 <details>
 <summary>스크린샷 더 보기</summary>
 
@@ -67,7 +72,7 @@ gridlock snap input.jpg -o output.png   # 0토큰 CLI
 - **macOS 14 이하:** 앱 우클릭 → **열기** → **열기**.
 - 고급 사용자용: `xattr -dr com.apple.quarantine /Applications/GridLock.app`.
 
-**업데이트.** GridLock을 종료하고 앱 폴더를 새 번들로 교체하세요(프로젝트는 `~/.gridlock`에 남습니다).
+**업데이트.** GridLock을 종료하고 앱 폴더를 새 번들로 교체하세요(프로젝트는 `~/.gridlock`에 남습니다). 소스에서 실행 중이면 체크아웃에서 `git pull` 후 의존성이 바뀐 경우 `pip install -e ".[web,app]"`.
 **삭제.** 앱 폴더와 `~/.gridlock`(프로젝트·설정·로그)을 지우세요.
 
 **그 밖의 플랫폼.** Intel Mac·Linux: 소스에서 `pip install -e ".[web,app]"` 후 `gridlock app`.
@@ -93,6 +98,13 @@ ComfyUI를 재시작하면 **GridLock** 카테고리(`GridLock Normalize`, `Grid
 
 - **예제 워크플로:** [`examples/comfyui_gridlock_workflow.json`](examples/comfyui_gridlock_workflow.json) —
   LoadImage → GridLock Normalize → GridLock Save Assets (+ PreviewImage).
+  예제의 LoadImage는 ComfyUI 기본 샘플 `example.png`를 가리키므로, 그 파일이 없는 환경도 있습니다 —
+  **LoadImage** 노드에서 자기 이미지를 선택(파일 선택/업로드)하세요.
+- **예제는 기본 위젯 값 그대로**입니다(`mode=auto`, `pixelize_size=64`, `bg_model=corner`, 정리 토글 꺼짐) —
+  그대로 Queue하면 아래 드래곤 같은 깨끗한 결과가 재현되지 않습니다. 아래 드래곤처럼 RGBA 컷아웃이면
+  **`mode=snap`, `manual_pitch=3.0`, `bg_model=gradient`** 로 두고 **`remove_corner_watermark`,
+  `remove_enclosed_holes`, `remove_shadows`** 와 **`remove_specks_max_px=24`** 를 켜세요(`alpha_cutoff`는
+  `200` 그대로). 알파 없는 단색 배경이면 `bg_remove=off`와 맞는 `bg_model`을 쓰면 됩니다.
 - **mask 연결:** `LoadImage`의 **MASK** 출력을 `GridLock Normalize`의 **mask** 입력에 연결하세요.
   ComfyUI는 RGBA 이미지의 알파를 IMAGE 텐서가 아니라 MASK로 넘기므로, 이 연결이 없으면 알파가
   사라져 반투명 그림자를 자를 수 없습니다.
@@ -103,7 +115,16 @@ ComfyUI를 재시작하면 **GridLock** 카테고리(`GridLock Normalize`, `Grid
   `remove_shadows`, `remove_specks_max_px` (`0` = 끄기).
 - 폴더를 빼고 ComfyUI를 재시작하면 워크플로에 "누락된 노드 팩 / 알 수 없는 팩"만 뜨고 설치
   버튼은 없습니다 — `custom_nodes`에 다시 clone하면 복구됩니다.
+- **노드 업데이트:** `cd ComfyUI/custom_nodes/gridlock- && git pull` 후 ComfyUI 재시작.
 - ComfyUI 없이 확인: `python scripts/smoke_comfyui_node.py image.png --out out_dir`.
+
+![ComfyUI 워크플로 — 드래곤에 GridLock Normalize, MASK 연결, alpha_cutoff 200](docs/assets/04_comfyui_workflow.png)
+
+**ComfyUI — 드래곤에 적용한 예제 워크플로.** `LoadImage.MASK → GridLock Normalize.mask` 연결, `mode=snap`, `manual_pitch=3.0`, `bg_model=gradient`, 정리 토글 켜짐, `alpha_cutoff=200` → `448×252` 인덱스 출력.
+
+![ComfyUI 워크플로 — 단색 배경의 천국 장면](docs/assets/05_comfyui_workflow_heaven.png)
+
+**같은 워크플로를 단색 배경 장면에** (`bg_remove=off`).
 
 ### 다운로드 검증
 
@@ -133,6 +154,11 @@ ComfyUI를 재시작하면 **GridLock** 카테고리(`GridLock Normalize`, `Grid
 - **멀티 프레임 필름스트립** — 이미지 2장 이상을 드롭하면 필름스트립이 뜨고, `+ 프레임 추가`로 append, 전환·삭제·순서 변경을 합니다. 프레임마다 격자·팔레트·undo/redo·수동 격자·모드·보호 마스크가 독립입니다.
 - **팔레트 락 (전 프레임)** — 현재 팔레트를 모든 프레임에 한 번에(전부 아니면 전무) 적용하며 진행률과 취소를 제공합니다.
 - **Aseprite 호환 `Sheet ZIP`** — `sheet.png` + `sheet.json`(프레임 좌표가 1×/4×/8× 배율과 함께 확대) + `palette.gpl`.
+- **아틀라스 팔레트 모드** — `shared`(기본)는 모든 프레임을 한 팔레트로 고정하고, `per_frame`은 프레임마다 자기 색을 유지합니다(255색 이하면 인덱스, 넘으면 RGBA), `palettes/NNN_*.gpl`을 쓰며 Studio·API/웹 브리지·`gridlock sheet --atlas-palette-mode per_frame`에서 쓸 수 있습니다.
+
+![Sheet ZIP per_frame 아틀라스 팔레트 모드 — 천국·음식·무기·드래곤](docs/assets/07_sheet_per_frame.png)
+
+**`per_frame` 팔레트의 Sheet ZIP** — 천국·음식·무기·드래곤 4프레임이 한 시트에서 각자 색을 유지합니다.
 
 ### 편의 기능
 
@@ -145,6 +171,10 @@ ComfyUI를 재시작하면 **GridLock** 카테고리(`GridLock Normalize`, `Grid
 ## 게임 툴 연동 가이드
 
 - **Aseprite** — `1×` Indexed PNG를 `File → Open`으로 열고, `Palette → Load Palette`로 `.gpl`을 불러옵니다. 스프라이트 시트는 `Sheet ZIP`(`sheet.png` + `sheet.json` + `palette.gpl`)을 Aseprite 시트로 가져옵니다.
+
+![Aseprite에서 드래곤 1× Indexed PNG와 팔레트를 연 화면](docs/assets/08_aseprite_dragon.png)
+
+**드래곤 내보내기를 바로 연 Aseprite** — 왼쪽 팔레트가 스프라이트 색과 맞습니다.
 - **Pixelorama (무료 오픈소스)** — `1×` PNG와 `.gpl`을 창에 드래그 앤 드롭하세요. 시트는 `Spritesheet (new project)`로 `sheet.png`를 불러옵니다.
 - **Godot / Unity** — `1×` Indexed PNG를 Nearest 필터(Point, 밉맵 끄기)로 임포트하고, `sheet.json`의 프레임 좌표로 애니메이션을 구성합니다.
 
@@ -253,8 +283,8 @@ dist/GridLock/GridLock --smoke-test smoke.json    # 헤드리스 확인
 - **v0.3.5 — 전수 구멍 감사 · 하드닝** — 입력 경계(CLI `--pitch/--grid`, 스튜디오 수동 격자) / `batch` 자기 출력 재탐색 차단·심볼릭 링크 안전·Windows 예약어·대소문자 충돌 `~2` / 서버 동시 락 잡 `409`·커밋 직전 취소 재확인·프레임 ID 검증·`scale` 엄격 검증·ZIP 64MB 상한 / 스튜디오 UI 락 중 편집 잠금·삭제 후 필름스트립 회복·배너 갱신 / 스테이징·fd·RSS 스트레스 재검증.
 - **완료:** M0 베이스라인 · M1 Stage A (Gate A1 100%, Gate A2 87.5%) · M2 로컬 서버 보안 + 성능 예산 · M3 Stage B + 익스포터 · Desktop Studio (A-17) · v0.1.5 스튜디오 안정화 · v0.2.0 단독 `.exe` / `.app` 패키징 + 자동 릴리즈 파이프라인 (A-19) · v0.2.5 A1/A0 벡터화·조건부 노이즈 디노이즈·스튜디오 스트레스 테스트 · v0.3.0 격자 직접 입력, 폴더 배치 CLI, 다중 프레임 시트 스튜디오 + 원자적 팔레트 락, Gate A3 관측 하네스 · v0.3.5 전수 구멍 감사 하드닝 · v0.4.0 실기 버그 6건 수정 · v0.4.1 프레임 격리 + 협력적 취소 · v0.4.2 프리뷰 캐시 · 선점 취소 · A4 가속 · v0.4.5 Pixelize 종횡비 · 고해상도 토스트 통일 · 스튜디오 i18n · v0.5.0 A1 격자 탐지 ablation · v0.5.5 A3 클러스터 가중치 병합 · A2 소수 피처 보존 · A0 HITL 배경 제안 · v0.5.6 비트 동일 속도 최적화 · 고해상도 자동 Pixelize · v0.5.7 CJK 파일명 · 배경 제거 토글 · 배경 지우개 · 활 구멍 HITL · v0.5.8 도트 클릭 팔레트 하이라이트 · v0.5.9 MotW 로케일 대화상자 · 브라우저 데모.
 - **미채택 (v0.3.0 Stretch):** 2차 도함수 경계 보조 신호 — `bilinear`는 0.5→0.75로 올랐지만 `bicubic`이 0.375→0.25로 하락해 "타 카테고리 하락 없음" 규칙에 따라 기각(캘리브레이션 전용 실험).
-- **v0.6.0-preview — ComfyUI 커스텀 노드 · Sheet ZIP 아틀라스 팔레트 모드 · 비트 동일 속도 최적화** — 수동 설치 ComfyUI 노드(`GridLock Normalize`, `GridLock Save Assets`; `alpha_cutoff=200` 기본, 예제 워크플로에 `LoadImage.MASK → mask` 연결), Sheet ZIP `shared` / `per_frame` 아틀라스 팔레트 모드 + `gridlock sheet` CLI, 비트 동일 1.9×–4.2× 데스크톱 / 2.1×–2.6× WASM 속도 향상. 패키지 버전 `0.6.0rc1`.
+- **v0.6.0 — ComfyUI 커스텀 노드 · Sheet ZIP 아틀라스 팔레트 모드 · 비트 동일 속도 최적화** — 수동 설치 ComfyUI 노드(`GridLock Normalize`, `GridLock Save Assets`; `alpha_cutoff=200` 기본, 예제 워크플로에 `LoadImage.MASK → mask` 연결), Sheet ZIP `shared` / `per_frame` 아틀라스 팔레트 모드 + `gridlock sheet` CLI, 비트 동일 1.9×–4.2× 데스크톱 / 2.1×–2.6× WASM 속도 향상. 패키지 버전 `0.6.0`.
 
-전체 마일스톤(v0.1.0 → v0.6.0-preview): [`CHANGELOG.md`](CHANGELOG.md).
+전체 마일스톤(v0.1.0 → v0.6.0): [`CHANGELOG.md`](CHANGELOG.md).
 
 *소식이 궁금하면 Star 또는 sponsor를 눌러 주세요.*

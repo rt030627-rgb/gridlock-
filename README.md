@@ -28,6 +28,11 @@
 
 **Zoomed to 4358%.** A crisp 1 px grid: the head, eye, neck scales and wing claws stay sharp; the pencil edits one cell at a time.
 
+
+![GridLock result — heaven scene, 448×252 indexed pixel art](docs/assets/06_heaven_448x252.png)
+
+**A 448×252 1× Indexed PNG result** — a flat-background illustration from the same ComfyUI workflow (`bg_remove=off`), palette reduced to a clean pixel-art sprite.
+
 <details>
 <summary>More screenshots</summary>
 
@@ -73,7 +78,8 @@ is blocked after unzip, run
 - Advanced: `xattr -dr com.apple.quarantine /Applications/GridLock.app`.
 
 **Updating.** Quit GridLock, replace the app folder with the new unzipped
-bundle (your projects stay in `~/.gridlock`).
+bundle (your projects stay in `~/.gridlock`). Running from source: `git pull` in the
+checkout and reinstall (`pip install -e ".[web,app]"`) when dependencies change.
 **Uninstalling.** Delete the app folder and `~/.gridlock` (projects, settings,
 logs).
 
@@ -107,6 +113,15 @@ environment. Keep the folder name `gridlock-` (as above), not `gridlock`.
 
 - **Example workflow:** [`examples/comfyui_gridlock_workflow.json`](examples/comfyui_gridlock_workflow.json) —
   LoadImage → GridLock Normalize → GridLock Save Assets (+ PreviewImage).
+  Its LoadImage points at the ComfyUI sample `example.png`, which may not exist in your
+  install — pick your own image in the **LoadImage** node (choose file / upload).
+- **The example ships with default widget values** (`mode=auto`, `pixelize_size=64`,
+  `bg_model=corner`, cleanup toggles off) — queueing it as-is does **not** reproduce the
+  clean dragon result. For an RGBA cutout like the dragon below, set
+  **`mode=snap`, `manual_pitch=3.0`, `bg_model=gradient`**, and turn on
+  **`remove_corner_watermark`, `remove_enclosed_holes`, `remove_shadows`** plus
+  **`remove_specks_max_px=24`** (`alpha_cutoff` stays `200`). A flat background without
+  alpha can use `bg_remove=off` and a matching `bg_model`.
 - **Connect the mask:** wire `LoadImage`'s **MASK** output to `GridLock Normalize`'s **mask**
   input. ComfyUI delivers an RGBA image's alpha as a MASK, not inside the IMAGE tensor; without
   this link the alpha is lost and semi-transparent shadows cannot be cut.
@@ -117,7 +132,16 @@ environment. Keep the folder name `gridlock-` (as above), not `gridlock`.
   `remove_shadows`, `remove_specks_max_px` (`0` = off).
 - If the folder is removed and ComfyUI restarted, a workflow shows "missing node pack / unknown
   pack" with no install button — clone it into `custom_nodes` again to restore.
+- **Updating the node:** `cd ComfyUI/custom_nodes/gridlock- && git pull`, then restart ComfyUI.
 - Headless check without ComfyUI: `python scripts/smoke_comfyui_node.py image.png --out out_dir`.
+
+![ComfyUI workflow — GridLock Normalize on the dragon, MASK wired, alpha_cutoff 200](docs/assets/04_comfyui_workflow.png)
+
+**ComfyUI — the example workflow on the dragon.** `LoadImage.MASK → GridLock Normalize.mask` wired, `mode=snap`, `manual_pitch=3.0`, `bg_model=gradient`, cleanup toggles on, `alpha_cutoff=200` → `448×252` indexed output.
+
+![ComfyUI workflow — heaven scene with a flat background](docs/assets/05_comfyui_workflow_heaven.png)
+
+**The same workflow on a flat-background scene** (`bg_remove=off`).
 
 ### Verifying downloads
 
@@ -150,6 +174,11 @@ with the release notes.
 - **Multi-frame filmstrip** — drop 2+ images for a filmstrip, append frames with `+ Add frame`, switch, delete and reorder. Each frame keeps its own grid, palette, undo/redo, manual override, mode and protection mask.
 - **Palette lock (all frames)** — apply the current palette to every frame as one atomic all-or-nothing job with progress and cancel.
 - **Aseprite-compatible `Sheet ZIP`** — `sheet.png` + `sheet.json` (frame coordinates scale with the export 1×/4×/8×) + `palette.gpl`.
+- **Atlas palette mode** — `shared` (default) locks all frames to one palette; `per_frame` keeps each frame's own colours (indexed ≤ 255 colours else RGBA), writes `palettes/NNN_*.gpl`, and is available in the Studio, the API/web bridge and `gridlock sheet --atlas-palette-mode per_frame`.
+
+![Sheet ZIP with per_frame atlas palette mode — heaven, food, weapons, dragon](docs/assets/07_sheet_per_frame.png)
+
+**Sheet ZIP with `per_frame` palettes** — four frames (heaven, food, weapons, dragon) each keep their own colours in one sheet.
 
 ### Convenience
 
@@ -162,6 +191,10 @@ with the release notes.
 ## Importing into game tools
 
 - **Aseprite** — `File → Open` the `1×` Indexed PNG, then `Palette → Load Palette` the `.gpl`. For a sheet, use the `Sheet ZIP` (`sheet.png` + `sheet.json` + `palette.gpl`) and import it as an Aseprite sheet.
+
+![Aseprite with the dragon 1× Indexed PNG and its palette](docs/assets/08_aseprite_dragon.png)
+
+**Aseprite, opened straight from the dragon export** — the palette on the left matches the sprite's colours.
 - **Pixelorama (free, open source)** — Drag the `1×` PNG and the `.gpl` straight into the window. For a sheet, pick `Spritesheet (new project)` and choose `sheet.png`.
 - **Godot / Unity** — Import the `1×` Indexed PNG with a Nearest filter (filter = Point, mipmaps off); read `sheet.json` for the frame rectangles and build the animation from the sheet.
 
@@ -273,8 +306,8 @@ GitHub's `macos-15` (Apple Silicon) runner as a best-effort job.
 - **v0.3.5 — hole audit · hardening** — input bounds (CLI `--pitch/--grid`, studio manual grid) / `batch` never re-discovers its own output, symlink-safe, Windows reserved names, case-collision `~2` suffix / server: concurrent lock job `409`, cancel re-checked inside the commit lock, frame-id validation, strict `scale`, 64 MB ZIP cap / studio UI: editing locked during a lock job, filmstrip recovers after deleting the active frame, banner refresh / staging·fd·RSS stress re-checked.
 - **Done:** M0 baseline · M1 Stage A (Gate A1 100%, Gate A2 87.5%) · M2 local server security + perf budget · M3 Stage B + exporter · Desktop Studio (A-17) · v0.1.5 studio stabilization · v0.2.0 standalone `.exe` / `.app` packaging + automated release pipeline (A-19) · v0.2.5 A1/A0 vectorization, conditional noise denoise, studio stress test · v0.3.0 manual grid override, folder batch CLI, multi-frame sheet studio + atomic palette lock, Gate A3 observation harness · v0.3.5 hole-audit hardening · v0.4.0 six real-use bug fixes · v0.4.1 frame isolation + cooperative cancel · v0.4.2 preview cache · preemptive cancel · A4 acceleration · v0.4.5 Pixelize aspect ratio · unified high-res toast · Studio i18n · v0.5.0 A1 grid detection ablation · v0.5.5 A3 cluster-weight merge · A2 minority-feature preservation · A0 HITL background hints · v0.5.6 bit-identical speed-up · high-res auto-Pixelize · v0.5.7 CJK filenames · background toggle · background eraser · enclosed-hole hint · v0.5.8 dot-click palette highlight · v0.5.9 MotW locale dialog · browser demo.
 - **Not adopted (v0.3.0 Stretch):** second-derivative boundary signal — improved `bilinear` (0.5→0.75 at w2=0.2) but regressed `bicubic` (0.375→0.25), so it was rejected per the "no category regression" rule (calibration split only).
-- **v0.6.0-preview — ComfyUI custom node · Sheet ZIP atlas palette mode · bit-identical speedups** — manual-install ComfyUI nodes (`GridLock Normalize`, `GridLock Save Assets`; `alpha_cutoff=200` default, `LoadImage.MASK → mask` wired in the example workflow), Sheet ZIP `shared` / `per_frame` atlas palette mode + `gridlock sheet` CLI, and bit-identical 1.9×–4.2× desktop / 2.1×–2.6× WASM speedups. Package version `0.6.0rc1`.
+- **v0.6.0 — ComfyUI custom node · Sheet ZIP atlas palette mode · bit-identical speedups** — manual-install ComfyUI nodes (`GridLock Normalize`, `GridLock Save Assets`; `alpha_cutoff=200` default, `LoadImage.MASK → mask` wired in the example workflow), Sheet ZIP `shared` / `per_frame` atlas palette mode + `gridlock sheet` CLI, and bit-identical 1.9×–4.2× desktop / 2.1×–2.6× WASM speedups. Package version `0.6.0`.
 
-Full milestone history (v0.1.0 → v0.6.0-preview): [`CHANGELOG.md`](CHANGELOG.md).
+Full milestone history (v0.1.0 → v0.6.0): [`CHANGELOG.md`](CHANGELOG.md).
 
 *Want updates? Star or sponsor the project.*
