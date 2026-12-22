@@ -1,0 +1,535 @@
+"""GridLock ComfyUI nodes — thin adapters that call the GridLock core directly.
+
+Node A ``GridLockNormalize``: ComfyUI ``IMAGE`` (``(B, H, W, 3|4)`` float in
+``[0, 1]``) → true ``1×`` indexed pixel art.  Every numerical step is the
+existing core: ``step_a0`` (A0), ``run_stage_a`` (A1..A5), ``encode_indexed_png``
+(Indexed PNG with ``tRNS = 0``), ``pack_frames`` / ``build_sheet_json`` /
+``_gpl_text`` / ``build_export_zip`` (Stage B sheet artifacts).  There is no
+second implementation of the algorithm in this package.
+
+Node B ``GridLockSaveAssets`` (``OUTPUT_NODE = True``): writes the bundle's
+true ``1×`` ``mode=P`` PNGs, ``.gpl`` palette(s) and (optional) Sheet ZIP into
+the ComfyUI output directory.
+
+``torch`` and ComfyUI's ``folder_paths`` are optional: the IMAGE bridge accepts
+``torch.Tensor`` or ``numpy.ndarray`` and returns ``torch.Tensor`` only when
+``torch`` can be imported (otherwise ``numpy.ndarray``), and ``folder_paths`` is
+looked up lazily when a save runs.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import math
+import os
+import re
+import time
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from PIL import Image
+
+from ..cancel import BudgetExceeded, resolve_upload_mode, snap_time_budget
+from ..filename_safety import _win_safe_component, sanitize_filename
+from ..pipeline import run_stage_a
+from ..png_io import encode_indexed_png
+from ..preprocess import A0Result, step_a0
+from ..schemas import DEFAULT_PARAMS
+from ..stage_b import pack_frames
+
+#: Core palette upper bound.  The spec's parameter registry declares
+#: ``DEFAULT_PARAMS["palette_max"] = 64`` and the studio/server palette
+#: endpoints reject ``len(palette_hex) > 64`` (and ``parse_palette_file`` warns
+#: above 64), so 64 is the real core cap.  The PNG encoder's hard limit is
+#: 255 opaque colours because index 0 is the transparent slot (256 PLTE
+#: entries in total); ``max_colors`` is clamped to this cap, never to 256.
+MAX_COLORS_CAP = int(DEFAULT_PARAMS["palette_max"])
+
+#: ComfyUI standard node category.
+CATEGORY = "GridLock"
+
+_IMAGE_MODES = ("auto", "snap", "pixelize")
+_BG_REMOVE_MODES = ("auto", "off")
+
+
+# --- torch-optional tensor bridge -------------------------------------------
+
+def _to_numpy_image(image: Any) -> np.ndarray:
+    """Accept a ComfyUI IMAGE as ``torch.Tensor`` or ``numpy.ndarray``.
+
+    Returns ``(B, H, W, C)`` float32, ``C`` in ``(3, 4)``.
+    """
+    if image is None:
+        raise ValueError("image is required")
+    if hasattr(image, "detach") and hasattr(image, "numpy"):
+        try:
+            image = image.detach().cpu().numpy()
+        except Exception:  # noqa: BLE001 - not a torch tensor after all
+            pass
+    arr = np.asarray(image)
+    if arr.ndim == 3:
+        arr = arr[None, ...]
+    if arr.ndim != 4 or arr.shape[-1] not in (3, 4):
+        raise ValueError(f"IMAGE must be (B, H, W, 3|4), got shape {tuple(arr.shape)}")
+    if arr.dtype != np.float32:
+        arr = arr.astype(np.float32)
+    return arr
+
+
+def _to_image_output(arr: np.ndarray) -> Any:
+    """Return ``torch.Tensor`` when torch is importable, else ``np.ndarray``."""
+    try:
+        import torch  # type: ignore
+    except Exception:  # noqa: BLE001 - torch is optional
+        return arr
+    return torch.from_numpy(np.ascontiguousarray(arr))
+
+
+def _frame_to_rgba(frame: np.ndarray) -> np.ndarray:
+    """``(H, W, 3|4)`` float [0, 1] → straight-alpha RGBA uint8."""
+    x = np.clip(frame.astype(np.float64), 0.0, 1.0)
+    rgb = (x[..., :3] * 255.0 + 0.5).astype(np.uint8)
+    rgba = np.empty(rgb.shape[:2] + (4,), dtype=np.uint8)
+    rgba[..., :3] = rgb
+    if frame.shape[-1] == 4:
+        rgba[..., 3] = (np.clip(x[..., 3], 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)
+    else:
+        rgba[..., 3] = 255
+    return rgba
+
+
+def _idx_to_rgb(idx: np.ndarray, palette_rgb: list[tuple[int, int, int]]) -> np.ndarray:
+    """Index grid (0 = transparent) → RGB uint8; transparent cells are (0, 0, 0)."""
+    rgb = np.zeros(idx.shape + (3,), dtype=np.uint8)
+    if palette_rgb:
+        pal = np.asarray(palette_rgb, dtype=np.uint8)
+        m = idx > 0
+        rgb[m] = pal[idx[m] - 1]
+    return rgb
+
+
+# --- A0 / mode preparation (mirrors the Studio path) ------------------------
+
+def _prepare_a0(rgba: np.ndarray, bg_remove: str) -> A0Result:
+    """A0 exactly as ``gridlock.server.studio.get_a0`` computes it (no cache).
+
+    ``bg_remove="off"`` keeps every pixel opaque (``fg`` all True, ``bg_mode``
+    ``"off"``), matching the v0.5.7 Studio toggle.
+    """
+    warns: list[str] = []
+    a0 = step_a0(rgba, tau_bg=DEFAULT_PARAMS["tau_bg"],
+                 alpha_threshold=DEFAULT_PARAMS["alpha_threshold"],
+                 warnings_out=warns)
+    bg_off = str(bg_remove).lower() == "off"
+    h, w = rgba.shape[:2]
+    fg = np.ones((h, w), dtype=bool) if bg_off else a0.fg
+    bg_mode = "off" if bg_off else a0.bg_mode
+    return A0Result(rgba, fg, bg_mode, a0.bg_confidence, None, warns)
+
+
+def _resolve_mode(mode: str, w: int, h: int, pixelize_size: int,
+                  manual_pitch: float = 0.0) -> tuple[str, int | None, bool]:
+    """``auto`` → Snap at <= 1024 px, Pixelize above (v0.5.6+ Studio upload).
+
+    An explicit ``manual_pitch`` (> 0) implies the Snap path (phase scan only,
+    no A1 search) and skips the auto-Pixelize switch.
+    """
+    if mode == "pixelize":
+        return "pixelize", int(pixelize_size), False
+    force_snap = manual_pitch > 0.0
+    if mode == "auto":
+        m, tgt, auto_pz = resolve_upload_mode("snap", w, h, pixelize_size,
+                                              force_snap=force_snap)
+        return m, (int(tgt) if m == "pixelize" else None), bool(auto_pz)
+    return "snap", None, False
+
+
+# --- sheet artifacts (Stage B packing, same layout as sheet_export_bytes) ---
+
+def _build_sheet(frames: list[dict[str, Any]], target_hex: list[str]) -> dict[str, Any]:
+    from ..server.sheet import build_sheet_json
+    from ..server.studio import _gpl_text, build_export_zip, hex_to_rgb
+
+    frames_idx = [f["idx"] for f in frames]
+    packed = pack_frames(frames_idx)
+    placements = packed["placements"]
+    sheet_w = max(int(packed.get("width") or 0),
+                  max(p["x"] + p["w"] for p in placements) + 1)
+    sheet_h = max(int(packed.get("height") or 0),
+                  max(p["y"] + p["h"] for p in placements) + 1)
+    canvas = np.zeros((sheet_h, sheet_w), dtype=np.uint8)
+    for p, a in zip(placements, frames_idx):
+        x, y = p["x"], p["y"]
+        h, w = a.shape
+        canvas[y:y + h, x:x + w] = a
+        # 1px extrude right/bottom (edge pixel repeated), identical to export
+        if x + w < sheet_w:
+            canvas[y:y + h, x + w] = a[:, -1]
+        if y + h < sheet_h:
+            canvas[y + h, x:x + w] = a[-1, :]
+            if x + w < sheet_w:
+                canvas[y + h, x + w] = a[-1, -1]
+    pal_rgb = [hex_to_rgb(hx) for hx in target_hex]
+    png = encode_indexed_png(sheet_w, sheet_h, pal_rgb, canvas.tobytes(), deterministic=True)
+    js = build_sheet_json(placements, max(p["w"] for p in placements),
+                          max(p["h"] for p in placements), target_hex, 1,
+                          sheet_w, sheet_h)
+    js_bytes = (json.dumps(js, ensure_ascii=False, indent=1) + "\n").encode("utf-8")
+    gpl = _gpl_text("gridlock", ["#000000"] + target_hex).encode("utf-8")
+    zip_bytes = build_export_zip([("sheet.png", png), ("sheet.json", js_bytes),
+                                  ("palette.gpl", gpl)])
+    return {"sheet_png": png, "sheet_json": js_bytes, "palette_gpl": gpl,
+            "zip": zip_bytes, "width": int(sheet_w), "height": int(sheet_h),
+            "placements": placements}
+
+
+# --- Node A ------------------------------------------------------------------
+
+class GridLockNormalize:
+    """Normalize a ComfyUI IMAGE into true 1× indexed pixel art."""
+
+    CATEGORY = CATEGORY
+    FUNCTION = "normalize"
+    RETURN_TYPES = ("IMAGE", "MASK", "GRIDLOCK_BUNDLE", "STRING")
+    RETURN_NAMES = ("image", "mask", "gridlock_bundle", "info_json")
+    DESCRIPTION = (
+        "GridLock: recover the pixel grid (Snap) or pixelize large images, "
+        "clean topology, reduce the palette and return a true 1x indexed sprite "
+        "with a transparent mask and a lossless bundle for GridLockSaveAssets."
+    )
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, Any]:
+        return {
+            "required": {
+                "image": ("IMAGE",),
+                "mode": (list(_IMAGE_MODES), {"default": "auto"}),
+                "pixelize_size": ("INT", {"default": 64, "min": 8, "max": 512, "step": 1}),
+                "max_colors": ("INT", {"default": 0, "min": 0, "max": MAX_COLORS_CAP, "step": 1}),
+                "bg_remove": (list(_BG_REMOVE_MODES), {"default": "auto"}),
+                "manual_pitch": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 64.0, "step": 0.25}),
+                "lock_batch_palette": ("BOOLEAN", {"default": True}),
+            }
+        }
+
+    def normalize(self, image: Any, mode: str = "auto", pixelize_size: int = 64,
+                  max_colors: int = 0, bg_remove: str = "auto",
+                  manual_pitch: float = 0.0,
+                  lock_batch_palette: bool = True) -> tuple[Any, Any, dict[str, Any], str]:
+        from ..server.studio import _gpl_text
+
+        t0 = time.perf_counter()
+        mode = str(mode)
+        if mode not in _IMAGE_MODES:
+            raise ValueError(f"mode must be one of {_IMAGE_MODES}, got {mode!r}")
+        bg_remove = str(bg_remove).lower()
+        if bg_remove not in _BG_REMOVE_MODES:
+            raise ValueError(f"bg_remove must be one of {_BG_REMOVE_MODES}, got {bg_remove!r}")
+        mc = int(max_colors)
+        if mc < 0 or mc > MAX_COLORS_CAP:
+            raise ValueError(f"max_colors must be 0..{MAX_COLORS_CAP} (0 = auto), got {mc}")
+        pz = int(pixelize_size)
+        if pz < 2:
+            raise ValueError(f"pixelize_size must be >= 2, got {pz}")
+        pz = min(pz, 1024)
+        mp = float(manual_pitch)
+        if not math.isfinite(mp) or mp < 0.0 or mp > 64.0:
+            raise ValueError(f"manual_pitch must be 0..64 (0 = auto), got {manual_pitch!r}")
+        if 0.0 < mp < 1.0:
+            raise ValueError(f"manual_pitch must be 0 (auto) or >= 1.0, got {mp}")
+
+        frames_in = _to_numpy_image(image)
+        batch = int(frames_in.shape[0])
+        if batch < 1:
+            raise ValueError("image batch is empty")
+
+        lock_rgb: list[tuple[int, int, int]] | None = None
+        frames: list[dict[str, Any]] = []
+        for i in range(batch):
+            rgba = _frame_to_rgba(frames_in[i])
+            h, w = rgba.shape[:2]
+            if w < 1 or h < 1:
+                raise ValueError("image frame is empty")
+            m, tgt, auto_pz = _resolve_mode(mode, w, h, pz, mp)
+            a0 = _prepare_a0(rgba, bg_remove)
+            kwargs: dict[str, Any] = dict(
+                mode=m,
+                target_size=(tgt if m == "pixelize" else None),
+                palette_size=(mc if mc > 0 else None),
+                palette_lock=lock_rgb,
+                a0_result=a0,
+            )
+            if m == "snap":
+                if mp > 0.0:
+                    kwargs["manual_pitch"] = (mp, mp)
+                kwargs["time_budget_s"] = snap_time_budget(w, h)
+            try:
+                res = run_stage_a(rgba, **kwargs)
+            except BudgetExceeded as exc:
+                raise ValueError(
+                    "Snap search exceeded the 6 s budget on this >1024 px image "
+                    "(E_HIGH_RES_SNAP); use mode='auto' or 'pixelize'"
+                ) from exc
+
+            pal_rgb = [tuple(int(v) for v in c) for c in res.palette.rgb]
+            if lock_batch_palette and batch > 1 and i == 0:
+                lock_rgb = pal_rgb
+            idx = res.idx
+            rows, cols = int(idx.shape[0]), int(idx.shape[1])
+            png = encode_indexed_png(cols, rows, pal_rgb, idx.tobytes(), deterministic=True)
+            im = Image.open(io.BytesIO(png))
+            im.load()
+            im.info["transparency"] = 0
+            pal_hex = list(res.palette.hexes)
+            frames.append({
+                "index": i,
+                "image": im,
+                "png_bytes": png,
+                "width": cols,
+                "height": rows,
+                "idx": idx.copy(),
+                "palette_hex": pal_hex,
+                "palette_rgb": [list(c) for c in pal_rgb],
+                "gpl": _gpl_text("gridlock", ["#000000"] + pal_hex),
+                "pitch": [round(float(res.grid.pitch_x), 4),
+                          round(float(res.grid.pitch_y), 4)],
+                "mode_used": m,
+                "auto_pixelized": bool(auto_pz),
+                "bg_mode": str(a0.bg_mode),
+                "transparent_ratio": round(float((idx == 0).mean()), 6),
+                "warnings": list(res.report.warnings),
+            })
+
+        # --- stack the 1x outputs; pad at the TOP-LEFT anchor (0, 0) --------
+        max_h = max(f["height"] for f in frames)
+        max_w = max(f["width"] for f in frames)
+        padded = any(f["height"] != max_h or f["width"] != max_w for f in frames)
+        rgb_out = np.zeros((batch, max_h, max_w, 3), dtype=np.float32)
+        mask_out = np.ones((batch, max_h, max_w), dtype=np.float32)
+        for i, f in enumerate(frames):
+            h, w = f["height"], f["width"]
+            rgb_out[i, :h, :w, :] = (_idx_to_rgb(f["idx"], [tuple(c) for c in f["palette_rgb"]])
+                                     .astype(np.float32) / 255.0)
+            mask_out[i, :h, :w] = (f["idx"] == 0).astype(np.float32)
+
+        # --- sheet artifacts (B > 1 with a locked shared palette) -----------
+        palette_shared = (batch == 1) or bool(lock_batch_palette)
+        sheet = None
+        if batch > 1 and lock_batch_palette:
+            sheet = _build_sheet(frames, frames[0]["palette_hex"])
+        palette_hex = (list(frames[0]["palette_hex"]) if palette_shared
+                       else [f["palette_hex"] for f in frames])
+
+        elapsed_ms = int(round((time.perf_counter() - t0) * 1000.0))
+        pad_anchor = "top-left" if padded else "none"
+
+        def _per_frame(key: str) -> Any:
+            if batch == 1:
+                return frames[0][key]
+            return [f[key] for f in frames]
+
+        res_1x = ([frames[0]["width"], frames[0]["height"]] if batch == 1
+                  else [[f["width"], f["height"]] for f in frames])
+        info: dict[str, Any] = {
+            "mode_used": _per_frame("mode_used"),
+            "resolution_1x": res_1x,
+            "pitch": _per_frame("pitch"),
+            "palette_count": (len(frames[0]["palette_hex"]) if batch == 1
+                              else [len(f["palette_hex"]) for f in frames]),
+            "max_colors_cap": MAX_COLORS_CAP,
+            "transparent_ratio": _per_frame("transparent_ratio"),
+            "elapsed_ms": elapsed_ms,
+            "frame_count": batch,
+            "pad_anchor": pad_anchor,
+        }
+        info_json = json.dumps(info, ensure_ascii=False, separators=(",", ":"))
+
+        bundle: dict[str, Any] = {
+            "gridlock_bundle": True,
+            "version": 1,
+            "frame_count": batch,
+            "frames": frames,
+            "palette_hex": palette_hex,
+            "palette_shared": palette_shared,
+            "gpl": (frames[0]["gpl"] if palette_shared else None),
+            "sheet": sheet,
+            "pad_anchor": pad_anchor,
+            "max_colors_cap": MAX_COLORS_CAP,
+            "elapsed_ms": elapsed_ms,
+            "info": info,
+            "info_json": info_json,
+        }
+        return (_to_image_output(rgb_out), _to_image_output(mask_out), bundle, info_json)
+
+
+# --- Node B ------------------------------------------------------------------
+
+def _resolve_output_dir(output_dir: str | None = None) -> Path:
+    """Output directory: explicit arg → env override → ComfyUI → ``./output``."""
+    if output_dir:
+        return Path(output_dir).expanduser().resolve()
+    env = os.environ.get("GRIDLOCK_COMFYUI_OUTPUT_DIR")
+    if env:
+        return Path(env).expanduser().resolve()
+    try:
+        import folder_paths  # type: ignore
+
+        return Path(folder_paths.get_output_directory()).resolve()
+    except Exception:  # noqa: BLE001 - standalone / tests without ComfyUI
+        return (Path.cwd() / "output").resolve()
+
+
+def _safe_prefix_parts(prefix: str) -> list[str]:
+    """Split ``filename_prefix`` into safe path components inside the output dir.
+
+    Rejects absolute paths, drive letters and any ``..`` / ``.`` component.
+    """
+    s = str(prefix if prefix is not None else "").replace("\\", "/").strip()
+    if not s:
+        return ["gridlock"]
+    if s.startswith("/") or re.match(r"^[A-Za-z]:", s):
+        raise ValueError("E_BAD_PREFIX: absolute paths are not allowed in filename_prefix")
+    parts = [p for p in s.split("/") if p != ""]
+    if not parts:
+        return ["gridlock"]
+    out: list[str] = []
+    for p in parts:
+        if p in (".", ".."):
+            raise ValueError("E_BAD_PREFIX: path traversal ('..') is not allowed in filename_prefix")
+        safe = sanitize_filename(p, "")
+        if not safe or safe in (".", ".."):
+            raise ValueError("E_BAD_PREFIX: invalid component in filename_prefix")
+        safe = _win_safe_component(safe)
+        if safe in (".", ".."):
+            raise ValueError("E_BAD_PREFIX: invalid component in filename_prefix")
+        out.append(safe)
+    return out
+
+
+def _next_counter(folder: Path, stem: str) -> int:
+    """1 + the highest ``<stem>_NNNNN_...`` counter already in ``folder``."""
+    pat = re.compile(r"^" + re.escape(stem) + r"_(\d{5})(?:_|\.)")
+    best = 0
+    if folder.is_dir():
+        for p in folder.iterdir():
+            m = pat.match(p.name)
+            if m:
+                best = max(best, int(m.group(1)))
+    return best + 1
+
+
+class GridLockSaveAssets:
+    """Write the GridLock bundle's 1x Indexed PNGs, .gpl and Sheet ZIP."""
+
+    CATEGORY = CATEGORY
+    FUNCTION = "save"
+    RETURN_TYPES = ("STRING",)
+    RETURN_NAMES = ("saved_paths",)
+    OUTPUT_NODE = True
+    DESCRIPTION = (
+        "GridLock: save true 1x indexed PNG (mode=P, tRNS index 0), .gpl palette "
+        "and optionally the multi-frame Sheet ZIP into the ComfyUI output folder."
+    )
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, Any]:
+        return {
+            "required": {
+                "gridlock_bundle": ("GRIDLOCK_BUNDLE",),
+                "filename_prefix": ("STRING", {"default": "gridlock"}),
+                "export_png": ("BOOLEAN", {"default": True}),
+                "export_gpl": ("BOOLEAN", {"default": True}),
+                "export_sheet_zip": ("BOOLEAN", {"default": False}),
+            }
+        }
+
+    @classmethod
+    def IS_CHANGED(cls, **kwargs: Any) -> float:
+        # NaN != NaN: ComfyUI never treats a re-queue as cached, so files that
+        # were deleted or overwritten are always written again.
+        return float("nan")
+
+    def save(self, gridlock_bundle: dict[str, Any], filename_prefix: str = "gridlock",
+             export_png: bool = True, export_gpl: bool = True,
+             export_sheet_zip: bool = False,
+             output_dir: str | None = None) -> dict[str, Any]:
+        if not isinstance(gridlock_bundle, dict) or not gridlock_bundle.get("gridlock_bundle"):
+            raise ValueError("gridlock_bundle must come from GridLockNormalize")
+        frames = list(gridlock_bundle.get("frames") or [])
+        if not frames:
+            raise ValueError("gridlock_bundle has no frames")
+
+        parts = _safe_prefix_parts(filename_prefix)
+        stem = parts[-1]
+        sub_parts = parts[:-1]
+        root = _resolve_output_dir(output_dir)
+        folder = root.joinpath(*sub_parts) if sub_parts else root
+        folder.mkdir(parents=True, exist_ok=True)
+
+        n = _next_counter(folder, stem)
+        multi = len(frames) > 1
+
+        def _pnames(counter: int) -> dict[str, list[str]]:
+            pngs = ([f"{stem}_{counter:05d}_.png"] if not multi else
+                    [f"{stem}_{counter:05d}_f{i:02d}_.png" for i in range(len(frames))])
+            if gridlock_bundle.get("palette_shared", True):
+                gpls = [f"{stem}_{counter:05d}_.gpl"]
+            else:
+                gpls = [f"{stem}_{counter:05d}_f{i:02d}_.gpl" for i in range(len(frames))]
+            sheet = [f"{stem}_{counter:05d}_sheet.zip"]
+            return {"png": pngs, "gpl": gpls, "sheet": sheet}
+
+        names = _pnames(n)
+        while any((folder / nm).exists() for grp in names.values() for nm in grp):
+            n += 1
+            names = _pnames(n)
+
+        saved: list[Path] = []
+        images_ui: list[dict[str, str]] = []
+        sub_posix = "/".join(sub_parts)
+
+        if export_png:
+            for f, nm in zip(frames, names["png"]):
+                data = f.get("png_bytes")
+                if data is None:
+                    data = encode_indexed_png(
+                        int(f["width"]), int(f["height"]),
+                        [tuple(int(v) for v in c) for c in f["palette_rgb"]],
+                        np.asarray(f["idx"], dtype=np.uint8).tobytes(),
+                        deterministic=True)
+                p = folder / nm
+                p.write_bytes(data)
+                saved.append(p)
+                images_ui.append({"filename": nm, "subfolder": sub_posix, "type": "output"})
+
+        if export_gpl:
+            if gridlock_bundle.get("palette_shared", True):
+                texts = [frames[0]["gpl"]]
+            else:
+                texts = [f["gpl"] for f in frames]
+            for nm, txt in zip(names["gpl"], texts):
+                p = folder / nm
+                p.write_text(txt, encoding="utf-8")
+                saved.append(p)
+
+        sheet = gridlock_bundle.get("sheet")
+        if export_sheet_zip and sheet:
+            p = folder / names["sheet"][0]
+            p.write_bytes(sheet["zip"])
+            saved.append(p)
+
+        saved_paths = "\n".join(str(p) for p in saved)
+        return {"ui": {"images": images_ui}, "result": (saved_paths,)}
+
+
+NODE_CLASS_MAPPINGS = {
+    "GridLockNormalize": GridLockNormalize,
+    "GridLockSaveAssets": GridLockSaveAssets,
+}
+
+NODE_DISPLAY_NAME_MAPPINGS = {
+    "GridLockNormalize": "GridLock Normalize",
+    "GridLockSaveAssets": "GridLock Save Assets",
+}
