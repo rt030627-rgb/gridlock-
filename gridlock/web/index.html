@@ -57,6 +57,14 @@
       <button id="btn-export-zip" class="export" disabled>ZIP</button>
       <button id="btn-copy-png" class="export" disabled title="현재 결과를 클립보드로 복사 (Ctrl+C)" data-i18n="app.copy" data-i18n-title="app.copyTitle">복사</button>
       <button id="btn-sheet-zip" class="export" disabled title="모든 프레임을 한 장의 스프라이트시트로 내보내기" data-i18n="app.sheetZip" data-i18n-title="app.sheetZipTitle">Sheet ZIP</button>
+      <label class="tb-field" title="시트 ZIP 팔레트 방식" data-i18n-title="atlas.title">
+        <span class="sr-only" data-i18n="atlas.label">Atlas palette</span>
+        <select id="atlas-palette-mode" data-i18n-title="atlas.title">
+          <option value="shared" selected data-i18n="atlas.shared">Shared (default)</option>
+          <option value="per_frame" data-i18n="atlas.perFrame">Per-frame colors</option>
+        </select>
+      </label>
+      <span id="atlas-hint" class="hint atlas-hint" hidden data-i18n="atlas.hint"></span>
     </div>
   </header>
 

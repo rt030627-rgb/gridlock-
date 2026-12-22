@@ -229,6 +229,62 @@ def cmd_batch(args) -> int:
     return EXIT_OK
 
 
+def cmd_sheet(args) -> int:
+    """v2.0 Step 2: build a Sheet ZIP from image files/folders (Stage A snap)."""
+    from .batch import discover_images
+    from .pipeline import run_stage_a
+    from .preprocess import InputError, load_rgba
+    from .server.sheet import ATLAS_PALETTE_MODES, build_sheet_zip_bytes
+
+    mode = getattr(args, "atlas_palette_mode", "shared")
+    if mode not in ATLAS_PALETTE_MODES:
+        print("error: E_BAD_ATLAS_PALETTE_MODE: use shared or per_frame", file=sys.stderr)
+        return EXIT_INPUT
+    scale = int(getattr(args, "scale", 1))
+    if scale not in (1, 4, 8):
+        print("error: E_BAD_SCALE: use 1, 4 or 8", file=sys.stderr)
+        return EXIT_INPUT
+
+    items: list[tuple[str, Path]] = []
+    for raw in args.input:
+        pth = Path(raw)
+        if pth.is_dir():
+            for rel, src in discover_images(pth, bool(getattr(args, "recursive", False))):
+                items.append((Path(rel).name, src))
+        elif pth.is_file():
+            items.append((pth.name, pth))
+        else:
+            print(f"error: E_INPUT_NOT_FOUND: {raw}", file=sys.stderr)
+            return EXIT_INPUT
+    if not items:
+        print("error: E_NO_FRAMES: no input images", file=sys.stderr)
+        return EXIT_INPUT
+
+    frames = []
+    for name, src in items:
+        try:
+            rgba = load_rgba(src)
+        except InputError as e:
+            print(f"error: {e.code}: {src}", file=sys.stderr)
+            return EXIT_INPUT
+        res = run_stage_a(rgba, palette_size=getattr(args, "palette_size", None))
+        frames.append({
+            "filename": name,
+            "idx": res.idx.astype("uint8"),
+            "palette_hex": ["#%02X%02X%02X" % (int(r), int(g), int(b))
+                            for r, g, b in res.palette.rgb],
+        })
+    target_hex = frames[0]["palette_hex"] if mode == "shared" else None
+    data = build_sheet_zip_bytes(frames, scale=scale, atlas_palette_mode=mode,
+                                 target_hex=target_hex, pid=args.pid or "gridlock")
+    out = Path(args.output)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(data)
+    print(json.dumps({"output": str(out), "frames": len(frames), "scale": scale,
+                      "atlas_palette_mode": mode}, ensure_ascii=False))
+    return EXIT_OK
+
+
 def cmd_serve(args) -> int:  # M2
     from .server.app import serve
 
@@ -301,6 +357,19 @@ def build_parser() -> argparse.ArgumentParser:
     bt.add_argument("--strict", action="store_true", help="stop at the first error/ambiguous")
     bt.add_argument("--report", help="write the summary JSON report here")
     bt.set_defaults(func=cmd_batch)
+
+    sh = sub.add_parser("sheet", help="build a Sheet ZIP from image files/folders (v2.0 Step 2)")
+    sh.add_argument("input", nargs="+", help="image files or folders")
+    sh.add_argument("-o", "--output", required=True, help="output .zip path")
+    sh.add_argument("--scale", type=int, choices=[1, 4, 8], default=1)
+    sh.add_argument("--atlas-palette-mode", dest="atlas_palette_mode",
+                    choices=["shared", "per_frame"], default="shared",
+                    help="shared (default: lock all frames to frame 1's palette) "
+                         "or per_frame (keep each frame's own colours)")
+    sh.add_argument("--palette-size", type=int)
+    sh.add_argument("--recursive", action="store_true")
+    sh.add_argument("--pid", default=None, help="project id used in sheet.json / .gpl names")
+    sh.set_defaults(func=cmd_sheet)
 
     sv = sub.add_parser("serve", help="local cockpit web server (M2)")
     sv.add_argument("--port", type=int, default=0)
