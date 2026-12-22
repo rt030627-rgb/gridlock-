@@ -2467,7 +2467,11 @@
       row.dataset.id = p.id;
       const cb = document.createElement("input");
       cb.type = "checkbox"; cb.checked = state.partsSelected.has(p.id);
-      cb.addEventListener("change", function () {
+      // NOTE: the row click handler must not rebuild the list here — it would
+      // replace this checkbox before its change event fires. Toggle in click
+      // and stop propagation so the row's select handler does not run.
+      cb.addEventListener("click", function (ev) {
+        ev.stopPropagation();
         if (cb.checked) state.partsSelected.add(p.id); else state.partsSelected.delete(p.id);
         if ($("parts-merge")) $("parts-merge").disabled = state.partsSelected.size < 2;
       });
@@ -2475,9 +2479,14 @@
       sw.className = "parts-swatch"; sw.style.background = p.dominant_color || partColor(p.id);
       const nm = document.createElement("span");
       nm.className = "parts-name"; nm.textContent = p.name; nm.title = p.name;
+      nm.addEventListener("click", function (ev) { ev.stopPropagation(); });
       nm.addEventListener("dblclick", function (ev) {
         ev.stopPropagation();
         nm.contentEditable = "true"; nm.focus();
+        try {
+          const r = document.createRange(); r.selectNodeContents(nm);
+          const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+        } catch (e) { /* selection is a convenience */ }
       });
       nm.addEventListener("blur", function () {
         nm.contentEditable = "false";
@@ -2496,9 +2505,16 @@
         invalidatePartsOverlay(); renderPartsList(); draw();
       });
       row.appendChild(cb); row.appendChild(sw); row.appendChild(nm); row.appendChild(px); row.appendChild(eye);
-      row.addEventListener("click", function () {
+      row.addEventListener("click", function (ev) {
+        if (ev.target && (ev.target.tagName === "INPUT" || ev.target.tagName === "BUTTON")) return;
         state.partsActive = p.id; state.partsNewTarget = false;
-        invalidatePartsOverlay(); renderPartsList(); draw();
+        Array.from(list.children).forEach(function (el) {
+          el.classList.toggle("active", el.dataset.id === String(p.id));
+        });
+        invalidatePartsOverlay();
+        const tgt = $("parts-target");
+        if (tgt) tgt.textContent = t("parts.targetFmt", { id: state.partsActive });
+        draw();
       });
       list.appendChild(row);
     });

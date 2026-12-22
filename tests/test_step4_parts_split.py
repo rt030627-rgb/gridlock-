@@ -585,3 +585,111 @@ def test_cli_smoke_parts_split(tmp_path):
     assert js["aseprite_roundtrip"] is True
     assert (out / "parts.aseprite").exists() and (out / "parts.zip").exists()
     assert js["opaque_px"] == int((idx > 0).sum())
+
+
+# --- 8) headless Chromium E2E (skipped when chromium/playwright missing) -----
+
+CHROME = Path.home() / ".cache/ms-playwright/chromium-1259/chrome-linux64/chrome"
+
+
+@pytest.mark.skipif(not CHROME.exists(), reason="no chromium")
+def test_e2e_parts_panel_checkbox_merge_rename_brush(tmp_path):
+    """The Studio panel end to end: propose → checkbox+merge → rename → brush → undo."""
+    pw = pytest.importorskip("playwright.sync_api")
+    import shutil
+    import socket
+    import threading
+    import time
+
+    import uvicorn
+    from PIL import Image
+    from gridlock.server.app import create_app
+    from gridlock.server.security import Security
+
+    idx, pal = dragon_grid()
+    rgba = np.zeros((idx.shape[0] * 4, idx.shape[1] * 4, 4), dtype=np.uint8)
+    for i, h in enumerate(pal, start=1):
+        m = idx == i
+        if not m.any():
+            continue
+        big = np.repeat(np.repeat(m, 4, axis=0), 4, axis=1)
+        rgba[big, :3] = tuple(int(h[k:k + 2], 16) for k in (1, 3, 5))
+        rgba[big, 3] = 255
+    src = tmp_path / "dragon.png"
+    Image.fromarray(rgba).save(src)
+
+    sec = Security(port=0)
+    app = create_app(tmp_path / "projects", sec, STATIC)
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+    sec.port = port
+    srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port,
+                                        log_level="warning", log_config=None))
+    threading.Thread(target=srv.run, daemon=True).start()
+    for _ in range(200):
+        if srv.started:
+            break
+        time.sleep(0.05)
+    try:
+        with pw.sync_playwright() as p:
+            br = p.chromium.launch(executable_path=str(CHROME),
+                                   args=["--use-gl=swiftshader", "--enable-unsafe-swiftshader", "--no-sandbox"])
+            pg = br.new_context(locale="ko-KR", viewport={"width": 1500, "height": 950}).new_page()
+            errs = []
+            pg.on("pageerror", lambda e: errs.append(str(e)))
+            pg.goto(f"http://127.0.0.1:{port}/#token={sec.boot_token}")
+            pg.wait_for_selector("#btn-open")
+            pg.set_input_files("#file-input", [str(src)])
+            pg.wait_for_function("window.__gl && window.__gl.result", timeout=120000)
+            time.sleep(0.6)
+            pg.click("#parts-propose")
+            pg.wait_for_function("window.__gl.parts && window.__gl.parts.exists", timeout=60000)
+            time.sleep(0.4)
+            k0 = pg.evaluate("window.__gl.parts.count")
+            assert k0 >= 2
+            assert pg.evaluate("document.querySelectorAll('#parts-list .parts-row').length") == k0
+
+            # checkbox selection enables Merge; merge reduces the count
+            pg.click("#parts-list .parts-row:nth-child(1) input[type=checkbox]")
+            pg.click("#parts-list .parts-row:nth-child(2) input[type=checkbox]")
+            assert pg.evaluate("window.__gl.partsSelected.size") == 2
+            assert not pg.is_disabled("#parts-merge")
+            pg.click("#parts-merge")
+            pg.wait_for_function(f"window.__gl.parts.count === {k0 - 1}", timeout=20000)
+            pg.click("#parts-undo")
+            pg.wait_for_function(f"window.__gl.parts.count === {k0}", timeout=20000)
+
+            # rename via double-click
+            pg.dblclick("#parts-list .parts-row:nth-child(1) .parts-name")
+            time.sleep(0.15)
+            pg.keyboard.press("Control+A")
+            pg.keyboard.type("머리")
+            pg.keyboard.press("Enter")
+            pg.wait_for_function("window.__gl.parts.names[0] === '머리'", timeout=20000)
+
+            # boundary brush reassigns opaque pixels; undo restores them
+            before = pg.evaluate("Array.from(window.__gl.partsPartMap).join('')")
+            pg.click("#parts-brush")
+            pos = pg.evaluate("""() => {
+              const s = window.__gl; const pm = s.partsPartMap; const g = s.result.grid;
+              let best = null;
+              for (let r = 0; r < s.rows; r++) for (let c = 0; c < s.cols; c++) {
+                if (pm[r * s.cols + c] === 2 && best === null) best = [r, c];
+              }
+              if (!best) return null;
+              const vp = document.getElementById('viewport').getBoundingClientRect();
+              return {x: vp.left + s.panX + (g.phase_x + (best[1] + 0.5) * g.pitch_x) * s.zoom,
+                      y: vp.top + s.panY + (g.phase_y + (best[0] + 0.5) * g.pitch_y) * s.zoom};
+            }""")
+            assert pos is not None
+            pg.mouse.move(pos["x"], pos["y"]); pg.mouse.down(); pg.mouse.up()
+            pg.wait_for_function("window.__gl.parts.can_undo === true", timeout=20000)
+            after = pg.evaluate("Array.from(window.__gl.partsPartMap).join('')")
+            assert after != before
+            pg.click("#parts-undo")
+            pg.wait_for_timeout(1200)
+            assert pg.evaluate("Array.from(window.__gl.partsPartMap).join('')") == before
+            assert errs == [], errs[:3]
+            br.close()
+    finally:
+        srv.should_exit = True
+        shutil.rmtree(tmp_path / "projects", ignore_errors=True)
