@@ -65,6 +65,8 @@ def main() -> int:
     ap.add_argument("--out", default=None, help="output directory (default: <image stem>_parts)")
     ap.add_argument("--max-parts", type=int, default=24)
     ap.add_argument("--min-part-px", type=int, default=16)
+    ap.add_argument("--target-parts", type=int, default=8,
+                    help="scale-adaptive watershed: how many pieces a large island is split into (2..16)")
     ap.add_argument("--split-min-island-px", type=int, default=400)
     ap.add_argument("--color-split-delta-e", type=float, default=0.16)
     ap.add_argument("--no-split-large", action="store_true")
@@ -93,7 +95,8 @@ def main() -> int:
         idx, pal_hex, max_parts=args.max_parts, min_part_px=args.min_part_px,
         split_large=not args.no_split_large,
         split_min_island_px=args.split_min_island_px,
-        color_split_delta_e=args.color_split_delta_e)
+        color_split_delta_e=args.color_split_delta_e,
+        target_parts=args.target_parts)
     t_prop = time.perf_counter() - t1
     pm = res["part_map"]
     parts_mod.check_partition(idx, pm)
@@ -104,6 +107,7 @@ def main() -> int:
         "image": str(src), "source": kind, "size": [int(idx.shape[1]), int(idx.shape[0])],
         "opaque_px": opaque, "part_count": len(parts),
         "largest_px": sizes[0], "smallest_px": sizes[-1],
+        "largest_ratio": round(sizes[0] / max(1, opaque), 3), "target_parts": args.target_parts,
         "proposal_ms": round(t_prop * 1000, 1), "load_ms": round(t_load * 1000, 1),
         "parts": [{"id": p["id"], "name": p["name"], "pixel_count": p["pixel_count"],
                    "bbox": p["bbox"], "dominant_color": p["dominant_color"],

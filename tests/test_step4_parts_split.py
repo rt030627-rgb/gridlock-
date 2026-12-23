@@ -69,6 +69,73 @@ def dragon_grid() -> tuple[np.ndarray, list[str]]:
     return idx, PAL
 
 
+
+def dragon_672_grid():
+    """672x378 single connected multi-limb dragon (~61k px, warm palette).
+
+    Reproduces the owner's real-machine failure shape: one big island whose
+    limbs join the torso through 12-16 px necks, so a 1-10 px erosion never
+    separated anything.  Region ids: 1 torso, 2 head+neck, 3 left wing,
+    4 right wing, 5..8 legs, 9 tail, 10 eye.
+    """
+    h, w = 378, 672
+    reg = np.zeros((h, w), dtype=np.int16)
+    yy, xx = np.mgrid[0:h, 0:w]
+
+    def ell(cx, cy, rx, ry, val):
+        reg[((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2 <= 1.0] = val
+
+    def rect(x0, x1, y0, y1, val):
+        reg[y0:y1, x0:x1] = val
+
+    ell(300, 238, 92, 58, 1)
+    rect(380, 424, 226, 240, 2)
+    ell(470, 232, 52, 40, 2)
+    rect(500, 556, 234, 260, 2)
+    rect(250, 264, 150, 196, 3)
+    ell(160, 132, 74, 56, 3)
+    rect(200, 256, 150, 172, 3)
+    rect(330, 344, 140, 186, 4)
+    ell(432, 104, 60, 46, 4)
+    rect(340, 396, 122, 148, 4)
+    rect(238, 250, 270, 310, 5); rect(224, 262, 304, 348, 5)
+    rect(294, 306, 270, 310, 6); rect(288, 324, 304, 348, 6)
+    rect(342, 354, 270, 310, 7); rect(336, 372, 304, 348, 7)
+    rect(374, 386, 268, 308, 8); rect(366, 398, 302, 332, 8)
+    for i in range(84):
+        t = i / 83.0
+        cx = 216 - t * 150
+        cy = 262 + 84 * np.sin(t * 1.25)
+        rr = 22 - 14 * t
+        reg[((xx - cx) ** 2 + (yy - cy) ** 2) <= rr * rr] = 9
+    ell(478, 224, 9, 7, 10)
+
+    opaque = reg > 0
+    seam = np.zeros_like(opaque)
+    for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        sh = np.zeros_like(reg)
+        ys0, ys1 = max(0, dy), min(h, h + dy); xs0, xs1 = max(0, dx), min(w, w + dx)
+        yd0, yd1 = max(0, -dy), min(h, h - dy); xd0, xd1 = max(0, -dx), min(w, w - dx)
+        sh[ys0:ys1, xs0:xs1] = reg[yd0:yd1, xd0:xd1]
+        seam |= opaque & (sh != reg) & (sh > 0)
+    seam2 = seam.copy()
+    for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        sh = np.zeros_like(seam)
+        ys0, ys1 = max(0, dy), min(h, h + dy); xs0, xs1 = max(0, dx), min(w, w + dx)
+        yd0, yd1 = max(0, -dy), min(h, h - dy); xd0, xd1 = max(0, -dx), min(w, w - dx)
+        sh[ys0:ys1, xs0:xs1] = seam[yd0:yd1, xd0:xd1]
+        seam2 |= sh & opaque
+
+    pal = ["#C8641E", "#E8A84E", "#8C3A1E", "#6E3A1C", "#B4501E",
+           "#1E120A", "#F2C14E", "#A04A16"]
+    idx = np.zeros((h, w), dtype=np.uint8)
+    col = {1: 1, 2: 2, 3: 3, 4: 4, 5: 1, 6: 1, 7: 1, 8: 1, 9: 5, 10: 7}
+    for k, v in col.items():
+        idx[reg == k] = v
+    idx[seam2] = 6
+    return idx, pal, reg
+
+
 def temple_grid() -> tuple[np.ndarray, list[str]]:
     """A 120x120 sky-temple-ish scene: platform, pillars, roof, clouds, sun."""
     h, w = 120, 120
@@ -110,7 +177,7 @@ def test_proposal_partition_integrity_and_bounds():
         for p in res["parts"]:
             assert p["pixel_count"] >= 16 or p["source"] == "specks"
             assert set(p) >= {"id", "name", "pixel_count", "bbox", "dominant_color", "source"}
-            assert p["source"] in ("island", "bottleneck", "region", "specks")
+            assert p["source"] in ("island", "bottleneck", "region", "specks", "watershed")
 
 
 def test_proposal_splits_dragon_into_several_parts_not_shards():
@@ -700,12 +767,13 @@ def test_static_ui_has_parts_panel():
         for needle in ('id="parts-propose"', 'id="parts-list"', 'id="parts-merge"',
                        'id="parts-brush"', 'id="parts-export-aseprite"', 'id="parts-export-zip"',
                        'data-i18n="parts.title"', 'id="parts-undo"', 'id="parts-redo"',
-                       'id="parts-select-all"', 'data-i18n="parts.selectAll"'):
+                       'id="parts-select-all"', 'data-i18n="parts.selectAll"',
+                       'id="parts-target-parts"', 'data-i18n="parts.targetParts"'):
             assert needle in html, (html_path, needle)
     js = (STATIC / "js" / "app.js").read_text(encoding="utf-8")
     for needle in ("partsPropose", "partsExport", "partsBrushDown", "partsEdit",
                    "partsPartMap", "partsOverlay", "partsSelectAll",
-                   "parts.selectNone"):
+                   "parts.selectNone", "parts-target-parts"):
         assert needle in js, needle
     # the overlay fill must stay translucent (owner: original colors must show)
     assert "0.34 : 0.20" in js and "0.55" not in js.split("buildPartsOverlay")[1][:1200]
@@ -874,3 +942,77 @@ def test_e2e_parts_panel_checkbox_merge_rename_brush(tmp_path):
     finally:
         srv.should_exit = True
         shutil.rmtree(tmp_path / "projects", ignore_errors=True)
+
+
+# --- 9) 672x378 multi-limb dragon (real-machine failure shape) -----------------
+
+def test_dragon_672_is_one_island_and_splits_into_many_parts():
+    from gridlock import parts as P
+    from gridlock.topology import label_components
+
+    idx, pal, reg = dragon_672_grid()
+    isl, n = label_components(idx > 0, conn8=True)
+    assert n == 1, "fixture must be one connected island like the owner's dragon"
+    assert int((idx > 0).sum()) > 55000
+
+    import time
+    t0 = time.perf_counter()
+    res = P.propose_parts(idx, pal)
+    ms = (time.perf_counter() - t0) * 1000
+    pm = res["part_map"]
+    P.check_partition(idx, pm)
+    parts = res["parts"]
+    k = len(parts)
+    opaque = int((idx > 0).sum())
+    sizes = sorted((p["pixel_count"] for p in parts), reverse=True)
+    # >= 5 meaningful parts, no single part swallowing the body
+    assert k >= 5, k
+    assert sizes[0] <= 0.60 * opaque, sizes[0] / opaque
+    # no micro-shard: everything below min_part_px was absorbed
+    assert all(p["pixel_count"] >= 16 for p in parts)
+    # the split came from the scale-adaptive watershed
+    assert any(p["source"] == "watershed" for p in parts)
+    # runtime budget: aim < 1-2 s on a desktop CPU; allow slack on shared CI
+    assert ms < 8000, ms
+    # union of layers reproduces the original grid pixel-for-pixel
+    acc = np.zeros_like(idx)
+    for layer in P.compose_parts(idx, pm):
+        acc = np.where(layer > 0, layer, acc)
+    assert np.array_equal(acc, idx)
+
+
+def test_dragon_672_split_respects_target_parts_control():
+    from gridlock import parts as P
+
+    idx, pal, _ = dragon_672_grid()
+    r_low = P.propose_parts(idx, pal, target_parts=2)
+    r_high = P.propose_parts(idx, pal, target_parts=14)
+    P.check_partition(idx, r_low["part_map"])
+    P.check_partition(idx, r_high["part_map"])
+    assert len(r_high["parts"]) > len(r_low["parts"])
+
+
+def test_dragon_672_aseprite_roundtrip_keeps_all_pixels():
+    from gridlock import parts as P
+    from gridlock.aseprite_io import build_aseprite, parse_aseprite, compose_from_aseprite
+
+    idx, pal, _ = dragon_672_grid()
+    res = P.propose_parts(idx, pal)
+    pm = res["part_map"]
+    names = [p["name"] for p in res["parts"]]
+    ase = build_aseprite(idx, pal, pm, names)
+    parsed = parse_aseprite(ase)
+    assert len(parsed["layers"]) == len(names)
+    assert np.array_equal(compose_from_aseprite(parsed), idx)
+
+
+def test_small_sprites_are_not_over_split():
+    from gridlock import parts as P
+
+    for idx, pal in (dragon_grid(), temple_grid()):
+        res = P.propose_parts(idx, pal)
+        P.check_partition(idx, res["part_map"])
+        k = len(res["parts"])
+        assert 2 <= k <= 14, k
+        sizes = sorted((p["pixel_count"] for p in res["parts"]), reverse=True)
+        assert sizes[0] <= 0.60 * int((idx > 0).sum()), (k, sizes[:3])

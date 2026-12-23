@@ -136,7 +136,7 @@ def propose(store, pid: str, fid: str, opts: dict[str, Any] | None = None) -> di
     idx, pal_hex, _ = _frame_grid(store, pid, fid)
     o = dict(parts_mod.PROPOSE_DEFAULTS)
     if opts:
-        for k in ("max_parts", "min_part_px", "split_min_island_px"):
+        for k in ("max_parts", "min_part_px", "split_min_island_px", "target_parts"):
             if opts.get(k) is not None:
                 o[k] = int(opts[k])
         if opts.get("conn8") is not None:
@@ -147,11 +147,13 @@ def propose(store, pid: str, fid: str, opts: dict[str, Any] | None = None) -> di
             o["color_split_delta_e"] = float(opts["color_split_delta_e"])
     o["max_parts"] = max(1, min(64, o["max_parts"]))
     o["min_part_px"] = max(1, min(4096, o["min_part_px"]))
+    o["target_parts"] = max(2, min(16, int(o.get("target_parts", 8))))
     res = parts_mod.propose_parts(
         idx, pal_hex, max_parts=o["max_parts"], min_part_px=o["min_part_px"],
         conn8=o["conn8"], split_large=o["split_large"],
         split_min_island_px=o["split_min_island_px"],
-        color_split_delta_e=o["color_split_delta_e"])
+        color_split_delta_e=o["color_split_delta_e"],
+        target_parts=o.get("target_parts", 8))
     pm = res["part_map"]
     names = [p["name"] for p in res["parts"]]
     sources = [p["source"] for p in res["parts"]]

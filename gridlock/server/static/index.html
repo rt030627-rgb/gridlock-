@@ -205,6 +205,9 @@
       <h2 data-i18n="parts.title">파츠 분할 (베타)</h2>
       <p class="hint" data-i18n="parts.hint">1× 스프라이트에서 파츠를 제안받고 경계를 고친 뒤 Aseprite용으로 내보내세요. 원본 스프라이트는 바뀌지 않습니다.</p>
       <div class="row parts-opts">
+        <label class="tb-field"><span data-i18n="parts.targetParts">목표 파츠 수</span>
+          <input id="parts-target-parts" type="number" min="2" max="16" value="8" class="mini-num">
+        </label>
         <label class="tb-field"><span data-i18n="parts.maxParts">최대 파츠</span>
           <input id="parts-max" type="number" min="1" max="64" value="24" class="mini-num">
         </label>

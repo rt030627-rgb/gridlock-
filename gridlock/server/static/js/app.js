@@ -2392,8 +2392,9 @@
   }
   async function partsPropose() {
     if (!state.pid || !state.result) return;
-    const maxEl = $("parts-max"), minEl = $("parts-min-px");
+    const maxEl = $("parts-max"), minEl = $("parts-min-px"), tgtEl = $("parts-target-parts");
     const body = {};
+    if (tgtEl && tgtEl.value) body.target_parts = Math.max(2, Math.min(16, parseInt(tgtEl.value, 10) || 8));
     if (maxEl && maxEl.value) body.max_parts = parseInt(maxEl.value, 10) || 24;
     if (minEl && minEl.value) body.min_part_px = parseInt(minEl.value, 10) || 16;
     try {

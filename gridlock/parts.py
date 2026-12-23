@@ -31,6 +31,16 @@ PROPOSE_DEFAULTS = {
     "split_large": True,
     "split_min_island_px": 400,
     "color_split_delta_e": 0.16,
+    # v2.0 Step 4 (scale-adaptive): how many pieces a large island is split
+    # into by the distance-transform watershed.  2..16, default 8.
+    "target_parts": 8,
+    # watershed works on a downsampled copy whose long side is at most this
+    "watershed_max_side": 400,
+    # a colour seam (OKLab distance between neighbouring palette entries) this
+    # large becomes a barrier the flood crosses only after open pixels
+    "seam_delta_e": 0.10,
+    # min part area as a fraction of the island area (scale-adaptive floor)
+    "min_part_frac": 0.008,
 }
 
 
@@ -144,6 +154,224 @@ def _is_balanced(lab: np.ndarray, region: np.ndarray, max_dominant: float = 0.92
     return sizes[0] <= max_dominant * area and sizes[1] >= max(16, 0.05 * area)
 
 
+
+# --- scale-adaptive watershed engine (v2.0 Step 4 upgrade) --------------------
+#
+# The original proposal only eroded an island 1..10 px.  On a 672x378 sprite
+# with 70k opaque pixels every limb joint is 10-35 px wide, so a 1-2 px
+# erosion never separated anything and the whole silhouette stayed one part.
+# The engine below is scale-adaptive: it measures the island's own thickness
+# with a distance transform, picks core lobes where the body is thick, and
+# grows them back with a priority flood weighted by that thickness so the
+# boundary lands on the neck (the ridge between two cores) instead of an
+# arbitrary straight cut.  Colour seams (dark outlines) are crossed last.
+
+def _watershed_shift(a: np.ndarray, dy: int, dx: int, fill=0) -> np.ndarray:
+    out = np.full_like(a, fill)
+    h, w = a.shape[:2]
+    ys0, ys1 = max(0, dy), min(h, h + dy)
+    xs0, xs1 = max(0, dx), min(w, w + dx)
+    yd0, yd1 = max(0, -dy), min(h, h - dy)
+    xd0, xd1 = max(0, -dx), min(w, w - dx)
+    if ys1 > ys0 and xs1 > xs0:
+        out[ys0:ys1, xs0:xs1] = a[yd0:yd1, xd0:xd1]
+    return out
+
+
+def _downsample_mask(mask: np.ndarray, f: int) -> np.ndarray:
+    if f <= 1:
+        return mask
+    h, w = mask.shape
+    hs, ws = (h + f - 1) // f, (w + f - 1) // f
+    pad = np.zeros((hs * f, ws * f), dtype=bool)
+    pad[:h, :w] = mask
+    return pad.reshape(hs, f, ws, f).any(axis=(1, 3))
+
+
+def _upsample_labels(a: np.ndarray, f: int, shape: tuple[int, int]) -> np.ndarray:
+    if f <= 1:
+        return a
+    h, w = shape
+    return np.repeat(np.repeat(a, f, axis=0), f, axis=1)[:h, :w]
+
+
+def _edt_chamfer(mask: np.ndarray) -> np.ndarray:
+    """Distance to the nearest background pixel (chamfer 1 / sqrt(2)), pure numpy."""
+    inf = 1e6
+    d = np.where(mask, inf, 0.0).astype(np.float32)
+    nb = mask & ~(_watershed_shift(mask, 1, 0, False) & _watershed_shift(mask, -1, 0, False)
+                  & _watershed_shift(mask, 0, 1, False) & _watershed_shift(mask, 0, -1, False))
+    d[nb] = 1.0
+    steps = ((1, 0, 1.0), (-1, 0, 1.0), (0, 1, 1.0), (0, -1, 1.0),
+             (1, 1, 1.4142), (1, -1, 1.4142), (-1, 1, 1.4142), (-1, -1, 1.4142))
+    for _ in range(10000):
+        m = d.copy()
+        for dy, dx, c in steps:
+            m = np.minimum(m, _watershed_shift(d, dy, dx, inf) + c)
+        nxt = np.where(mask, np.minimum(d, m), 0.0)
+        if np.array_equal(nxt, d):
+            break
+        d = nxt
+    return d
+
+
+def _seam_barrier(idx: np.ndarray, palette_hex: Sequence[str], delta_e: float) -> np.ndarray:
+    """Pixels on a strong colour seam (an internal outline): crossed last."""
+    if delta_e <= 0:
+        return np.zeros(idx.shape, dtype=bool)
+    vals = [int(v) for v in np.unique(idx[idx > 0])]
+    if not vals:
+        return np.zeros(idx.shape, dtype=bool)
+    lab = np.zeros((256, 3), dtype=np.float64)
+    for v in vals:
+        hx = palette_hex[v - 1] if v - 1 < len(palette_hex) else "#000000"
+        lab[v] = srgb8_to_oklab(_hex_to_rgb(hx))
+    L = lab[idx]
+    bar = np.zeros(idx.shape, dtype=bool)
+    h, w = idx.shape
+    for dy, dx in ((1, 0), (0, 1)):
+        nb_idx = np.zeros_like(idx)
+        nb_L = np.zeros_like(L)
+        nb_idx[:h - dy, :w - dx] = idx[dy:, dx:]
+        nb_L[:h - dy, :w - dx] = L[dy:, dx:]
+        d = np.sqrt(((L - nb_L) ** 2).sum(axis=2))
+        bar |= (idx != nb_idx) & (idx > 0) & (nb_idx > 0) & (d > delta_e)
+    return bar
+
+
+def _nms_peaks(D: np.ndarray, mask: np.ndarray, sep: float, kmax: int) -> list[tuple[int, int]]:
+    """Greedy non-maximum suppression of distance-transform peaks."""
+    ys, xs = np.nonzero(mask)
+    order = np.argsort(-D[ys, xs])
+    out: list[tuple[int, int]] = []
+    sep2 = sep * sep
+    for i in order:
+        y, x = int(ys[i]), int(xs[i])
+        if all((y - a) ** 2 + (x - b) ** 2 >= sep2 for a, b in out):
+            out.append((y, x))
+            if len(out) >= kmax:
+                break
+    return out
+
+
+def _flood_labels(mask: np.ndarray, D: np.ndarray, seeds: np.ndarray,
+                  barrier: np.ndarray | None = None) -> np.ndarray:
+    """Priority flood: fill from high D (thick core) down, ridges last."""
+    lv = np.round(D).astype(np.int32)
+
+    def run(lab: np.ndarray, free: np.ndarray) -> np.ndarray:
+        for t in np.unique(lv[free])[::-1]:
+            ring = free & (lab == 0) & (lv == t)
+            if not ring.any():
+                continue
+            for _ in range(4096):
+                cand = np.zeros_like(lab)
+                for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    cand = np.maximum(cand, _watershed_shift(lab, dy, dx, 0))
+                nxt = np.where(ring & (lab == 0) & (cand > 0), cand, lab)
+                if np.array_equal(nxt, lab):
+                    break
+                lab = nxt
+        return lab
+
+    lab = seeds.astype(np.int32).copy()
+    if barrier is not None and barrier.any():
+        lab = run(lab, mask & ~barrier)
+    lab = run(lab, mask)
+    return lab
+
+
+def _grow_any(lab: np.ndarray, free: np.ndarray) -> np.ndarray:
+    for _ in range(4096):
+        unk = free & (lab == 0)
+        if not unk.any():
+            return lab
+        cand = np.zeros_like(lab)
+        for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            cand = np.maximum(cand, _watershed_shift(lab, dy, dx, 0))
+        nxt = np.where(unk & (cand > 0), cand, lab)
+        if np.array_equal(nxt, lab):
+            return lab
+        lab = nxt
+    return lab
+
+
+def _merge_small(lab: np.ndarray, mask: np.ndarray, min_area: int) -> np.ndarray:
+    """Absorb pieces below ``min_area`` into their largest neighbour."""
+    lab = lab.copy()
+    for _ in range(64):
+        ids = [int(i) for i in np.unique(lab[mask]) if i > 0]
+        if len(ids) < 2:
+            break
+        sizes = {i: int((lab == i).sum()) for i in ids}
+        small = [i for i in ids if sizes[i] < min_area]
+        if not small or len(small) == len(ids):
+            break
+        for s in small:
+            m = lab == s
+            nb = np.zeros_like(lab)
+            for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nb = np.maximum(nb, _watershed_shift(lab, dy, dx, 0))
+            vals = nb[m]
+            vals = vals[(vals > 0) & (vals != s)]
+            if vals.size:
+                cand = [int(v) for v in np.unique(vals)]
+                lab[m] = max(cand, key=lambda v: sizes.get(v, 0))
+    return lab
+
+
+def _relabel(lab: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    ids = [int(i) for i in np.unique(lab[mask]) if i > 0]
+    lut = np.zeros(int(lab.max()) + 1, dtype=np.int32)
+    for k, i in enumerate(ids, start=1):
+        lut[i] = k
+    return lut[lab]
+
+
+def _watershed_split(island: np.ndarray, idx: np.ndarray, palette_hex: Sequence[str],
+                     opts: dict[str, Any], budget: int) -> np.ndarray | None:
+    """Scale-adaptive split: distance-transform peaks + priority flood.
+
+    Returns a label map (0..k, k>=2) over ``island`` or ``None``.
+    """
+    area = int(island.sum())
+    if budget < 2 or area < 8:
+        return None
+    h, w = island.shape
+    max_side = int(opts.get("watershed_max_side", 400))
+    f = max(1, int(np.ceil(max(h, w) / max_side))) if max(h, w) > max_side else 1
+    sm = _downsample_mask(island, f)
+    D = _edt_chamfer(sm) * f
+    mx = float(D.max()) if D.size else 0.0
+    if mx < 3.0:
+        return None
+    # scale-adaptive minimum piece area: fraction of the island, at least min_part_px
+    min_area = max(int(opts["min_part_px"]), int(area * float(opts.get("min_part_frac", 0.008))))
+    target = min(int(budget), max(2, int(opts.get("target_parts", 8))))
+    # peaks separated by ~0.45 of the island's half-thickness
+    sep = max(3.0, mx * 0.45)
+    seeds_xy = _nms_peaks(D, sm, sep, max(2, target))
+    if len(seeds_xy) < 2:
+        # fall back to a smaller separation so we still find a neck
+        seeds_xy = _nms_peaks(D, sm, max(2.0, mx * 0.25), max(2, target))
+    if len(seeds_xy) < 2:
+        return None
+    seeds = np.zeros(D.shape, dtype=np.int32)
+    for k, (y, x) in enumerate(seeds_xy, start=1):
+        seeds[y, x] = k
+    bar = _seam_barrier(idx, palette_hex, float(opts.get("seam_delta_e", 0.10)))
+    bar_sm = _downsample_mask(bar, f) if f > 1 else bar
+    lab = _flood_labels(sm, D, seeds, barrier=bar_sm)
+    full = _upsample_labels(lab, f, (h, w))
+    full = np.where(island, full, 0).astype(np.int32)
+    full = _grow_any(full, island)
+    full = _merge_small(full, island, min_area)
+    full = _relabel(full, island)
+    if int(full.max()) < 2:
+        return None
+    return full
+
+
 def _split_island(island: np.ndarray, idx: np.ndarray, palette_hex: Sequence[str],
                   opts: dict[str, Any], budget: int) -> tuple[np.ndarray, str]:
     """Try to split one connected island into at most ``budget`` pieces.
@@ -186,6 +414,15 @@ def _split_island(island: np.ndarray, idx: np.ndarray, palette_hex: Sequence[str
         return res
 
     candidates: list[tuple[np.ndarray, str]] = []
+
+    # 0) scale-adaptive distance-transform watershed (v2.0 Step 4 upgrade):
+    #    works on 64x64 sprites and 672x378 dragons alike because every
+    #    threshold is derived from the island's own thickness.
+    ws = _watershed_split(island, idx, palette_hex, opts, budget)
+    if ws is not None and _is_balanced(ws, island):
+        capped = _cap(ws, budget)
+        if capped is not None:
+            return capped, "watershed"
 
     # 1) bottleneck separation
     max_r = int(opts.get("bottleneck_max_radius", 10))
@@ -271,7 +508,11 @@ def propose_parts(idx: np.ndarray, palette_hex: Sequence[str], *,
                   split_large: bool = True,
                   split_min_island_px: int = PROPOSE_DEFAULTS["split_min_island_px"],
                   color_split_delta_e: float = PROPOSE_DEFAULTS["color_split_delta_e"],
-                  bottleneck_max_radius: int = 10) -> dict[str, Any]:
+                  bottleneck_max_radius: int = 10,
+                  target_parts: int = PROPOSE_DEFAULTS["target_parts"],
+                  watershed_max_side: int = PROPOSE_DEFAULTS["watershed_max_side"],
+                  seam_delta_e: float = PROPOSE_DEFAULTS["seam_delta_e"],
+                  min_part_frac: float = PROPOSE_DEFAULTS["min_part_frac"]) -> dict[str, Any]:
     """Propose a part partition for an indexed grid.
 
     Returns ``{"part_map": int32 (H,W), "parts": [...metadata...]}``.
@@ -287,6 +528,10 @@ def propose_parts(idx: np.ndarray, palette_hex: Sequence[str], *,
         "split_min_island_px": int(split_min_island_px),
         "color_split_delta_e": float(color_split_delta_e),
         "bottleneck_max_radius": int(bottleneck_max_radius),
+        "target_parts": int(max(2, min(16, int(target_parts)))),
+        "watershed_max_side": int(max(64, int(watershed_max_side))),
+        "seam_delta_e": float(seam_delta_e),
+        "min_part_frac": float(min_part_frac),
     }
     opaque = idx > 0
     part_map = np.zeros((h, w), dtype=np.int32)
