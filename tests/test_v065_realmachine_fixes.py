@@ -280,12 +280,14 @@ def test_parts_cleanup_fragments_absorbs_stray_pixel():
     _, n1 = label_components(out == 1, conn8=True)
     assert n1 == 1
     assert out[5, 6] == 2  # absorbed into the neighbour it touches
-    # a fragment with no neighbour at all is cleared (grow re-fills it later)
+    # a fragment that touches no other part takes the nearest part instead of
+    # staying an empty hole (partition integrity: every opaque pixel has a part)
     lab2 = np.zeros((12, 12), dtype=np.int32)
     lab2[2:6, 2:6] = 1
     lab2[9, 9] = 1
     out2 = P._cleanup_fragments(lab2, lab2 > 0, 4)
-    assert out2[9, 9] == 0
+    assert out2[9, 9] == 1
+    assert (out2[lab2 > 0] > 0).all()
 
 
 def test_parts_672_dragon_metrics_unchanged_or_better():
@@ -330,3 +332,101 @@ def test_parts_overlay_focus_set_logic_in_js():
     assert "state.partsSelected && state.partsSelected.size" in seg
     assert "state.partsHover" in seg
     assert "return null" in seg
+
+
+# --- 4) fragment cleanup for every split strategy + phantom specks part -------
+
+def test_cap_parts_runs_fragment_cleanup_for_all_strategies():
+    """_cap_parts (shared by watershed, bottleneck, colour-family) cleans fragments."""
+    from gridlock import parts as P
+    from gridlock.topology import label_components
+
+    src = Path(P.__file__).read_text(encoding="utf-8")
+    # every strategy funnels through the shared helper, which cleans fragments
+    assert "return _cap_parts(lab, island, min_px, k)" in src
+    cap_src = src.split("def _cap_parts")[1].split("\ndef ")[0]
+    assert "_cleanup_fragments" in cap_src
+    assert "_absorb_small" in cap_src
+
+    lab = np.zeros((30, 30), dtype=np.int32)
+    lab[5:25, 5:15] = 1
+    lab[5:25, 15:25] = 2
+    lab[25, 20] = 1          # stray 1-px fragment of part 1, touching only part 2
+    out = P._cap_parts(lab, lab > 0, 4, 4)
+    assert out is not None
+    for pid in range(1, int(out.max()) + 1):
+        _, n = label_components(out == pid, conn8=True)
+        assert n == 1, (pid, n)
+    assert (out[lab > 0] > 0).all()
+
+
+def test_bottleneck_and_region_paths_clean_fragments(monkeypatch):
+    """Bottleneck split (thin bridge) goes through _cleanup_fragments too."""
+    from gridlock import parts as P
+    from gridlock.topology import label_components
+
+    pal = ["#C8321E", "#1E50C8", "#F2C14E", "#3A7D44"]
+    idx = np.zeros((60, 90), dtype=np.uint8)
+    idx[10:50, 10:14] = 1
+    idx[10:50, 70:74] = 1
+    idx[29:31, 14:70] = 1          # 2-px bridge -> distance transform max 2
+    calls = {"n": 0}
+    orig = P._cleanup_fragments
+
+    def counting(lab, mask, min_area):
+        calls["n"] += 1
+        return orig(lab, mask, min_area)
+
+    monkeypatch.setattr(P, "_cleanup_fragments", counting)
+    res = P.propose_parts(idx, pal, split_min_island_px=50)
+    assert any(p["source"] == "bottleneck" for p in res["parts"]), res["sources"]
+    assert calls["n"] >= 1
+    for p in res["parts"]:
+        _, n = label_components(res["part_map"] == p["id"], conn8=True)
+        assert n == 1, (p["id"], n)
+    P.check_partition(idx, res["part_map"])
+
+
+def test_specks_aggregate_below_min_absorbed_into_neighbours():
+    """A specks bundle smaller than the floor is no longer listed as a part."""
+    from gridlock import parts as P
+    from tests.test_step4_parts_split import dragon_672_grid
+
+    idx, pal, _ = dragon_672_grid()
+    idx = idx.copy()
+    idx[2:4, 2:4] = 1
+    idx[2:5, 10:13] = 1
+    idx[-5:-3, -5:-3] = 1          # 17 px total, well under 0.8 % of ~61k px
+    res = P.propose_parts(idx, pal, max_parts=24, min_part_px=16, target_parts=8)
+    assert all(p["source"] != "specks" for p in res["parts"]), res["sources"]
+    assert all(p["pixel_count"] >= 16 for p in res["parts"])
+    P.check_partition(idx, res["part_map"])
+    assert np.array_equal(res["part_map"] > 0, idx > 0)
+    # the absorbed speck pixels belong to a real part
+    assert (res["part_map"][idx > 0] > 0).all()
+
+
+def test_large_specks_bundle_is_still_kept():
+    """When the bundle is big enough for the floor it stays a specks part."""
+    from gridlock import parts as P
+    from tests.test_step4_parts_split import dragon_grid
+
+    idx, pal = dragon_grid()
+    res = P.propose_parts(idx, pal)
+    specks = [p for p in res["parts"] if p["source"] == "specks"]
+    assert len(specks) == 1, res["sources"]
+    assert specks[0]["pixel_count"] >= 16
+
+
+def test_absorb_orphans_unit():
+    from gridlock import parts as P
+    from gridlock.topology import label_components
+
+    lab = np.zeros((20, 20), dtype=np.int32)
+    lab[2:10, 2:10] = 1
+    lab[14, 18] = 2               # orphan bundle (detached speck)
+    out = P._absorb_orphans(lab, lab > 0, [2])
+    assert int(out.max()) == 1
+    assert (out[lab > 0] > 0).all()
+    assert out[14, 18] == 1
+    assert (out[lab == 0] == 0).all()

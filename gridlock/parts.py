@@ -486,7 +486,71 @@ def _cleanup_fragments(lab: np.ndarray, mask: np.ndarray, min_area: int) -> np.n
                 out[frag] = int(np.argmax(cnt))
             else:
                 out[frag] = 0
+    # a fragment that touched nothing is filled from the nearest part instead
+    # of staying an empty hole (which would break the partition invariant)
+    if (out[mask] == 0).any() and (out > 0).any():
+        out = _grow_any(out, np.ones(out.shape, dtype=bool))
+        out = np.where(mask, out, 0).astype(np.int32)
+        left = mask & (out == 0)
+        if left.any():
+            # still isolated from every label: take the most common label
+            ids = out[out > 0]
+            out[left] = int(np.bincount(ids).argmax())
     return out
+
+
+def _cap_parts(lab: np.ndarray, island: np.ndarray, min_px: int,
+               k: int) -> np.ndarray | None:
+    """v0.6.5: keep the k largest pieces (>= min_px), absorb the rest.
+
+    Every strategy (watershed, bottleneck, colour family) funnels through here,
+    so the single-piece-per-part cleanup runs for all of them: a stray 1-px
+    fragment of a part is moved to the neighbour it touches (a 'phantom shard').
+    """
+    h, w = island.shape
+    ids = [int(i) for i in np.unique(lab[island]) if i > 0]
+    sizes = sorted(((int((lab == i).sum()), i) for i in ids), reverse=True)
+    big = [i for c, i in sizes if c >= min_px]
+    if len(big) < 2:
+        return None
+    keep = set(big[:k])
+    # drop the kept ids from the map, then re-add them so absorb can grow them
+    out = np.where(np.isin(lab, list(keep)), lab, 0)
+    out = _fill_remaining(out, island)
+    out = _absorb_small(out, island, min_px)
+    out = _cleanup_fragments(out, island, min_px)
+    if (out[island] == 0).any():
+        out = _grow_any(out, np.ones(out.shape, dtype=bool))
+    ids2 = [int(i) for i in np.unique(out[island]) if i > 0]
+    if len(ids2) < 2:
+        return None
+    _, inv = np.unique(out[island], return_inverse=True)
+    res = np.zeros((h, w), dtype=np.int32)
+    res[island] = inv + 1
+    return res
+
+
+def _absorb_orphans(lab: np.ndarray, mask: np.ndarray,
+                    orphan_ids: Sequence[int]) -> np.ndarray:
+    """v0.6.5: give detached fragments of an aggregate part to the nearest part.
+
+    A 'specks'/'misc' aggregate is a bundle of islands that touch nothing; when
+    its total is below the scale-adaptive minimum it is not a real part, so its
+    pixels join the nearest labelled part instead of being listed as a phantom.
+    """
+    ids = [int(i) for i in orphan_ids if int(i) > 0]
+    if not ids:
+        return lab
+    orphan = np.isin(lab, ids) & mask
+    if not orphan.any():
+        return lab
+    base = np.where(orphan, 0, lab).astype(np.int32)
+    if not (base > 0).any():
+        return lab
+    # grow through the whole canvas (nearest labelled part by 4-neighbour
+    # distance) but keep the result on opaque pixels only
+    grown = _grow_any(base, np.ones(lab.shape, dtype=bool))
+    return np.where(mask, grown, 0).astype(np.int32)
 
 
 def _watershed_split(island: np.ndarray, idx: np.ndarray, palette_hex: Sequence[str],
@@ -771,23 +835,7 @@ def _split_island(island: np.ndarray, idx: np.ndarray, palette_hex: Sequence[str
 
     def _cap(lab: np.ndarray, k: int) -> np.ndarray | None:
         """Keep the k largest pieces (>= min_px) and absorb the rest."""
-        ids = [int(i) for i in np.unique(lab[island]) if i > 0]
-        sizes = sorted(((int((lab == i).sum()), i) for i in ids), reverse=True)
-        big = [i for c, i in sizes if c >= min_px]
-        if len(big) < 2:
-            return None
-        keep = set(big[:k])
-        # drop the kept ids from the map, then re-add them so absorb can grow them
-        out = np.where(np.isin(lab, list(keep)), lab, 0)
-        out = _fill_remaining(out, island)
-        out = _absorb_small(out, island, min_px)
-        ids2 = [int(i) for i in np.unique(out[island]) if i > 0]
-        if len(ids2) < 2:
-            return None
-        _, inv = np.unique(out[island], return_inverse=True)
-        res = np.zeros((h, w), dtype=np.int32)
-        res[island] = inv + 1
-        return res
+        return _cap_parts(lab, island, min_px, k)
 
     candidates: list[tuple[np.ndarray, str]] = []
 
@@ -955,17 +1003,37 @@ def propose_parts(idx: np.ndarray, palette_hex: Sequence[str], *,
         sources.extend([src] * m)
         nxt += m
 
+    agg_ids: list[int] = []
     if misc:
         nxt += 1
         msk = np.isin(islands, misc)
         part_map[msk] = nxt
         sources.append("island")
+        agg_ids.append(nxt)
 
     if tiny:
         nxt += 1
         msk = np.isin(islands, tiny)
         part_map[msk] = nxt
         sources.append("specks")
+        agg_ids.append(nxt)
+
+    # v0.6.5: a specks/misc bundle is a pile of detached fragments, not a real
+    # part.  When its total is below the scale-adaptive minimum it is a phantom
+    # entry: give its pixels to the nearest real part and drop it from the list.
+    has_real = any(i not in agg_ids for i in range(1, nxt + 1))
+    if agg_ids and has_real:
+        agg_floor = max(opts["min_part_px"], int(int(opaque.sum()) * opts["min_part_frac"]))
+        absorb = [a for a in agg_ids if int((part_map == a).sum()) < agg_floor]
+        if absorb:
+            part_map = _absorb_orphans(part_map, part_map > 0, absorb)
+            old_ids = [i for i in range(1, nxt + 1) if (part_map == i).any()]
+            lut = np.zeros(nxt + 1, dtype=np.int32)
+            for new_id, old in enumerate(old_ids, start=1):
+                lut[old] = new_id
+            part_map = lut[part_map]
+            sources = [sources[old - 1] for old in old_ids]
+            nxt = len(old_ids)
 
     names = [f"Part {i}" for i in range(1, nxt + 1)]
     meta = part_metadata(idx, part_map, palette_hex, names, sources)
