@@ -302,9 +302,11 @@ class WebBridge:
             atlas_mode = q.get("atlas_palette_mode", "shared")
             if atlas_mode not in sheet_mod.ATLAS_PALETTE_MODES:
                 raise _err(400, "E_BAD_ATLAS_PALETTE_MODE")
+            lock_grid = q.get("lock_grid") in ("1", "true", "yes")
             try:
                 data, fname = sheet_mod.sheet_export_bytes(self.store, pid, int(scale_raw),
-                                                           atlas_palette_mode=atlas_mode)
+                                                           atlas_palette_mode=atlas_mode,
+                                                           lock_grid=lock_grid)
             except ValueError as e:
                 raise _err(400, str(e)[:60])
             return self._file(data, "application/zip", fname, rev)

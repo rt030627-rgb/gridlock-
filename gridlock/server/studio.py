@@ -352,6 +352,7 @@ def result_payload(res: StageAResult, *, revision: int, image: dict[str, Any] | 
         "idx0_ratio": round(idx0, 4),
         "topology_fixes": len(rep.topology_fixes or []),
         "timings_ms": dict(rep.timings_ms),
+        "mixel_warning": dict(rep.mixel_warning) if rep.mixel_warning else {"warn": False, "mixed_cells": 0, "fg_cells": 0, "ratio": 0.0},
         "png_b64": _b64(png),
         "idx_b64": _b64(idx.tobytes()),
         "params": params,

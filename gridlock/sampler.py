@@ -556,3 +556,127 @@ def _minority_pass(
             ok[r, c] = mino
             adopted += 1
     return adopted
+
+
+# --- v0.6.5: mixed-pixel-size (mixel) diagnostic ------------------------------
+# Purely diagnostic: never changes a single output pixel (golden stays 0 diff).
+# A "mixel" cell is a foreground cell that two distinct colours split roughly
+# half-and-half — the signature of a sprite whose pixels come in two sizes (or
+# of a grid that is slightly off).  We count those cells with the same weighted
+# 2-means the minority pass uses, then report mixed_cells / fg_cells / ratio.
+
+MIXEL_RATIO_MIN = 0.30      # minority share must be >= 30 % of the cell
+MIXEL_DELTA_E = 0.08        # the two colours must actually differ (OKLab)
+MIXEL_VAR_GATE = 0.004      # same variance gate as the minority pass
+MIXEL_WARN_RATIO = 0.05     # warn when >= 5 % of foreground cells are mixed
+MIXEL_WARN_CELLS = 8        # ... and at least 8 such cells exist
+_MIXEL_MAX_CELLS = 40000    # deterministic subsample cap for huge photos
+
+
+def _mixel_scan(rgba: np.ndarray, fg: np.ndarray,
+                x0c: np.ndarray, x1c: np.ndarray, y0c: np.ndarray, y1c: np.ndarray,
+                opaque: np.ndarray, var: np.ndarray,
+                ratio_min: float = MIXEL_RATIO_MIN,
+                delta_e: float = MIXEL_DELTA_E,
+                max_cells: int = _MIXEL_MAX_CELLS) -> dict:
+    """Count foreground cells whose two dominant colours split the cell."""
+    fg_cells = int(opaque.sum())
+    cand = opaque & (var > MIXEL_VAR_GATE)
+    rr, cc = np.nonzero(cand)
+    total_cand = int(len(rr))
+    if total_cand == 0:
+        return {"mixed_cells": 0, "fg_cells": fg_cells, "ratio": 0.0, "sampled": False}
+    scale = 1.0
+    if total_cand > max_cells:
+        stride = int(np.ceil(total_cand / float(max_cells)))
+        rr, cc = rr[::stride], cc[::stride]
+        scale = float(total_cand) / float(len(rr))
+    hs = (y1c[rr] - y0c[rr]).astype(np.int64)
+    ws = (x1c[cc] - x0c[cc]).astype(np.int64)
+    key = hs * np.int64(100000) + ws
+    mixed = 0
+    for k in np.unique(key):
+        sel = np.flatnonzero(key == k)
+        hh = int(hs[sel[0]]); ww_ = int(ws[sel[0]])
+        if hh <= 0 or ww_ <= 0:
+            continue
+        n = hh * ww_
+        if n < 4:
+            continue
+        r_sel = rr[sel]; c_sel = cc[sel]
+        if n > 64:
+            # large patch: scalar 2-means per cell (rare)
+            for i in sel:
+                ll = rgb8_to_oklab_arr(rgba[int(y0c[rr[i]]):int(y1c[rr[i]]),
+                                            int(x0c[cc[i]]):int(x1c[cc[i]]), :3]).reshape(-1, 3)
+                wwv = (rgba[int(y0c[rr[i]]):int(y1c[rr[i]]),
+                            int(x0c[cc[i]]):int(x1c[cc[i]]), 3].astype(np.float64) / 255.0
+                       * fg[int(y0c[rr[i]]):int(y1c[rr[i]]),
+                            int(x0c[cc[i]]):int(x1c[cc[i]])].astype(np.float64)).reshape(-1)
+                res = _two_means(ll, wwv)
+                if res is None:
+                    continue
+                dom, mino, ratio = res
+                if ratio >= ratio_min and float(np.sqrt(((mino - dom) ** 2).sum())) >= delta_e:
+                    mixed += 1
+            continue
+        ys = y0c[r_sel][:, None] + np.arange(hh)[None, :]
+        xs = x0c[c_sel][:, None] + np.arange(ww_)[None, :]
+        Y = np.broadcast_to(ys[:, :, None], (len(sel), hh, ww_))
+        X = np.broadcast_to(xs[:, None, :], (len(sel), hh, ww_))
+        ll = rgb8_to_oklab_arr(rgba[Y, X, :3]).reshape(len(sel), n, 3)
+        wwv = (rgba[Y, X, 3].astype(np.float64) / 255.0
+               * fg[Y, X].astype(np.float64)).reshape(len(sel), n)
+        tot = wwv.sum(axis=1)
+        valid = tot > 0
+        B = len(sel)
+        mu = (ll * wwv[:, :, None]).sum(axis=1) / np.where(valid, tot, 1.0)[:, None]
+        d2 = ((ll - mu[:, None, :]) ** 2).sum(axis=2)
+        far = np.argmax(d2, axis=1)
+        c = np.stack([mu, ll[np.arange(B), far]], axis=1)
+        labl = np.zeros((B, n), dtype=np.int64)
+        active = valid.copy()
+        for it in range(12):
+            dd = ((ll[:, :, None, :] - c[:, None, :, :]) ** 2).sum(axis=-1)
+            new_lab = np.argmin(dd, axis=-1)
+            conv = np.all(new_lab == labl, axis=1) & (it > 0)
+            upd = active & ~conv
+            lab_new = np.where(upd[:, None], new_lab, labl)
+            for kk in range(2):
+                m = (lab_new == kk)
+                wsum = (wwv * m).sum(axis=1)
+                good = upd & m.any(axis=1) & (wsum > 0)
+                num = (ll * (wwv * m)[:, :, None]).sum(axis=1)
+                c[:, kk] = np.where(good[:, None],
+                                    num / np.where(good, wsum, 1.0)[:, None], c[:, kk])
+            labl = lab_new
+            active = active & ~conv
+        w0 = (wwv * (labl == 0)).sum(axis=1)
+        w1 = (wwv * (labl == 1)).sum(axis=1)
+        dom = np.where((w0 >= w1)[:, None], c[:, 0], c[:, 1])
+        mino = np.where((w0 >= w1)[:, None], c[:, 1], c[:, 0])
+        denom = np.maximum(1e-12, w0 + w1)
+        ratio = np.where(w0 >= w1, w1 / denom, w0 / denom)
+        de = np.sqrt(((mino - dom) ** 2).sum(axis=1))
+        mixed += int(np.sum(valid & (ratio >= ratio_min) & (de >= delta_e)))
+    if scale != 1.0:
+        mixed = int(round(mixed * scale))
+    return {"mixed_cells": int(mixed), "fg_cells": fg_cells,
+            "ratio": float(mixed) / float(max(1, fg_cells)), "sampled": bool(scale != 1.0)}
+
+
+def mixel_warning(rgba: np.ndarray, fg: np.ndarray,
+                  edges_x: list[int], edges_y: list[int],
+                  opaque: np.ndarray, var: np.ndarray | None) -> dict:
+    """v0.6.5: the ``mixel_warning`` payload for one Stage A result."""
+    if var is None or opaque.size == 0:
+        return {"warn": False, "mixed_cells": 0, "fg_cells": int(opaque.sum()), "ratio": 0.0}
+    H, W = rgba.shape[:2]
+    ex = np.asarray(edges_x, dtype=np.int64)
+    ey = np.asarray(edges_y, dtype=np.int64)
+    x0c = np.clip(ex[:-1], 0, W); x1c = np.clip(ex[1:], 0, W)
+    y0c = np.clip(ey[:-1], 0, H); y1c = np.clip(ey[1:], 0, H)
+    st = _mixel_scan(rgba, fg, x0c, x1c, y0c, y1c, opaque, var)
+    warn = bool(st["ratio"] >= MIXEL_WARN_RATIO and st["mixed_cells"] >= MIXEL_WARN_CELLS)
+    return {"warn": warn, "mixed_cells": int(st["mixed_cells"]),
+            "fg_cells": int(st["fg_cells"]), "ratio": round(float(st["ratio"]), 4)}

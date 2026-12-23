@@ -67,6 +67,8 @@ class DiagnosticReport:
     warnings: list[str] = field(default_factory=list)
     topology_fixes: list[dict[str, Any]] = field(default_factory=list)
     timings_ms: dict[str, float] = field(default_factory=dict)
+    # v0.6.5: purely diagnostic mixed-pixel-size (mixel) warning
+    mixel_warning: Optional[dict[str, Any]] = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

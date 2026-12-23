@@ -389,10 +389,12 @@ def create_app(project_root: str | Path, security: Security | None = None,
         if atlas_mode not in sheet_mod.ATLAS_PALETTE_MODES:
             return JSONResponse(status_code=400, content={
                 "error_code": "E_BAD_ATLAS_PALETTE_MODE",
-                "message": "atlas_palette_mode must be shared or per_frame"})
+                "message": "atlas_palette_mode must be shared, per_frame or shared_order"})
+        lock_grid = request.query_params.get("lock_grid") in ("1", "true", "yes")
         try:
             data, fname = sheet_mod.sheet_export_bytes(store, pid, scale,
-                                                       atlas_palette_mode=atlas_mode)
+                                                       atlas_palette_mode=atlas_mode,
+                                                       lock_grid=lock_grid)
         except ValueError as e:
             code = str(e)[:60]
             status = 413 if code == "E_EXPORT_TOO_LARGE" else 400
@@ -400,7 +402,8 @@ def create_app(project_root: str | Path, security: Security | None = None,
                                                              "message": str(e)[:200]})
         store.save_exported(pid, fname, data)
         store.append_event(pid, {"type": "sheet_export", "scale": scale,
-                                 "atlas_palette_mode": atlas_mode, "at": time.time()})
+                                 "atlas_palette_mode": atlas_mode,
+                                 "lock_grid": bool(lock_grid), "at": time.time()})
         return Response(content=data, media_type="application/zip", headers={
             "Content-Disposition": content_disposition(fname),
             "ETag": sec.etag(rev)})

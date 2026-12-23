@@ -76,6 +76,7 @@ def _payload_from_idx(idx: np.ndarray, pal_hex: list[str], meta: dict[str, Any],
         "idx0_ratio": round(float((idx == 0).mean()) if idx.size else 0.0, 4),
         "topology_fixes": 0,
         "timings_ms": {},
+        "mixel_warning": dict(meta.get("mixel_warning") or {"warn": False, "mixed_cells": 0, "fg_cells": 0, "ratio": 0.0}),
         "png_b64": _b64(png),
         "idx_b64": _b64(idx.tobytes()),
         "params": dict(params or {"candidate_index": 0}),
@@ -110,6 +111,7 @@ def build_state_from_meta(store, pid: str, fid: str) -> dict[str, Any] | None:
     # v0.4.2: the candidate cards, bg mode and timings saved with the frame
     payload["bg_mode"] = meta.get("bg_mode") or "—"
     payload["bg_confidence"] = float(meta.get("bg_confidence", 0.0) or 0.0)
+    payload["mixel_warning"] = dict(meta.get("mixel_warning") or {"warn": False, "mixed_cells": 0, "fg_cells": 0, "ratio": 0.0})
     payload["timings_ms"] = dict(meta.get("timings_ms") or {})
     candidates = list(meta.get("candidates") or [])
     payload["candidates"] = candidates

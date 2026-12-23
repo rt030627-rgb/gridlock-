@@ -15,7 +15,7 @@ from .grid_recover import cell_edges, recover_grid
 from .palette import PaletteResult, assign_indices, build_palette, palette_from_rgb
 from .png_io import semantic_digest
 from .preprocess import A0Result, step_a0
-from .sampler import CellSample, sample_cells
+from .sampler import CellSample, mixel_warning, sample_cells
 from .schemas import DEFAULT_PARAMS, DiagnosticReport
 from .topology import apply_outline, apply_outline_to_grid, clean_topology
 
@@ -255,6 +255,12 @@ def run_stage_a(
         idx = apply_outline_to_grid(idx, mapping, outline_mode)
     timings["a5_ms"] = (time.perf_counter() - t5) * 1000
 
+    # v0.6.5: diagnostic only — mixed-pixel-size (mixel) warning; never alters idx
+    try:
+        mxw = mixel_warning(rgba, a0.fg, edges_x, edges_y, sample.opaque, sample.var)
+    except Exception:  # noqa: BLE001 - a diagnostic must never fail a run
+        mxw = {"warn": False, "mixed_cells": 0, "fg_cells": int(sample.opaque.sum()), "ratio": 0.0}
+
     # digest over the logical grid
     pal_rgb = [(int(r), int(g), int(b)) for r, g, b in pal.rgb]
     digest = semantic_digest(idx.shape[1], idx.shape[0], pal_rgb, idx.tobytes())
@@ -277,5 +283,6 @@ def run_stage_a(
         warnings=warnings + grid.warnings,
         topology_fixes=fixes[:200],
         timings_ms={k: round(v, 2) for k, v in timings.items()},
+        mixel_warning=mxw,
     )
     return StageAResult(idx, pal, report, a0, grid, sample)

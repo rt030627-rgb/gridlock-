@@ -238,7 +238,7 @@ def cmd_sheet(args) -> int:
 
     mode = getattr(args, "atlas_palette_mode", "shared")
     if mode not in ATLAS_PALETTE_MODES:
-        print("error: E_BAD_ATLAS_PALETTE_MODE: use shared or per_frame", file=sys.stderr)
+        print("error: E_BAD_ATLAS_PALETTE_MODE: use shared, per_frame or shared_order", file=sys.stderr)
         return EXIT_INPUT
     scale = int(getattr(args, "scale", 1))
     if scale not in (1, 4, 8):
@@ -260,28 +260,48 @@ def cmd_sheet(args) -> int:
         print("error: E_NO_FRAMES: no input images", file=sys.stderr)
         return EXIT_INPUT
 
+    lock_grid = bool(getattr(args, "lock_grid", False))
     frames = []
+    grid0 = None
     for name, src in items:
         try:
             rgba = load_rgba(src)
         except InputError as e:
             print(f"error: {e.code}: {src}", file=sys.stderr)
             return EXIT_INPUT
-        res = run_stage_a(rgba, palette_size=getattr(args, "palette_size", None))
+        if lock_grid and grid0 is not None:
+            res = run_stage_a(rgba, palette_size=getattr(args, "palette_size", None),
+                              grid_override=grid0)
+        else:
+            res = run_stage_a(rgba, palette_size=getattr(args, "palette_size", None))
+        if lock_grid and grid0 is None:
+            grid0 = {"pitch_x": float(res.grid.pitch_x), "pitch_y": float(res.grid.pitch_y),
+                     "phase_x": float(res.grid.phase_x), "phase_y": float(res.grid.phase_y),
+                     "cols": int(res.grid.cols), "rows": int(res.grid.rows)}
         frames.append({
             "filename": name,
             "idx": res.idx.astype("uint8"),
             "palette_hex": ["#%02X%02X%02X" % (int(r), int(g), int(b))
                             for r, g, b in res.palette.rgb],
+            "grid": {"pitch_x": float(res.grid.pitch_x), "pitch_y": float(res.grid.pitch_y),
+                     "phase_x": float(res.grid.phase_x), "phase_y": float(res.grid.phase_y)},
         })
-    target_hex = frames[0]["palette_hex"] if mode == "shared" else None
+    target_hex = frames[0]["palette_hex"] if mode in ("shared", "shared_order") else None
+    locked_pitch = locked_phase = None
+    if lock_grid:
+        g0 = frames[0].get("grid") or {}
+        if g0:
+            locked_pitch = (float(g0.get("pitch_x", 1.0)), float(g0.get("pitch_y", 1.0)))
+            locked_phase = (float(g0.get("phase_x", 0.0)), float(g0.get("phase_y", 0.0)))
     data = build_sheet_zip_bytes(frames, scale=scale, atlas_palette_mode=mode,
-                                 target_hex=target_hex, pid=args.pid or "gridlock")
+                                 target_hex=target_hex, pid=args.pid or "gridlock",
+                                 lock_grid=lock_grid, locked_pitch=locked_pitch,
+                                 locked_phase=locked_phase)
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(data)
     print(json.dumps({"output": str(out), "frames": len(frames), "scale": scale,
-                      "atlas_palette_mode": mode}, ensure_ascii=False))
+                      "atlas_palette_mode": mode, "lock_grid": lock_grid}, ensure_ascii=False))
     return EXIT_OK
 
 
@@ -363,9 +383,12 @@ def build_parser() -> argparse.ArgumentParser:
     sh.add_argument("-o", "--output", required=True, help="output .zip path")
     sh.add_argument("--scale", type=int, choices=[1, 4, 8], default=1)
     sh.add_argument("--atlas-palette-mode", dest="atlas_palette_mode",
-                    choices=["shared", "per_frame"], default="shared",
-                    help="shared (default: lock all frames to frame 1's palette) "
-                         "or per_frame (keep each frame's own colours)")
+                    choices=["shared", "per_frame", "shared_order"], default="shared",
+                    help="shared (default: lock all frames to frame 1's palette), "
+                         "per_frame (keep each frame's own colours) or "
+                         "shared_order (frame 0 order fixed, new colours appended)")
+    sh.add_argument("--lock-grid", dest="lock_grid", action="store_true",
+                    help="lock every frame to frame 0's pitch/phase (no 1px jitter)")
     sh.add_argument("--palette-size", type=int)
     sh.add_argument("--recursive", action="store_true")
     sh.add_argument("--pid", default=None, help="project id used in sheet.json / .gpl names")

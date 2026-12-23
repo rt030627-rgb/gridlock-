@@ -62,6 +62,7 @@
         <select id="atlas-palette-mode" data-i18n-title="atlas.title">
           <option value="shared" selected data-i18n="atlas.shared">Shared (default)</option>
           <option value="per_frame" data-i18n="atlas.perFrame">Per-frame colors</option>
+          <option value="shared_order" data-i18n="atlas.sharedOrder">Frame 0 order + new colors</option>
         </select>
       </label>
       <span id="atlas-hint" class="hint atlas-hint" hidden data-i18n="atlas.hint"></span>
@@ -136,6 +137,10 @@
           <button id="auto-pixelize-dismiss" class="mini" data-i18n="autoPz.dismiss">닫기</button>
         </span>
       </div>
+      <div id="mixel-banner" class="banner mixel" hidden>
+        <span id="mixel-text"></span>
+        <button id="mixel-dismiss" class="mini" data-i18n="mixel.dismiss">닫기</button>
+      </div>
       <div id="viewbar" class="viewbar">
         <div class="seg-group" id="view-modes">
           <button class="seg active" data-view="split" data-i18n="view.split">Split</button>
@@ -164,6 +169,10 @@
       <div id="filmstrip-wrap" class="filmstrip-wrap" hidden>
         <div id="filmstrip" class="filmstrip"></div>
         <button id="btn-add-frame" class="mini" title="현재 프로젝트 뒤에 프레임을 추가합니다" data-i18n="film.add" data-i18n-title="film.addTitle">+ 프레임 추가</button>
+        <label class="tb-field" title="모든 프레임을 첫 프레임 pitch/위상에 고정" data-i18n-title="sheet.lockGridTitle">
+          <input id="sheet-lock-grid" type="checkbox">
+          <span data-i18n="sheet.lockGrid">격자 잠금</span>
+        </label>
         <input id="frame-input" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
       </div>
     </div>

@@ -108,6 +108,7 @@ def main() -> int:
         "opaque_px": opaque, "part_count": len(parts),
         "largest_px": sizes[0], "smallest_px": sizes[-1],
         "largest_ratio": round(sizes[0] / max(1, opaque), 3), "target_parts": args.target_parts,
+        "boundary": res.get("boundary") or {},
         "proposal_ms": round(t_prop * 1000, 1), "load_ms": round(t_load * 1000, 1),
         "parts": [{"id": p["id"], "name": p["name"], "pixel_count": p["pixel_count"],
                    "bbox": p["bbox"], "dominant_color": p["dominant_color"],

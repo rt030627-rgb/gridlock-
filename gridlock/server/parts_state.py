@@ -128,6 +128,7 @@ def payload(store, pid: str, fid: str) -> dict[str, Any]:
         "redo": len(doc.get("redo") or []),
         "can_undo": bool(doc.get("undo")),
         "can_redo": bool(doc.get("redo")),
+        "boundary": doc.get("boundary") or {},
     }
 
 
@@ -159,8 +160,12 @@ def propose(store, pid: str, fid: str, opts: dict[str, Any] | None = None) -> di
     sources = [p["source"] for p in res["parts"]]
     parts_mod.check_partition(idx, pm)
     doc = _pack(idx, pm, names, sources, o, [], [], len(pal_hex))
+    # v0.6.5: how well the proposed boundary follows internal outlines
+    doc["boundary"] = res.get("boundary") or {}
     _save_raw(store, pid, fid, doc)
-    return payload(store, pid, fid)
+    out = payload(store, pid, fid)
+    out["boundary"] = doc.get("boundary") or {}
+    return out
 
 
 def _commit(store, pid: str, fid: str, doc: dict[str, Any], pm: np.ndarray,

@@ -332,6 +332,16 @@ def _watershed_split(island: np.ndarray, idx: np.ndarray, palette_hex: Sequence[
                      opts: dict[str, Any], budget: int) -> np.ndarray | None:
     """Scale-adaptive split: distance-transform peaks + priority flood.
 
+    v0.6.5: two seed strategies run on the same downsampled island and the one
+    whose inter-part boundary sits on more internal outline (seam) pixels wins:
+
+    * **lobe seeds** — connected components of (island minus the colour-seam
+      barrier) are the parts an outline already separates; each keeps one
+      distance-transform peak as its seed and the barrier pixels are filled
+      last, so the cut snaps onto the dark outline instead of crossing it.
+    * **D-peak seeds** — the previous distance-transform peak NMS flood, used
+      when the sprite has no strong seams (or the lobe split is unbalanced).
+
     Returns a label map (0..k, k>=2) over ``island`` or ``None``.
     """
     area = int(island.sum())
@@ -348,28 +358,209 @@ def _watershed_split(island: np.ndarray, idx: np.ndarray, palette_hex: Sequence[
     # scale-adaptive minimum piece area: fraction of the island, at least min_part_px
     min_area = max(int(opts["min_part_px"]), int(area * float(opts.get("min_part_frac", 0.008))))
     target = min(int(budget), max(2, int(opts.get("target_parts", 8))))
-    # peaks separated by ~0.45 of the island's half-thickness
+    bar = _seam_barrier(idx, palette_hex, float(opts.get("seam_delta_e", 0.10)))
+    bar_sm = _downsample_mask(bar, f) if f > 1 else bar
+
+    def _finish(lab: np.ndarray) -> np.ndarray | None:
+        full = _upsample_labels(lab, f, (h, w))
+        full = np.where(island, full, 0).astype(np.int32)
+        full = _grow_any(full, island)
+        full = _merge_small(full, island, min_area)
+        full = _relabel(full, island)
+        return full if int(full.max()) >= 2 else None
+
+    cands: list[np.ndarray] = []
+
+    # --- 1) outline-lobe seeds (v0.6.5 boundary refinement) -------------------
+    if bar.any():
+        # thicken the barrier by one pixel so a 1 px outline becomes a solid
+        # wall the flood cannot slip around, then look at the pieces it leaves
+        thick = _dilate1(bar)
+        tsm = _downsample_mask(thick, f) if f > 1 else thick
+        lobes = sm & ~tsm
+        lab0, n = label_components(lobes, conn8=True)
+        if n >= 2:
+            counts = np.bincount(lab0.ravel())[1:]
+            sm_area = max(1.0, float(f) * float(f))
+            lobe_min = max(2.0, min_area / sm_area)
+            order = np.argsort(-counts)
+            seeds = np.zeros(sm.shape, dtype=np.int32)
+            k = 0
+            for li in order:
+                if counts[li] < lobe_min or k >= target:
+                    break
+                ys, xs = np.nonzero(lab0 == (li + 1))
+                j = int(np.argmax(D[ys, xs]))
+                k += 1
+                seeds[ys[j], xs[j]] = k
+            if k >= 2:
+                lab = _grow_any(seeds, sm & ~tsm)
+                lab = _grow_any(lab, sm)
+                fin = _finish(lab)
+                if fin is not None:
+                    cands.append(fin)
+                    # a lobe split whose cut already follows the outline well
+                    # AND leaves no giant piece is the answer: skip the
+                    # (slower) D-peak candidate
+                    if (_is_balanced(fin, island)
+                            and _boundary_on_seam(fin, island, thick) >= 0.5
+                            and float(np.bincount(fin[island]).max()) / float(max(1, area)) <= 0.45):
+                        return fin
+            # too few outline lobes (a sprite with only one or two seams):
+            # subdivide the largest lobes by adding distance-transform peaks
+            # inside them until ``target`` seeds exist
+            if 1 <= k < target:
+                big = [li for li in order if counts[li] >= lobe_min]
+                for li in big[:3]:
+                    if k >= target:
+                        break
+                    m = lab0 == (li + 1)
+                    ys, xs = np.nonzero(m)
+                    if ys.size < 4:
+                        continue
+                    dmax = float(D[ys, xs].max())
+                    sep = max(3.0, dmax * 0.45)
+                    sub = np.where(m, D, 0.0)
+                    used = [(int(ys[int(np.argmax(D[ys, xs]))]),
+                             int(xs[int(np.argmax(D[ys, xs]))]))]
+                    for (py, px) in _nms_peaks(sub, m, sep, 2):
+                        if k >= target:
+                            break
+                        if any((py - y) ** 2 + (px - x) ** 2 < sep * sep for y, x in used):
+                            continue
+                        k += 1
+                        seeds[py, px] = k
+                        used.append((py, px))
+                if k >= 2:
+                    lab = _grow_any(seeds, sm & ~tsm)
+                    lab = _grow_any(lab, sm)
+                    fin = _finish(lab)
+                    if fin is not None:
+                        cands.append(fin)
+
+    # --- 2) distance-transform peak seeds (previous behaviour) ----------------
     sep = max(3.0, mx * 0.45)
     seeds_xy = _nms_peaks(D, sm, sep, max(2, target))
     if len(seeds_xy) < 2:
         # fall back to a smaller separation so we still find a neck
         seeds_xy = _nms_peaks(D, sm, max(2.0, mx * 0.25), max(2, target))
-    if len(seeds_xy) < 2:
+    if len(seeds_xy) >= 2:
+        seeds = np.zeros(D.shape, dtype=np.int32)
+        for k, (y, x) in enumerate(seeds_xy, start=1):
+            seeds[y, x] = k
+        lab = _flood_labels(sm, D, seeds, barrier=bar_sm)
+        fin = _finish(lab)
+        if fin is not None:
+            cands.append(fin)
+
+    if not cands:
         return None
-    seeds = np.zeros(D.shape, dtype=np.int32)
-    for k, (y, x) in enumerate(seeds_xy, start=1):
-        seeds[y, x] = k
-    bar = _seam_barrier(idx, palette_hex, float(opts.get("seam_delta_e", 0.10)))
-    bar_sm = _downsample_mask(bar, f) if f > 1 else bar
-    lab = _flood_labels(sm, D, seeds, barrier=bar_sm)
-    full = _upsample_labels(lab, f, (h, w))
-    full = np.where(island, full, 0).astype(np.int32)
-    full = _grow_any(full, island)
-    full = _merge_small(full, island, min_area)
-    full = _relabel(full, island)
-    if int(full.max()) < 2:
-        return None
-    return full
+    if len(cands) == 1:
+        return cands[0]
+    # keep balanced candidates first (a lobe split that leaves one giant part
+    # is not a split); then among well-balanced ones prefer the cut that
+    # follows the outline most; otherwise fall back to the most balanced.
+    near = _dilate1(bar)
+
+    def _largest_share(c: np.ndarray) -> float:
+        return float(np.bincount(c[island]).max()) / float(max(1, area))
+
+    bal = [c for c in cands if _is_balanced(c, island)]
+    pool = bal or cands
+    good = [c for c in pool if _largest_share(c) <= 0.45]
+    if good:
+        return max(good, key=lambda c: (_boundary_on_seam(c, island, near), int(c.max())))
+    return min(pool, key=lambda c: (_largest_share(c), -_boundary_on_seam(c, island, near)))
+
+
+def _dilate1(mask: np.ndarray) -> np.ndarray:
+    out = mask.copy()
+    out[:-1, :] |= mask[1:, :]
+    out[1:, :] |= mask[:-1, :]
+    out[:, :-1] |= mask[:, 1:]
+    out[:, 1:] |= mask[:, :-1]
+    return out
+
+
+def _boundary_mask(lab: np.ndarray, island: np.ndarray) -> np.ndarray:
+    """Pixels of ``island`` that touch a different part id (4-neighbour)."""
+    b = np.zeros(lab.shape, dtype=bool)
+    b[:-1, :] |= (lab[:-1, :] != lab[1:, :]) & island[:-1, :] & island[1:, :]
+    b[1:, :] |= (lab[:-1, :] != lab[1:, :]) & island[:-1, :] & island[1:, :]
+    b[:, :-1] |= (lab[:, :-1] != lab[:, 1:]) & island[:, :-1] & island[:, 1:]
+    b[:, 1:] |= (lab[:, :-1] != lab[:, 1:]) & island[:, :-1] & island[:, 1:]
+    return b
+
+
+def _boundary_on_seam(lab: np.ndarray, island: np.ndarray, bar: np.ndarray) -> float:
+    """Share of inter-part boundary pixels that sit on an internal outline."""
+    if not bar.any():
+        return 0.0
+    b = _boundary_mask(lab, island)
+    n = int(b.sum())
+    if n == 0:
+        return 0.0
+    return float((b & bar).sum()) / float(n)
+
+
+def _seam_edges(idx: np.ndarray, palette_hex: Sequence[str], delta_e: float) -> np.ndarray:
+    """Both sides of every strong colour seam (symmetric, for reporting)."""
+    if delta_e <= 0:
+        return np.zeros(idx.shape, dtype=bool)
+    vals = [int(v) for v in np.unique(idx[idx > 0])]
+    if not vals:
+        return np.zeros(idx.shape, dtype=bool)
+    lab = np.zeros((256, 3), dtype=np.float64)
+    for v in vals:
+        hx = palette_hex[v - 1] if v - 1 < len(palette_hex) else "#000000"
+        lab[v] = srgb8_to_oklab(_hex_to_rgb(hx))
+    L = lab[idx]
+    out = np.zeros(idx.shape, dtype=bool)
+    h, w = idx.shape
+    for dy, dx in ((1, 0), (0, 1)):
+        nb_idx = np.zeros_like(idx)
+        nb_L = np.zeros_like(L)
+        nb_idx[:h - dy, :w - dx] = idx[dy:, dx:]
+        nb_L[:h - dy, :w - dx] = L[dy:, dx:]
+        d = np.sqrt(((L - nb_L) ** 2).sum(axis=2))
+        e = (idx != nb_idx) & (idx > 0) & (nb_idx > 0) & (d > delta_e)
+        out |= e
+        e2 = np.zeros_like(e)
+        e2[dy:, dx:] = e[:h - dy, :w - dx]
+        out |= e2
+    return out
+
+
+def boundary_metrics(idx: np.ndarray, palette_hex: Sequence[str],
+                     part_map: np.ndarray, seam_delta_e: float = 0.10) -> dict[str, float]:
+    """v0.6.5: how well the inter-part boundary follows internal outlines.
+
+    ``on_seam_ratio``  — boundary pixels that are themselves on a colour seam
+    ``near_seam_ratio`` — boundary pixels on or next to (1 px) a colour seam
+    ``straight_ratio`` — boundary pixels whose two opposite 4-neighbours are
+    both boundary (a straight horizontal/vertical cut segment)
+    """
+    idx = np.asarray(idx)
+    island = idx > 0
+    pm = np.asarray(part_map)
+    bar = _seam_edges(idx, palette_hex, seam_delta_e)
+    b = _boundary_mask(pm, island)
+    n = int(b.sum())
+    if n == 0:
+        return {"boundary_px": 0.0, "on_seam_ratio": 0.0,
+                "near_seam_ratio": 0.0, "straight_ratio": 0.0}
+    near = _dilate1(bar)
+    up = np.zeros_like(b); up[1:, :] = b[:-1, :]
+    dn = np.zeros_like(b); dn[:-1, :] = b[1:, :]
+    lf = np.zeros_like(b); lf[:, 1:] = b[:, :-1]
+    rt = np.zeros_like(b); rt[:, :-1] = b[:, 1:]
+    straight = b & ((up & dn) | (lf & rt))
+    return {
+        "boundary_px": float(n),
+        "on_seam_ratio": float((b & bar).sum()) / float(n),
+        "near_seam_ratio": float((b & near).sum()) / float(n),
+        "straight_ratio": float(straight.sum()) / float(n),
+    }
 
 
 def _split_island(island: np.ndarray, idx: np.ndarray, palette_hex: Sequence[str],
@@ -593,7 +784,9 @@ def propose_parts(idx: np.ndarray, palette_hex: Sequence[str], *,
 
     names = [f"Part {i}" for i in range(1, nxt + 1)]
     meta = part_metadata(idx, part_map, palette_hex, names, sources)
-    return {"part_map": part_map, "parts": meta["parts"], "sources": sources}
+    return {"part_map": part_map, "parts": meta["parts"], "sources": sources,
+            "boundary": boundary_metrics(idx, palette_hex, part_map,
+                                         float(opts["seam_delta_e"]))}
 
 
 def part_metadata(idx: np.ndarray, part_map: np.ndarray, palette_hex: Sequence[str],

@@ -20,6 +20,7 @@
     palette: [],         // hex list (index 0 = transparent, palette[i] maps idx i+1)
     paletteEdited: false,
     atlasPaletteMode: "shared",   // v2.0 Step 2: sheet ZIP palette mode
+    mixelDismissed: false,        // v0.6.5: mixed pixel size banner dismissed
     // v2.0 Step 4: Parts Split (Beta) — a proposal lives beside the 1x result
     parts: null,            // last payload from /frames/{fid}/parts
     partsPartMap: null,     // Uint8Array rows*cols (0 = transparent)
@@ -432,6 +433,7 @@
     renderBgRemoveToggle();
     if ("manual" in payload) state.manual = payload.manual || null;
     // v0.5.5: A0 HITL suggestions travel with the payload
+    state.mixelDismissed = false;   // v0.6.5: a new result may warn again
     if (Array.isArray(payload.a0_suggestions)) state.a0Suggestions = payload.a0_suggestions;
     if (typeof payload.hitl_undo === "number") state.hitlUndo = payload.hitl_undo;
     if (Array.isArray(payload.hitl_applied)) state.hitlApplied = payload.hitl_applied;
@@ -537,7 +539,18 @@
     else if (a.payload && a.payload.blob) uploadBlob(a.payload.blob, a.payload.name || "upload.png", true);
   }
 
+  // ---- v0.6.5: mixed-pixel-size (mixel) warning banner --------------------
+  function renderMixelBanner() {
+    const b = $("mixel-banner"), txt = $("mixel-text");
+    if (!b || !txt) return;
+    const m = state.result && state.result.mixel_warning;
+    if (!m || !m.warn || state.mixelDismissed) { b.hidden = true; return; }
+    const pct = Math.round((Number(m.ratio) || 0) * 100);
+    txt.textContent = t("mixel.text", {mixed: m.mixed_cells, fg: m.fg_cells, pct: pct});
+    b.hidden = false;
+  }
   function updateBanner() {
+    renderMixelBanner();
     const b = $("ambiguous-banner");
     if (!b) return;
     const show = !!state.result && state.ambiguous && !state.manual && !state.bannerDismissed;
@@ -1324,12 +1337,12 @@
     const hint = $("atlas-hint");
     const sel = $("atlas-palette-mode");
     if (hint) {
-      const perFrame = sel && sel.value === "per_frame";
+      const perFrame = sel && (sel.value === "per_frame" || sel.value === "shared_order");
       hint.hidden = !perFrame;
       hint.textContent = perFrame
-        ? (state.paletteLockApplied ? t("atlas.lockNotice") : t("atlas.hint"))
+        ? ((sel.value === "per_frame" && state.paletteLockApplied) ? t("atlas.lockNotice") : t("atlas.hint"))
         : "";
-      hint.classList.toggle("warn", !!(perFrame && state.paletteLockApplied));
+      hint.classList.toggle("warn", !!(sel && sel.value === "per_frame" && state.paletteLockApplied));
     }
     if (sel) {
       sel.title = (sel.value === "per_frame" && state.paletteLockApplied)
@@ -1663,10 +1676,13 @@
     const scaleSel = $("export-scale");
     const scale = scaleSel ? scaleSel.value : "1";
     const atlasSel = $("atlas-palette-mode");
-    const atlasMode = (atlasSel && atlasSel.value === "per_frame") ? "per_frame" : "shared";
+    const atlasVal = atlasSel ? atlasSel.value : "shared";
+    const atlasMode = (atlasVal === "per_frame" || atlasVal === "shared_order") ? atlasVal : "shared";
     const params = [];
     if (scale !== "1") params.push("scale=" + scale);
     if (atlasMode !== "shared") params.push("atlas_palette_mode=" + atlasMode);
+    const lg = $("sheet-lock-grid");
+    if (lg && lg.checked) params.push("lock_grid=1");
     try {
       const r = await sheetApi("/sheet/export" + (params.length ? "?" + params.join("&") : ""), {
         method: "POST", headers: { "if-match": '"' + state.revision + '"' },
@@ -2184,6 +2200,10 @@
     if (apzRetry) apzRetry.addEventListener("click", retryAutoPzWithSnap);
     const apzDismiss = $("auto-pixelize-dismiss");
     if (apzDismiss) apzDismiss.addEventListener("click", hideAutoPzBanner);
+    const mxDismiss = $("mixel-dismiss");
+    if (mxDismiss) mxDismiss.addEventListener("click", function () {
+      state.mixelDismissed = true; renderMixelBanner();
+    });
 
     // v0.3.0 Step 3: sheet controls
     $("btn-sheet-zip").addEventListener("click", doSheetExport);

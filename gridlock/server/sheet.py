@@ -159,6 +159,7 @@ def _write_frame_result(dirpath: Path, res: StageAResult, filename: str,
         "bg_mode": rep.bg_mode,
         "bg_confidence": float(rep.bg_confidence),
         "timings_ms": dict(rep.timings_ms),
+        "mixel_warning": dict(rep.mixel_warning) if rep.mixel_warning else {"warn": False, "mixed_cells": 0, "fg_cells": 0, "ratio": 0.0},
         "candidates": list(candidates or []),
         # v0.4.5: a frame added in Pixelize mode remembers its mode/target
         "mode": mode or "snap",
@@ -221,6 +222,8 @@ def load_frame_meta(store, pid: str, fid: str) -> dict[str, Any] | None:
             "filename": state.get("image", {}).get("filename", "upload.png"),
             "cols": int(r["size"][0]), "rows": int(r["size"][1]),
             "pitch_x": float(r["grid"]["pitch_x"]), "pitch_y": float(r["grid"]["pitch_y"]),
+            "phase_x": float(r["grid"].get("phase_x", 0.0)),
+            "phase_y": float(r["grid"].get("phase_y", 0.0)),
             "palette_hex": list(r["palette_hex"]),
             "ambiguous": bool(r.get("ambiguous", False)),
             "warnings": list(r.get("warnings", [])),
@@ -732,7 +735,7 @@ def build_sheet_json(placements: list[dict[str, Any]], frame_w: int, frame_h: in
 
 # --- v2.0 Step 2: atlas palette mode (shared | per_frame) --------------------
 
-ATLAS_PALETTE_MODES = ("shared", "per_frame")
+ATLAS_PALETTE_MODES = ("shared", "per_frame", "shared_order")
 
 
 def _palette_stem(filename: str, i: int) -> str:
@@ -769,18 +772,63 @@ def _per_frame_union(frames: list[dict[str, Any]]) -> list[str]:
         used = np.zeros(len(pal) + 1, dtype=bool)
         nz = idx[idx > 0]
         if nz.size:
-            used[np.unique(nz.astype(np.int64))] = True
+            used[np.clip(nz.astype(np.int64), 0, len(pal))] = True
         for i, h in enumerate(pal, 1):
-            if i < len(used) and used[i] and h not in seen:
+            if used[i] and h not in seen:
                 seen.add(h)
                 union.append(h)
     return union
 
 
+def _shared_order_union(frames: list[dict[str, Any]],
+                        base: list[str]) -> list[str]:
+    """v0.6.5: frame 0's palette in its exact order, then new colours appended.
+
+    Frame 0's slot indices (1..K0) are kept untouched; a colour that appears
+    only in a later frame is appended at the end in first-seen order, so a
+    palette-swap shader that indexes frame 0's slots keeps working.
+    """
+    union = [str(h).upper() for h in base]
+    seen = set(union)
+    for f in frames[1:]:
+        idx = f["idx"]
+        pal = [str(h).upper() for h in f["palette_hex"]]
+        used = np.zeros(len(pal) + 1, dtype=bool)
+        nz = idx[idx > 0]
+        if nz.size:
+            used[np.clip(nz.astype(np.int64), 0, len(pal))] = True
+        for i, h in enumerate(pal, 1):
+            if used[i] and h not in seen:
+                seen.add(h)
+                union.append(h)
+    return union
+
+
+def _pad_frames_uniform(frames: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """v0.6.5: lock_grid — pad every frame to the same cell canvas (top-left)."""
+    max_r = max(int(f["idx"].shape[0]) for f in frames)
+    max_c = max(int(f["idx"].shape[1]) for f in frames)
+    out = []
+    for f in frames:
+        a = f["idx"]
+        if a.shape[0] == max_r and a.shape[1] == max_c:
+            out.append(f)
+            continue
+        pad = np.zeros((max_r, max_c), dtype=np.uint8)
+        pad[:a.shape[0], :a.shape[1]] = a
+        g = dict(f)
+        g["idx"] = pad
+        out.append(g)
+    return out
+
+
 def build_sheet_zip_bytes(frames: list[dict[str, Any]], *, scale: int = 1,
                           atlas_palette_mode: str = "shared",
                           target_hex: list[str] | None = None,
-                          pid: str = "gridlock") -> bytes:
+                          pid: str = "gridlock",
+                          lock_grid: bool = False,
+                          locked_pitch: tuple[float, float] | None = None,
+                          locked_phase: tuple[float, float] | None = None) -> bytes:
     """Build the Sheet ZIP bytes from per-frame index grids + palettes.
 
     ``frames`` = [{"filename": str, "idx": uint8 (rows, cols), "palette_hex": [...]}]
@@ -800,6 +848,8 @@ def build_sheet_zip_bytes(frames: list[dict[str, Any]], *, scale: int = 1,
         raise ValueError("no_frames")
 
     if atlas_palette_mode == "shared":
+        if lock_grid:
+            frames = _pad_frames_uniform(frames)
         tgt = list(target_hex) if target_hex is not None else list(frames[0]["palette_hex"])
         frames_idx = [_remap_to(f["idx"], f["palette_hex"], tgt) for f in frames]
         packed = pack_frames(frames_idx)
@@ -833,6 +883,14 @@ def build_sheet_zip_bytes(frames: list[dict[str, Any]], *, scale: int = 1,
         js["meta"]["atlas_palette_mode"] = "shared"
         js["meta"]["sheet_color_mode"] = "P"
         js["meta"]["unique_colors"] = int(used_nz.size)
+        if lock_grid:
+            js["meta"]["grid_locked"] = True
+            if locked_pitch is not None:
+                js["meta"]["locked_pitch"] = [round(float(locked_pitch[0]), 4),
+                                              round(float(locked_pitch[1]), 4)]
+            if locked_phase is not None:
+                js["meta"]["locked_phase"] = [round(float(locked_phase[0]), 4),
+                                              round(float(locked_phase[1]), 4)]
         js_bytes = (json.dumps(js, ensure_ascii=False, indent=1) + "\n").encode("utf-8")
         gpl = _gpl_text(pid, ["#000000"] + tgt).encode("utf-8")
         data = build_export_zip([("sheet.png", png), ("sheet.json", js_bytes),
@@ -841,7 +899,116 @@ def build_sheet_zip_bytes(frames: list[dict[str, Any]], *, scale: int = 1,
             raise ValueError("E_EXPORT_TOO_LARGE")
         return data
 
+    # --- v0.6.5: shared_order — frame 0 order fixed, new colours appended -----
+    if atlas_palette_mode == "shared_order":
+        base = (list(target_hex) if target_hex is not None
+                else [str(h).upper() for h in frames[0]["palette_hex"]])
+        union = _shared_order_union(frames, base)
+        indexed = len(union) <= 255
+        pos = {h: i for i, h in enumerate(union)}
+        if indexed:
+            remapped = []
+            for k, f in enumerate(frames):
+                idx = f["idx"]
+                pal = [str(h).upper() for h in f["palette_hex"]]
+                lut = np.zeros(len(pal) + 1, dtype=np.uint8)
+                for i, h in enumerate(pal, 1):
+                    lut[i] = pos.get(h, 0) + 1
+                remapped.append(np.where(idx == 0, 0,
+                                         lut[np.clip(idx, 0, len(pal))]).astype(np.uint8))
+            packed = pack_frames(remapped)
+            placements = packed["placements"]
+            sheet_w = max(int(packed.get("width") or 0),
+                          max(p["x"] + p["w"] for p in placements) + 1)
+            sheet_h = max(int(packed.get("height") or 0),
+                          max(p["y"] + p["h"] for p in placements) + 1)
+            canvas = np.zeros((sheet_h, sheet_w), dtype=np.uint8)
+            for p, a in zip(placements, remapped):
+                x, y = p["x"], p["y"]
+                h, w = a.shape
+                canvas[y:y + h, x:x + w] = a
+                if x + w < sheet_w:
+                    canvas[y:y + h, x + w] = a[:, -1]
+                if y + h < sheet_h:
+                    canvas[y + h, x:x + w] = a[-1, :]
+                    if x + w < sheet_w:
+                        canvas[y + h, x + w] = a[-1, -1]
+            if scale != 1:
+                canvas = np.repeat(np.repeat(canvas, scale, axis=0), scale, axis=1)
+            pal_rgb = [hex_to_rgb(h) for h in union]
+            png = encode_indexed_png(sheet_w * scale, sheet_h * scale, pal_rgb,
+                                     canvas.tobytes(), deterministic=True)
+            color_mode, fmt = "P", "I8"
+        else:
+            packed = pack_frames([f["idx"] for f in frames])
+            placements = packed["placements"]
+            sheet_w = max(int(packed.get("width") or 0),
+                          max(p["x"] + p["w"] for p in placements) + 1)
+            sheet_h = max(int(packed.get("height") or 0),
+                          max(p["y"] + p["h"] for p in placements) + 1)
+            canvas = np.zeros((sheet_h, sheet_w, 4), dtype=np.uint8)
+            for p, f in zip(placements, frames):
+                idx = f["idx"]
+                pal = [str(h).upper() for h in f["palette_hex"]]
+                rgb = (np.array([hex_to_rgb(h) for h in pal], dtype=np.uint8)
+                       if pal else np.zeros((0, 3), dtype=np.uint8))
+                h, w = idx.shape
+                tile = np.zeros((h, w, 4), dtype=np.uint8)
+                m = idx > 0
+                if pal and m.any():
+                    tile[m, :3] = rgb[np.clip(idx[m].astype(np.int64) - 1, 0, len(pal) - 1)]
+                tile[m, 3] = 255
+                x, y = p["x"], p["y"]
+                canvas[y:y + h, x:x + w] = tile
+                if x + w < sheet_w:
+                    canvas[y:y + h, x + w] = tile[:, -1]
+                if y + h < sheet_h:
+                    canvas[y + h, x:x + w] = tile[-1, :]
+                    if x + w < sheet_w:
+                        canvas[y + h, x + w] = tile[-1, -1]
+            if scale != 1:
+                canvas = np.repeat(np.repeat(canvas, scale, axis=0), scale, axis=1)
+            png = encode_rgba_png(sheet_w * scale, sheet_h * scale, canvas.tobytes(),
+                                  deterministic=True)
+            color_mode, fmt = "RGBA", "RGBA8888"
+        js = build_sheet_json(placements, max(p["w"] for p in placements),
+                              max(p["h"] for p in placements), union, scale, sheet_w, sheet_h)
+        meta = js["meta"]
+        meta["format"] = fmt
+        meta["atlas_palette_mode"] = "shared_order"
+        meta["sheet_color_mode"] = color_mode
+        meta["unique_colors"] = len(union)
+        meta["frame0_slots"] = len(base)
+        members: list[tuple[str, bytes]] = [("sheet.png", png)]
+        palette_paths: list[str] = []
+        for i, f in enumerate(frames):
+            stem = _palette_stem(f.get("filename", ""), i)
+            rel = f"palettes/{i:03d}_{stem}.gpl"
+            palette_paths.append(rel)
+            members.append((rel, _gpl_text(pid, ["#000000"] + [str(h).upper()
+                                                               for h in f["palette_hex"]]).encode("utf-8")))
+        meta["palettes"] = palette_paths
+        if lock_grid:
+            meta["grid_locked"] = True
+            if locked_pitch is not None:
+                meta["locked_pitch"] = [round(float(locked_pitch[0]), 4),
+                                        round(float(locked_pitch[1]), 4)]
+            if locked_phase is not None:
+                meta["locked_phase"] = [round(float(locked_phase[0]), 4),
+                                        round(float(locked_phase[1]), 4)]
+        js_bytes = (json.dumps(js, ensure_ascii=False, indent=1) + "\n").encode("utf-8")
+        union_gpl = _gpl_text_comment(
+            pid, ["#000000"] + union,
+            f"# GridLock shared_order palette ({len(union)} colors; frame 0 slots locked)").encode("utf-8")
+        data = build_export_zip([members[0], ("sheet.json", js_bytes),
+                                 ("palette.gpl", union_gpl)] + members[1:])
+        if len(data) > MAX_SHEET_ZIP_BYTES:
+            raise ValueError("E_EXPORT_TOO_LARGE")
+        return data
+
     # --- per_frame: keep each frame's own colours -----------------------------
+    if lock_grid:
+        frames = _pad_frames_uniform(frames)
     union = _per_frame_union(frames)
     indexed = len(union) <= 255
     pos = {h: i for i, h in enumerate(union)}
@@ -913,6 +1080,14 @@ def build_sheet_zip_bytes(frames: list[dict[str, Any]], *, scale: int = 1,
     meta["atlas_palette_mode"] = "per_frame"
     meta["sheet_color_mode"] = color_mode
     meta["unique_colors"] = len(union)
+    if lock_grid:
+        meta["grid_locked"] = True
+        if locked_pitch is not None:
+            meta["locked_pitch"] = [round(float(locked_pitch[0]), 4),
+                                    round(float(locked_pitch[1]), 4)]
+        if locked_phase is not None:
+            meta["locked_phase"] = [round(float(locked_phase[0]), 4),
+                                    round(float(locked_phase[1]), 4)]
 
     palette_paths: list[str] = []
     members: list[tuple[str, bytes]] = [("sheet.png", png)]
@@ -960,9 +1135,32 @@ def palette_lock_applied(store, pid: str) -> bool:
     return bool(st and (st.get("manual") or {}).get("kind") == "palette_lock")
 
 
+def _locked_frame_idx(store, pid: str, fid: str, grid0: dict[str, Any]) -> tuple[np.ndarray, list[str]] | None:
+    """v0.6.5 lock_grid: resample one frame on frame 0's exact pitch/phase grid."""
+    from ..pipeline import run_stage_a
+    from ..preprocess import InputError, load_rgba
+
+    src = frame_source_path(store, pid, fid)
+    if src is None:
+        return None
+    try:
+        rgba = load_rgba(src)
+    except InputError:
+        return None
+    res = run_stage_a(rgba, grid_override=grid0)
+    pal_hex = [str(h).upper() for h in res.palette.hexes]
+    return res.idx.astype(np.uint8), pal_hex
+
+
 def sheet_export_bytes(store, pid: str, scale: int = 1,
-                       atlas_palette_mode: str = "shared") -> tuple[bytes, str]:
-    """Build sheet.zip: sheet.png + sheet.json + palette.gpl (coords scaled)."""
+                       atlas_palette_mode: str = "shared",
+                       lock_grid: bool = False) -> tuple[bytes, str]:
+    """Build sheet.zip: sheet.png + sheet.json + palette.gpl (coords scaled).
+
+    v0.6.5: ``lock_grid=True`` samples every frame after frame 0 on frame 0's
+    exact pitch and phase (and pads all frames to one cell canvas) so a walk
+    or idle animation does not jitter by 1 px between frames.
+    """
     if atlas_palette_mode not in ATLAS_PALETTE_MODES:
         raise ValueError("E_BAD_ATLAS_PALETTE_MODE")
     if scale not in (1, 4, 8):
@@ -971,13 +1169,40 @@ def sheet_export_bytes(store, pid: str, scale: int = 1,
     fids = [f["fid"] for f in idx["frames"]]
     if not fids:
         raise ValueError("no_frames")
+
+    grid0: dict[str, Any] | None = None
+    locked_pitch: tuple[float, float] | None = None
+    locked_phase: tuple[float, float] | None = None
+    if lock_grid:
+        meta0 = load_frame_meta(store, pid, fids[0])
+        if meta0 is not None:
+            g0 = load_frame_idx(store, pid, fids[0])
+            if g0 is not None:
+                a0, _ = g0
+                px = float(meta0.get("pitch_x", 1.0)); py = float(meta0.get("pitch_y", 1.0))
+                phx = float(meta0.get("phase_x", 0.0)); phy = float(meta0.get("phase_y", 0.0))
+                grid0 = {"pitch_x": px, "pitch_y": py, "phase_x": phx, "phase_y": phy,
+                         "cols": int(a0.shape[1]), "rows": int(a0.shape[0])}
+                locked_pitch = (px, py)
+                locked_phase = (phx, phy)
+
     frames: list[dict[str, Any]] = []
-    for fid in fids:
-        got = load_frame_idx(store, pid, fid)
-        if got is None:
-            raise ValueError(f"frame_missing:{fid}")
-        a, old = got
-        if atlas_palette_mode == "per_frame":
+    for k, fid in enumerate(fids):
+        if lock_grid and k > 0 and grid0 is not None:
+            locked = _locked_frame_idx(store, pid, fid, grid0)
+            if locked is not None:
+                a, old = locked
+            else:
+                got = load_frame_idx(store, pid, fid)
+                if got is None:
+                    raise ValueError(f"frame_missing:{fid}")
+                a, old = got
+        else:
+            got = load_frame_idx(store, pid, fid)
+            if got is None:
+                raise ValueError(f"frame_missing:{fid}")
+            a, old = got
+        if atlas_palette_mode in ("per_frame", "shared_order"):
             a, old = _frame_export_palette(store, pid, fid, a, old)
         fn = next((f.get("filename", "") for f in idx["frames"] if f.get("fid") == fid), "")
         frames.append({"filename": fn, "idx": a, "palette_hex": list(old)})
@@ -989,6 +1214,9 @@ def sheet_export_bytes(store, pid: str, scale: int = 1,
         target_hex = None
     data = build_sheet_zip_bytes(frames, scale=scale,
                                  atlas_palette_mode=atlas_palette_mode,
-                                 target_hex=target_hex, pid=pid)
+                                 target_hex=target_hex, pid=pid,
+                                 lock_grid=lock_grid,
+                                 locked_pitch=locked_pitch,
+                                 locked_phase=locked_phase)
     suffix = "" if scale == 1 else f"@{scale}x"
     return data, f"{pid}-sheet{suffix}.zip"

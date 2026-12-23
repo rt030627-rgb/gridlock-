@@ -184,9 +184,9 @@
     "atlas.label": "Atlas palette",
     "atlas.shared": "Shared (default)",
     "atlas.perFrame": "Per-frame colors",
-    "atlas.hint": "Per-frame colors: each frame keeps its own palette (sheet.png stays Indexed up to 255 colours, else lossless RGBA).",
+    "atlas.hint": "Per-frame colors: each frame keeps its own palette (sheet.png stays Indexed up to 255 colours, else lossless RGBA). Frame 0 order: frame 1's slot indices stay fixed and new colours are appended at the end.",
     "atlas.lockNotice": "Palette Lock was already applied to this sheet — frames remapped to the shared palette cannot automatically revert to their original colours. Re-apply or re-add the frames if you need the original colours.",
-    "err.E_BAD_ATLAS_PALETTE_MODE": "Invalid atlas palette mode — use shared or per_frame.",
+    "err.E_BAD_ATLAS_PALETTE_MODE": "Invalid atlas palette mode — use shared, per_frame or shared_order.",
     "parts.title": "Parts Split (Beta)",
     "parts.hint": "Propose parts from the 1× sprite, fix boundaries, then export for Aseprite. The original sprite is never changed.",
     "parts.empty": "Click “Propose parts” to split the sprite into layers.",
@@ -226,7 +226,13 @@
     "err.E_BAD_PART_ID": "Invalid part id.",
     "err.E_BAD_PARTS_OP": "Unknown parts operation.",
     "err.E_BAD_COORDS": "No pixels selected.",
-    "err.E_BAD_PARTS_FORMAT": "Invalid parts export format."
+    "err.E_BAD_PARTS_FORMAT": "Invalid parts export format.",
+    "atlas.sharedOrder": "Frame 0 order + new colors",
+    "mixel.text": "Mixed pixel sizes detected: {mixed} of {fg} cells ({pct}%) split half-and-half between two colors. The grid may be misaligned — try tweaking pitch/phase or using Pixelize.",
+    "mixel.dismiss": "Dismiss",
+    "sheet.lockGrid": "Lock grid (frame 1 pitch/offset)",
+    "sheet.lockGridTitle": "Lock every frame to frame 1's pitch and offset so animations do not jitter by 1px",
+    "toast.sheetLocked": "Grid locked: every frame uses frame 1's pitch and offset."
   },
   "ko": {
     "badge.idle": "이미지를 열어주세요",
@@ -406,9 +412,9 @@
     "atlas.label": "아틀라스 팔레트",
     "atlas.shared": "공유 (기본)",
     "atlas.perFrame": "프레임별 색 유지",
-    "atlas.hint": "프레임별 색 유지: 각 프레임이 자기 팔레트를 그대로 씁니다 (sheet.png는 255색 이하면 Indexed, 넘으면 무손실 RGBA).",
+    "atlas.hint": "프레임별 색 유지: 각 프레임이 자기 팔레트를 그대로 씁니다 (sheet.png는 255색 이하면 Indexed, 넘으면 무손실 RGBA). 첫 프레임 순서 유지: 첫 프레임의 팔레트 칸 번호를 그대로 두고 새 색은 끝에 붙입니다.",
     "atlas.lockNotice": "이 시트에는 팔레트 락이 이미 적용됐어요 — 공유 팔레트로 바뀐 프레임은 원래 색으로 자동 복원되지 않습니다. 원래 색이 필요하면 다시 적용하거나 프레임을 다시 추가해 주세요.",
-    "err.E_BAD_ATLAS_PALETTE_MODE": "아틀라스 팔레트 방식이 올바르지 않아요 — shared 또는 per_frame만 됩니다.",
+    "err.E_BAD_ATLAS_PALETTE_MODE": "아틀라스 팔레트 방식이 올바르지 않아요 — shared, per_frame 또는 shared_order만 됩니다.",
     "parts.title": "파츠 분할 (베타)",
     "parts.hint": "1× 스프라이트에서 파츠를 제안받고 경계를 고친 뒤 Aseprite용으로 내보내세요. 원본 스프라이트는 바뀌지 않습니다.",
     "parts.empty": "“파츠 제안”을 누르면 스프라이트를 레이어로 나눠 제안합니다.",
@@ -448,7 +454,13 @@
     "err.E_BAD_PART_ID": "파츠 번호가 올바르지 않아요.",
     "err.E_BAD_PARTS_OP": "알 수 없는 파츠 작업이에요.",
     "err.E_BAD_COORDS": "선택된 픽셀이 없어요.",
-    "err.E_BAD_PARTS_FORMAT": "파츠 내보내기 형식이 올바르지 않아요."
+    "err.E_BAD_PARTS_FORMAT": "파츠 내보내기 형식이 올바르지 않아요.",
+    "atlas.sharedOrder": "첫 프레임 순서 유지 + 새 색 덧붙임",
+    "mixel.text": "픽셀 크기가 섞인 셀이 보여요: 전경 셀 {fg}개 중 {mixed}개({pct}%)가 두 색으로 반반 나뉘어요. 격자가 어긋났을 수 있어요 — pitch/phase를 조금 조정하거나 Pixelize를 써 보세요.",
+    "mixel.dismiss": "닫기",
+    "sheet.lockGrid": "격자 잠금 (첫 프레임 pitch/위상 고정)",
+    "sheet.lockGridTitle": "모든 프레임을 첫 프레임의 pitch와 위상에 고정해 애니메이션이 1px씩 흔들리지 않게 해요",
+    "toast.sheetLocked": "격자를 잠갔어요: 모든 프레임이 첫 프레임의 pitch와 위상을 씁니다."
   },
   "ja": {
     "badge.idle": "画像を開いてください",
@@ -628,9 +640,9 @@
     "atlas.label": "アトラスパレット",
     "atlas.shared": "共有 (既定)",
     "atlas.perFrame": "フレームごとの色",
-    "atlas.hint": "フレームごとの色: 各フレームが自分のパレットを保持します (sheet.png は 255 色以下なら Indexed、超えると可逆 RGBA)。",
+    "atlas.hint": "フレームごとの色: 各フレームが自分のパレットを保持します (sheet.png は 255 色以下なら Indexed、超えると可逆 RGBA)。1 フレーム目の順序: 1 フレーム目のパレット番号を固定し、新しい色は末尾に追加します。",
     "atlas.lockNotice": "このシートにはパレットロックが適用済みです — 共有パレットに変換されたフレームは元の色に自動で戻りません。元の色が必要なら再適用するかフレームを追加し直してください。",
-    "err.E_BAD_ATLAS_PALETTE_MODE": "アトラスパレット方式が正しくありません — shared または per_frame を指定してください。",
+    "err.E_BAD_ATLAS_PALETTE_MODE": "アトラスパレット方式が正しくありません — shared、per_frame または shared_order を指定してください。",
     "parts.title": "パーツ分割 (ベータ)",
     "parts.hint": "1× スプライトからパーツを提案し、境界を直してから Aseprite 用に書き出します。元のスプライトは変更されません。",
     "parts.empty": "「パーツ提案」を押すと、スプライトをレイヤーに分割して提案します。",
@@ -670,7 +682,13 @@
     "err.E_BAD_PART_ID": "パーツ番号が正しくありません。",
     "err.E_BAD_PARTS_OP": "不明なパーツ操作です。",
     "err.E_BAD_COORDS": "選択されたピクセルがありません。",
-    "err.E_BAD_PARTS_FORMAT": "パーツ書き出し形式が正しくありません。"
+    "err.E_BAD_PARTS_FORMAT": "パーツ書き出し形式が正しくありません。",
+    "atlas.sharedOrder": "1 フレーム目の順序を保持 + 新色を追加",
+    "mixel.text": "ピクセルサイズの混在を検出しました: 前景セル {fg} 個のうち {mixed} 個 ({pct}%) が 2 色にほぼ半分ずつ分かれています。グリッドがずれている可能性があります — pitch/phase を調整するか Pixelize を試してください。",
+    "mixel.dismiss": "閉じる",
+    "sheet.lockGrid": "グリッド固定 (1 フレーム目の pitch/位相)",
+    "sheet.lockGridTitle": "全フレームを 1 フレーム目の pitch と位相に固定し、アニメーションの 1px の揺れを防ぎます",
+    "toast.sheetLocked": "グリッドを固定しました: 全フレームが 1 フレーム目の pitch と位相を使います。"
   },
   "zh": {
     "badge.idle": "请打开一张图片",
@@ -850,9 +868,9 @@
     "atlas.label": "图集调色板",
     "atlas.shared": "共享（默认）",
     "atlas.perFrame": "逐帧保留颜色",
-    "atlas.hint": "逐帧保留颜色：每帧保留自己的调色板（sheet.png 在 255 色以内为 Indexed，超过则转为无损 RGBA）。",
+    "atlas.hint": "逐帧保留颜色：每帧保留自己的调色板（sheet.png 在 255 色以内为 Indexed，超过则转为无损 RGBA）。保持第 1 帧顺序：第 1 帧的调色板槽位编号保持不变，新颜色追加在末尾。",
     "atlas.lockNotice": "此精灵表已应用过调色板锁定 — 被转换到共享调色板的帧无法自动恢复原色。如需原色，请重新应用或重新添加帧。",
-    "err.E_BAD_ATLAS_PALETTE_MODE": "图集调色板模式无效 — 请使用 shared 或 per_frame。",
+    "err.E_BAD_ATLAS_PALETTE_MODE": "图集调色板模式无效 — 请使用 shared、per_frame 或 shared_order。",
     "parts.title": "部件拆分 (Beta)",
     "parts.hint": "从 1× 精灵图提议部件，修正边界后导出给 Aseprite。原精灵图不会被修改。",
     "parts.empty": "点击“提议部件”，把精灵图拆成多个图层。",
@@ -892,7 +910,13 @@
     "err.E_BAD_PART_ID": "部件编号无效。",
     "err.E_BAD_PARTS_OP": "未知的部件操作。",
     "err.E_BAD_COORDS": "没有选中像素。",
-    "err.E_BAD_PARTS_FORMAT": "部件导出格式无效。"
+    "err.E_BAD_PARTS_FORMAT": "部件导出格式无效。",
+    "atlas.sharedOrder": "保持第 1 帧顺序 + 追加新颜色",
+    "mixel.text": "检测到像素尺寸混合：前景格 {fg} 个中有 {mixed} 个（{pct}%）被两种颜色大致各占一半。网格可能错位 — 请微调 pitch/phase 或使用 Pixelize。",
+    "mixel.dismiss": "关闭",
+    "sheet.lockGrid": "锁定网格（第 1 帧 pitch/相位）",
+    "sheet.lockGridTitle": "将所有帧锁定到第 1 帧的 pitch 和相位，防止动画出现 1px 抖动",
+    "toast.sheetLocked": "网格已锁定：所有帧使用第 1 帧的 pitch 和相位。"
   }
 };
   function detectLang(navLang) {
