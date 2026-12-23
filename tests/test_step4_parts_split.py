@@ -271,6 +271,169 @@ def test_aseprite_utf8_layer_names_and_empty_layer():
     assert parsed["cels"][1]["w"] == 1 and parsed["cels"][1]["h"] == 1
 
 
+
+def _aseprite_like_scan(data: bytes) -> dict:
+    """Independent auditor: walk the file the way aseprite_decoder.cpp does.
+
+    Header is 128 bytes; each frame header is 16 bytes; chunks are read as
+    ``DWORD size, WORD type, data[size-6]`` and the reader jumps to
+    ``chunk_start + size``.  A palette entry name is read ONLY when the entry
+    flags have bit 0 (HAS_NAME).  Returns every chunk type seen plus a
+    warning list, so a mis-sized chunk shows up as an unknown type.
+    """
+    import zlib
+
+    (file_size, magic, frames, w, h, depth, flags, _speed, _n1, _n2,
+     tindex) = struct.unpack_from("<IHHHHHIHIIB", data, 0)
+    assert file_size == len(data) and magic == 0xA5E0 and depth == 8
+    assert data[29:32] == b"\x00\x00\x00"
+    ncolors = struct.unpack_from("<H", data, 32)[0]
+    assert struct.unpack_from("<BB", data, 34) == (1, 1)
+    assert struct.unpack_from("<hhHH", data, 36) == (0, 0, 16, 16)
+    assert data[44:128] == b"\x00" * 84
+
+    pos = 128
+    types: list[int] = []
+    warnings: list[str] = []
+    layers: list[tuple[str, int]] = []
+    cels: list[tuple[int, int, int, int, int]] = []
+    pal_entries = 0
+    for _f in range(frames):
+        fsize, fmagic, old_chunks, _dur = struct.unpack_from("<IHHH", data, pos)
+        assert fmagic == 0xF1FA
+        nchunks = struct.unpack_from("<I", data, pos + 12)[0] or old_chunks
+        assert struct.unpack_from("<H", data, pos + 6)[0] == nchunks  # old field mirrors count
+        cpos = pos + 16
+        for _c in range(nchunks):
+            csize, ctype = struct.unpack_from("<IH", data, cpos)
+            assert csize >= 6
+            body = data[cpos + 6:cpos + csize]
+            types.append(ctype)
+            if ctype == 0x2019:
+                n, first, last = struct.unpack_from("<III", body, 0)
+                assert (first, last) == (0, n - 1)
+                assert body[12:20] == b"\x00" * 8
+                q = 20
+                for _i in range(n):
+                    efl, r, g, b, a = struct.unpack_from("<HBBBB", body, q)
+                    q += 6
+                    if efl & 0x01:  # HAS_NAME
+                        nl = struct.unpack_from("<H", body, q)[0]
+                        q += 2 + nl
+                    else:
+                        assert efl == 0
+                    pal_entries += 1
+                assert q == len(body), (q, len(body))
+            elif ctype == 0x2004:
+                lflags, ltype, child, _dw, _dh, blend, opacity = struct.unpack_from(
+                    "<HHHHHHB", body, 0)
+                assert body[13:16] == b"\x00\x00\x00"
+                nl = struct.unpack_from("<H", body, 16)[0]
+                name = body[18:18 + nl].decode("utf-8")
+                assert 18 + nl == len(body)
+                layers.append((name, lflags))
+            elif ctype == 0x2005:
+                li, x, y, op, ct = struct.unpack_from("<HhhBH", body, 0)
+                assert ct == 2 and op == 255
+                assert struct.unpack_from("<h", body, 9)[0] == 0      # z-index
+                assert body[11:16] == b"\x00" * 5
+                cw, ch = struct.unpack_from("<HH", body, 16)
+                raw = zlib.decompress(body[20:])
+                assert len(raw) == cw * ch
+                cels.append((li, x, y, cw, ch))
+            else:
+                warnings.append(f"Unsupported chunk type {ctype}")
+            cpos += csize
+        assert cpos == pos + fsize, (cpos, pos + fsize)
+        pos += fsize
+    assert pos == len(data)
+    return {"types": types, "warnings": warnings, "layers": layers, "cels": cels,
+            "pal_entries": pal_entries, "ncolors": ncolors}
+
+
+def test_aseprite_spec_audit_byte_offsets():
+    """Byte-offset audit against ase-file-specs.md / aseprite_decoder.cpp."""
+    from gridlock.aseprite_io import build_aseprite
+
+    idx = np.zeros((12, 14), dtype=np.uint8)
+    idx[1:5, 2:6] = 1
+    idx[6:11, 5:12] = 2
+    pm = np.zeros((12, 14), dtype=np.int32)
+    pm[1:5, 2:6] = 1
+    pm[6:11, 5:12] = 2
+    pal = ["#C86432", "#3282C8", "#50B478"]
+    data = build_aseprite(idx, pal, pm, ["머리", "wing"])
+
+    scan = _aseprite_like_scan(data)
+    assert scan["warnings"] == []                                  # zero warnings
+    assert set(scan["types"]) == {0x2019, 0x2004, 0x2005}          # never type 0
+    assert scan["types"].count(0x2019) == 1
+    assert scan["types"].count(0x2004) == 2 and scan["types"].count(0x2005) == 2
+    assert [n for n, _ in scan["layers"]] == ["머리", "wing"]
+    assert scan["pal_entries"] == len(pal) + 1
+    assert scan["ncolors"] == len(pal) + 1
+    assert scan["cels"] == [(0, 2, 1, 4, 4), (1, 5, 6, 7, 5)]
+
+    # palette entries carry no un-flagged name strings: 20B header + 6B/entry
+    first_chunk = 128 + 16
+    csize, ctype = struct.unpack_from("<IH", data, first_chunk)
+    assert ctype == 0x2019 and csize == 6 + 20 + 6 * (len(pal) + 1)
+
+
+def test_aseprite_roundtrip_matches_aseprite_decoder_rules():
+    """The parser must reject a palette entry whose name is written without
+    the HAS_NAME flag (the exact bug that produced 'Unsupported chunk type 0')."""
+    from gridlock import aseprite_io as A
+
+    idx = np.zeros((6, 6), dtype=np.uint8)
+    idx[1:3, 1:3] = 1
+    pm = np.zeros((6, 6), dtype=np.int32)
+    pm[1:3, 1:3] = 1
+    good = A.build_aseprite(idx, ["#FF0000"], pm, ["a"])
+    A.parse_aseprite(good)
+
+    # splice an un-flagged name STRING after entry 0 in the palette chunk
+    pos = 128 + 16
+    csize, ctype = struct.unpack_from("<IH", good, pos)
+    assert ctype == 0x2019
+    body = good[pos + 6:pos + csize]
+    bad_body = body[:20 + 6] + struct.pack("<H", 11) + b"transparent" + body[20 + 6:]
+    bad_chunk = struct.pack("<IH", 6 + len(bad_body), 0x2019) + bad_body
+    rest = good[pos + csize:]
+    bad = bytearray(good[:pos] + bad_chunk + rest)
+    # keep frame/file sizes consistent so only the palette layout is wrong
+    frame_size = len(bad) - 128
+    struct.pack_into("<I", bad, 128, frame_size)
+    struct.pack_into("<I", bad, 0, len(bad))
+    with pytest.raises(ValueError):
+        A.parse_aseprite(bytes(bad))
+
+    # and a decoder that follows aseprite_decoder.cpp's rules (read a name only
+    # when HAS_NAME is set) lands mid-chunk and reports an unknown chunk type
+    pos = 128
+    fsize, _fm, _old, _dur = struct.unpack_from("<IHHH", bytes(bad), pos)
+    nchunks = struct.unpack_from("<I", bytes(bad), pos + 12)[0]
+    cpos = pos + 16
+    warnings = []
+    for _c in range(nchunks):
+        csize, ctype = struct.unpack_from("<IH", bytes(bad), cpos)
+        body = bytes(bad)[cpos + 6:cpos + csize]
+        if ctype == 0x2019:
+            n = struct.unpack_from("<I", body, 0)[0]
+            q = 20
+            for _i in range(n):
+                efl = struct.unpack_from("<H", body, q)[0]
+                q += 6
+                if efl & 1:
+                    q += 2 + struct.unpack_from("<H", body, q)[0]
+            if q != len(body):  # decoder would stop here and mis-seek
+                warnings.append("palette size mismatch")
+        elif ctype not in (0x2004, 0x2005):
+            warnings.append(f"Unsupported chunk type {ctype}")
+        cpos += csize
+    assert warnings
+
+
 # --- 4) Parts ZIP -------------------------------------------------------------
 
 def _studio_client(tmp_path, pid="parts"):
@@ -536,12 +699,16 @@ def test_static_ui_has_parts_panel():
         html = html_path.read_text(encoding="utf-8")
         for needle in ('id="parts-propose"', 'id="parts-list"', 'id="parts-merge"',
                        'id="parts-brush"', 'id="parts-export-aseprite"', 'id="parts-export-zip"',
-                       'data-i18n="parts.title"', 'id="parts-undo"', 'id="parts-redo"'):
+                       'data-i18n="parts.title"', 'id="parts-undo"', 'id="parts-redo"',
+                       'id="parts-select-all"', 'data-i18n="parts.selectAll"'):
             assert needle in html, (html_path, needle)
     js = (STATIC / "js" / "app.js").read_text(encoding="utf-8")
     for needle in ("partsPropose", "partsExport", "partsBrushDown", "partsEdit",
-                   "partsPartMap", "partsOverlay"):
+                   "partsPartMap", "partsOverlay", "partsSelectAll",
+                   "parts.selectNone"):
         assert needle in js, needle
+    # the overlay fill must stay translucent (owner: original colors must show)
+    assert "0.34 : 0.20" in js and "0.55" not in js.split("buildPartsOverlay")[1][:1200]
     for needle in ('partsUrl("/propose")', 'partsUrl("/edit")', '"/export?format="'):
         assert needle in js, needle
     css = (STATIC / "styles.css").read_text(encoding="utf-8")
@@ -647,6 +814,17 @@ def test_e2e_parts_panel_checkbox_merge_rename_brush(tmp_path):
             k0 = pg.evaluate("window.__gl.parts.count")
             assert k0 >= 2
             assert pg.evaluate("document.querySelectorAll('#parts-list .parts-row').length") == k0
+
+            # Select all / Deselect all toggles the whole selection
+            assert not pg.is_disabled("#parts-select-all")
+            pg.click("#parts-select-all")
+            assert pg.evaluate("window.__gl.partsSelected.size") == k0
+            assert pg.evaluate("document.querySelectorAll('#parts-list input[type=checkbox]:checked').length") == k0
+            assert pg.inner_text("#parts-select-all").strip() == "전체 해제"
+            pg.click("#parts-select-all")
+            assert pg.evaluate("window.__gl.partsSelected.size") == 0
+            assert pg.is_disabled("#parts-merge")
+            assert pg.inner_text("#parts-select-all").strip() == "전체 선택"
 
             # checkbox selection enables Merge; merge reduces the count
             pg.click("#parts-list .parts-row:nth-child(1) input[type=checkbox]")

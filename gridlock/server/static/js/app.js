@@ -2239,6 +2239,7 @@
       $("parts-new-part").classList.toggle("primary", state.partsNewTarget);
       renderPartsList();
     });
+    if ($("parts-select-all")) $("parts-select-all").addEventListener("click", function () { partsSelectAll(); });
     if ($("parts-export-aseprite")) $("parts-export-aseprite").addEventListener("click", function () { partsExport("aseprite"); });
     if ($("parts-export-zip")) $("parts-export-zip").addEventListener("click", function () { partsExport("zip"); });
     $("undo-btn").addEventListener("click", undoPalette);
@@ -2329,7 +2330,7 @@
         if (!id) continue;
         if (state.partsHidden.has(id)) continue;
         const active = (id === state.partsActive);
-        c2.globalAlpha = active ? 0.55 : 0.32;
+        c2.globalAlpha = active ? 0.34 : 0.20;
         c2.fillStyle = partColor(id);
         c2.fillRect(ex[c], ey[r], ex[c + 1] - ex[c], ey[r + 1] - ey[r]);
       }
@@ -2441,6 +2442,14 @@
       toast(t("toast.partsExported", { name: name }));
     } catch (e) { toast(t("toast.partsExportFail", { msg: e.message }), true); }
   }
+  function partsSelectAll() {
+    const j = state.parts;
+    if (!j || !j.exists || !j.parts || !j.parts.length) return;
+    const all = j.parts.every(function (p) { return state.partsSelected.has(p.id); });
+    state.partsSelected.clear();
+    if (!all) j.parts.forEach(function (p) { state.partsSelected.add(p.id); });
+    renderPartsList();
+  }
   function renderPartsList() {
     const list = $("parts-list"); if (!list) return;
     const j = state.parts;
@@ -2457,6 +2466,12 @@
       const b = $(id); if (b) b.disabled = !has;
     });
     const mergeBtn = $("parts-merge"); if (mergeBtn) mergeBtn.disabled = state.partsSelected.size < 2;
+    const selBtn = $("parts-select-all");
+    if (selBtn) {
+      const allSel = has && j.parts.every(function (p) { return state.partsSelected.has(p.id); });
+      selBtn.disabled = !has;
+      selBtn.textContent = t(allSel ? "parts.selectNone" : "parts.selectAll");
+    }
     const tgt = $("parts-target");
     if (tgt) tgt.textContent = state.partsNewTarget ? t("parts.targetNew") : t("parts.targetFmt", { id: state.partsActive });
     if (!has) return;

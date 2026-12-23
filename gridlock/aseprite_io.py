@@ -49,14 +49,21 @@ def _chunk(ctype: int, data: bytes) -> bytes:
 
 
 def _palette_chunk(palette_hex: Sequence[str]) -> bytes:
-    """0x2019 palette: entry 0 is transparent, entries 1..N are the sprite palette."""
-    entries = [(0, 0, 0, 0, "transparent")]
+    """0x2019 palette: entry 0 is transparent, entries 1..N are the sprite palette.
+
+    Per the spec an entry is ``WORD flags, BYTE r, g, b, a`` and a name STRING
+    only follows when ``flags & 1`` (HAS_NAME).  Writing the name string without
+    setting that flag makes Aseprite's decoder advance 6 bytes per entry and
+    land in the middle of the next chunk (which then reads as chunk type 0,
+    "Unsupported chunk type 0").  We write no entry names at all.
+    """
+    entries = [(0, 0, 0, 0)]
     for h in palette_hex:
         hh = h.lstrip("#")
-        entries.append((int(hh[0:2], 16), int(hh[2:4], 16), int(hh[4:6], 16), 255, ""))
+        entries.append((int(hh[0:2], 16), int(hh[2:4], 16), int(hh[4:6], 16), 255))
     body = struct.pack("<III", len(entries), 0, len(entries) - 1) + b"\x00" * 8
-    for r, g, b, a, name in entries:
-        body += struct.pack("<HBBBB", 0, r, g, b, a) + _string(name)
+    for r, g, b, a in entries:
+        body += struct.pack("<HBBBB", 0, r, g, b, a)
     return _chunk(CHUNK_PALETTE, body)
 
 
@@ -109,12 +116,6 @@ def build_aseprite(idx: np.ndarray, palette_hex: Sequence[str],
     payload = b"".join(chunks)
     frame_size = 16 + len(payload)
     frame = struct.pack("<IHHH2sI", frame_size, FRAME_MAGIC, len(chunks), 100, b"\x00\x00", len(chunks)) + payload
-    header = struct.pack(
-        "<IHHHHHIHII B3s HBB hhHH",
-        # filled below with explicit offsets
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, b"\x00\x00\x00", 0, 0, 0, 0, 0, 0, 0,
-    )
-    # rebuild the 128-byte header explicitly
     hb = bytearray()
     hb += struct.pack("<I", 128 + len(frame))       # file size
     hb += struct.pack("<H", HEADER_MAGIC)
@@ -166,17 +167,24 @@ def parse_aseprite(data: bytes) -> dict[str, Any]:
             csize, ctype = struct.unpack_from("<IH", data, cpos)
             if csize < 6 or cpos + csize > fend:
                 raise ValueError("bad chunk size")
+            if ctype not in (CHUNK_PALETTE, CHUNK_LAYER, CHUNK_CEL):
+                raise ValueError(f"unsupported chunk type 0x{ctype:04X}")
             body = data[cpos + 6:cpos + csize]
             if ctype == CHUNK_PALETTE:
                 n, first, last = struct.unpack_from("<III", body, 0)
                 p = 20
                 pal = []
                 for i in range(n):
-                    _fl, r, g, b, a = struct.unpack_from("<HBBBB", body, p)
+                    fl, r, g, b, a = struct.unpack_from("<HBBBB", body, p)
                     p += 6
-                    nl = struct.unpack_from("<H", body, p)[0]
-                    p += 2 + nl
-                    pal.append({"r": r, "g": g, "b": b, "a": a, "index": first + i})
+                    nm = ""
+                    if fl & 0x01:  # HAS_NAME
+                        nl = struct.unpack_from("<H", body, p)[0]
+                        p += 2 + nl
+                        nm = body[p - nl:p].decode("utf-8", "replace")
+                    pal.append({"r": r, "g": g, "b": b, "a": a, "index": first + i, "name": nm})
+                if p != len(body):
+                    raise ValueError(f"palette chunk has {len(body) - p} trailing bytes")
                 out["palette"] = pal
             elif ctype == CHUNK_LAYER:
                 (lflags, ltype, child, dw, dh, blend, opacity) = struct.unpack_from("<HHHHHHB", body, 0)
@@ -195,7 +203,11 @@ def parse_aseprite(data: bytes) -> dict[str, Any]:
                 out["cels"].append({"layer": layer, "x": x, "y": y, "w": ww, "h": hh,
                                     "pixels": pix.copy()})
             cpos += csize
+        if cpos != fend:
+            raise ValueError(f"frame has {fend - cpos} trailing bytes after chunks")
         pos = fend
+    if pos != len(data):
+        raise ValueError(f"file has {len(data) - pos} trailing bytes")
     return out
 
 
