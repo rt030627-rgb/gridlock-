@@ -41,6 +41,9 @@ PROPOSE_DEFAULTS = {
     "seam_delta_e": 0.10,
     # min part area as a fraction of the island area (scale-adaptive floor)
     "min_part_frac": 0.008,
+    # v0.6.5: seeds whose saddle is >= this share of the smaller peak share one
+    # body (no neck) and are merged instead of bisecting the torso
+    "saddle_merge_ratio": 0.80,
 }
 
 
@@ -328,6 +331,164 @@ def _relabel(lab: np.ndarray, mask: np.ndarray) -> np.ndarray:
     return lut[lab]
 
 
+def _gradient_cost(idx: np.ndarray, palette_hex: Sequence[str],
+                   delta_e: float = 0.10) -> np.ndarray:
+    """v0.6.5: per-pixel crossing cost from the OKLab colour gradient.
+
+    A dark outline or colour seam between two pixels gets a quadratic penalty,
+    so a geodesic flood crosses the seam only after travelling through open
+    colour.  Returns a float32 (H, W) map, 1.0 on flat colour.
+    """
+    vals = [int(v) for v in np.unique(idx[idx > 0])]
+    g = np.zeros(idx.shape, dtype=np.float32)
+    if not vals:
+        return np.ones(idx.shape, dtype=np.float32)
+    lab = np.zeros((256, 3), dtype=np.float64)
+    for v in vals:
+        hx = palette_hex[v - 1] if v - 1 < len(palette_hex) else "#000000"
+        lab[v] = srgb8_to_oklab(_hex_to_rgb(hx))
+    L = lab[idx]
+    h, w = idx.shape
+    for dy, dx in ((1, 0), (0, 1)):
+        nb = np.zeros_like(L); nbi = np.zeros_like(idx)
+        nb[:h - dy, :w - dx] = L[dy:, dx:]
+        nbi[:h - dy, :w - dx] = idx[dy:, dx:]
+        d = np.sqrt(((L - nb) ** 2).sum(axis=-1))
+        d = np.where((nbi > 0) & (idx > 0), d, 0.0)
+        g = np.maximum(g, d.astype(np.float32))
+    ref = max(float(delta_e), 1e-6)
+    cost = 1.0 + 30.0 * (g / ref) ** 2
+    return np.minimum(cost, 50.0).astype(np.float32)
+
+
+def _geodesic_flood(mask: np.ndarray, seeds_xy: list[tuple[int, int]],
+                    cost: np.ndarray, max_iter: int = 400) -> np.ndarray:
+    """Multi-source shortest-path flood over ``mask`` with per-pixel cost.
+
+    Pure numpy relaxation (no scipy): every pass relaxes the four
+    neighbourhoods at once until the labels stop changing.  Seam pixels have a
+    high crossing cost, so a part stops at an outline instead of crossing it.
+    """
+    inf = np.float32(1e9)
+    dist = np.full(mask.shape, inf, dtype=np.float32)
+    lab = np.zeros(mask.shape, dtype=np.int32)
+    for k, (y, x) in enumerate(seeds_xy, start=1):
+        dist[y, x] = 0.0
+        lab[y, x] = k
+    h, w = mask.shape
+    for _ in range(max_iter):
+        changed = False
+        for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            ys0, ys1 = max(0, dy), min(h, h + dy)
+            xs0, xs1 = max(0, dx), min(w, w + dx)
+            yd0, yd1 = max(0, -dy), min(h, h - dy)
+            xd0, xd1 = max(0, -dx), min(w, w - dx)
+            nd = np.full(mask.shape, inf, dtype=np.float32)
+            nl = np.zeros(mask.shape, dtype=np.int32)
+            nd[ys0:ys1, xs0:xs1] = dist[yd0:yd1, xd0:xd1] + cost[yd0:yd1, xd0:xd1]
+            nl[ys0:ys1, xs0:xs1] = lab[yd0:yd1, xd0:xd1]
+            better = (nd < dist) & (nl > 0) & mask
+            if better.any():
+                dist = np.where(better, nd, dist)
+                lab = np.where(better, nl, lab)
+                changed = True
+        if not changed:
+            break
+    return lab
+
+
+def _saddle_merge(sm: np.ndarray, D: np.ndarray,
+                  seeds_xy: list[tuple[int, int]],
+                  ratio: float = 0.80) -> list[tuple[int, int]]:
+    """v0.6.5: drop seeds that sit in the same thick body (no real neck).
+
+    A distance-transform peak inside a uniform torso is not a limb: the flood
+    would bisect the torso with a straight cut.  Flood without barriers, read
+    the saddle (highest D on the basin boundary) between every adjacent pair,
+    and merge a pair when its saddle is close to the smaller peak
+    (>= ``ratio`` x min(peak)).  A real neck has a low saddle and survives.
+    """
+    if len(seeds_xy) < 2:
+        return seeds_xy
+    n = len(seeds_xy)
+    peak = np.array([float(D[y, x]) for y, x in seeds_xy])
+    sd = np.zeros(sm.shape, dtype=np.int32)
+    for k, (y, x) in enumerate(seeds_xy, start=1):
+        sd[y, x] = k
+    lab = _flood_labels(sm, D, sd, barrier=None)
+    h, w = sm.shape
+    saddles: dict[tuple[int, int], float] = {}
+    for dy, dx in ((1, 0), (0, 1)):
+        a = lab[:h - dy, :w - dx]; b = lab[dy:, dx:]
+        da = D[:h - dy, :w - dx]; db = D[dy:, dx:]
+        m = (a > 0) & (b > 0) & (a != b)
+        if not m.any():
+            continue
+        for aa, bb, lv in zip(a[m].tolist(), b[m].tolist(),
+                              np.minimum(da[m], db[m]).tolist()):
+            key = (min(aa, bb), max(aa, bb))
+            if lv > saddles.get(key, -1.0):
+                saddles[key] = float(lv)
+    groups = {k: [k] for k in range(1, n + 1)}
+    for _ in range(n):
+        best = None
+        for (a, b), lvl in saddles.items():
+            ga = [k for k, v in groups.items() if a in v]
+            gb = [k for k, v in groups.items() if b in v]
+            if not ga or not gb or ga[0] == gb[0]:
+                continue
+            ga, gb = ga[0], gb[0]
+            if lvl >= ratio * min(peak[ga - 1], peak[gb - 1]):
+                if best is None or lvl > best[0]:
+                    best = (lvl, ga, gb)
+        if best is None:
+            break
+        _, ga, gb = best
+        keep, drop = (ga, gb) if peak[ga - 1] >= peak[gb - 1] else (gb, ga)
+        groups[keep] += groups.pop(drop)
+    return [seeds_xy[max(mem, key=lambda m: peak[m - 1]) - 1] for mem in groups.values()]
+
+
+def _cleanup_fragments(lab: np.ndarray, mask: np.ndarray, min_area: int) -> np.ndarray:
+    """v0.6.5: every part is one connected piece — absorb stray fragments.
+
+    A 1-px pixel of a part disconnected from its body (the 'phantom' shard the
+    owner saw) is moved into the neighbour part it touches most.  A fragment
+    with no neighbour at all is cleared so ``_grow_any`` re-fills it.
+    """
+    out = lab.copy()
+    ids = [int(i) for i in np.unique(out[mask]) if i > 0]
+    h, w = out.shape
+    for pid in ids:
+        m = out == pid
+        comp, n = label_components(m, conn8=True)
+        if n <= 1:
+            continue
+        sizes = np.bincount(comp.ravel())[1:]
+        main = int(np.argmax(sizes)) + 1
+        for c in range(1, n + 1):
+            if c == main:
+                continue
+            frag = comp == c
+            nb = np.zeros_like(out)
+            for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1),
+                           (1, 1), (1, -1), (-1, 1), (-1, -1)):
+                ys0, ys1 = max(0, dy), min(h, h + dy)
+                xs0, xs1 = max(0, dx), min(w, w + dx)
+                yd0, yd1 = max(0, -dy), min(h, h - dy)
+                xd0, xd1 = max(0, -dx), min(w, w - dx)
+                nb[ys0:ys1, xs0:xs1] = np.maximum(nb[ys0:ys1, xs0:xs1],
+                                                  out[yd0:yd1, xd0:xd1])
+            vals = nb[frag]
+            vals = vals[(vals > 0) & (vals != pid)]
+            if vals.size:
+                cnt = np.bincount(vals)
+                out[frag] = int(np.argmax(cnt))
+            else:
+                out[frag] = 0
+    return out
+
+
 def _watershed_split(island: np.ndarray, idx: np.ndarray, palette_hex: Sequence[str],
                      opts: dict[str, Any], budget: int) -> np.ndarray | None:
     """Scale-adaptive split: distance-transform peaks + priority flood.
@@ -366,6 +527,10 @@ def _watershed_split(island: np.ndarray, idx: np.ndarray, palette_hex: Sequence[
         full = np.where(island, full, 0).astype(np.int32)
         full = _grow_any(full, island)
         full = _merge_small(full, island, min_area)
+        # v0.6.5: a part must be one connected piece — absorb stray fragments
+        # (the 1-px 'phantom' shard) into the neighbour they touch most
+        full = _cleanup_fragments(full, island, min_area)
+        full = _grow_any(full, island)
         full = _relabel(full, island)
         return full if int(full.max()) >= 2 else None
 
@@ -438,20 +603,40 @@ def _watershed_split(island: np.ndarray, idx: np.ndarray, palette_hex: Sequence[
                     if fin is not None:
                         cands.append(fin)
 
-    # --- 2) distance-transform peak seeds (previous behaviour) ----------------
+    # --- 2) distance-transform peak seeds (v0.6.5: geodesic seam-following) ---
     sep = max(3.0, mx * 0.45)
     seeds_xy = _nms_peaks(D, sm, sep, max(2, target))
     if len(seeds_xy) < 2:
         # fall back to a smaller separation so we still find a neck
         seeds_xy = _nms_peaks(D, sm, max(2.0, mx * 0.25), max(2, target))
+    # v0.6.5: merge seeds that share one thick body (a saddle nearly as high as
+    # the smaller peak is not a neck) so the flood does not bisect a torso
+    seeds_xy = _saddle_merge(sm, D, seeds_xy, float(opts.get("saddle_merge_ratio", 0.80)))
     if len(seeds_xy) >= 2:
-        seeds = np.zeros(D.shape, dtype=np.int32)
-        for k, (y, x) in enumerate(seeds_xy, start=1):
-            seeds[y, x] = k
-        lab = _flood_labels(sm, D, seeds, barrier=bar_sm)
+        # v0.6.5: flood on the colour-gradient cost so the cut follows dark
+        # outlines / colour seams instead of cutting straight across a body
+        cost_full = _gradient_cost(idx, palette_hex, float(opts.get("seam_delta_e", 0.10)))
+        if f > 1:
+            pad_h = sm.shape[0] * f
+            pad_w = sm.shape[1] * f
+            gp = np.ones((pad_h, pad_w), dtype=np.float32)
+            gp[:h, :w] = cost_full
+            cost_sm = gp.reshape(sm.shape[0], f, sm.shape[1], f).max(axis=(1, 3))
+        else:
+            cost_sm = cost_full
+        lab = _geodesic_flood(sm, seeds_xy, cost_sm)
         fin = _finish(lab)
         if fin is not None:
             cands.append(fin)
+        # keep the old thickness flood as a second candidate (a sprite whose
+        # gradient is uniform still gets the distance-transform watershed)
+        seeds = np.zeros(D.shape, dtype=np.int32)
+        for k, (y, x) in enumerate(seeds_xy, start=1):
+            seeds[y, x] = k
+        lab2 = _flood_labels(sm, D, seeds, barrier=bar_sm)
+        fin2 = _finish(lab2)
+        if fin2 is not None:
+            cands.append(fin2)
 
     if not cands:
         return None

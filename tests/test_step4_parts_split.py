@@ -775,8 +775,12 @@ def test_static_ui_has_parts_panel():
                    "partsPartMap", "partsOverlay", "partsSelectAll",
                    "parts.selectNone", "parts-target-parts"):
         assert needle in js, needle
-    # the overlay fill must stay translucent (owner: original colors must show)
-    assert "0.34 : 0.20" in js and "0.55" not in js.split("buildPartsOverlay")[1][:1200]
+    # v0.6.5: only the selected part(s) are tinted (0.34) with a crisp border;
+    # unselected parts are left transparent so the original colours show
+    body = js.split("function buildPartsOverlay")[1][:2600]
+    assert "partsFocusSet" in js and "partsHover" in js
+    assert "0.34" in body and "0.20" not in body
+    assert "0.55" not in body
     for needle in ('partsUrl("/propose")', 'partsUrl("/edit")', '"/export?format="'):
         assert needle in js, needle
     css = (STATIC / "styles.css").read_text(encoding="utf-8")

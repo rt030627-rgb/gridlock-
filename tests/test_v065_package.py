@@ -163,9 +163,11 @@ def test_mixel_warning_half_cell_mixel_triggers():
     res = run_stage_a(arr, grid_override=go)
     mw = res.report.mixel_warning
     assert mw["warn"] is True
-    assert mw["mixed_cells"] == 36
+    # v0.6.5 recalibration: only interior cells (all 4 neighbours foreground)
+    # count, so the 6x6 block has 4x4 = 16 mixed cells out of 36 fg cells.
+    assert mw["mixed_cells"] == 16
     assert mw["fg_cells"] == 36
-    assert mw["ratio"] == 1.0
+    assert mw["ratio"] == round(16 / 36, 4)
 
 
 def test_mixel_warning_mixed_pixel_size_half_sprite():

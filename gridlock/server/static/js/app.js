@@ -28,6 +28,7 @@
     partsHidden: new Set(),
     partsSelected: new Set(),
     partsActive: 1,
+    partsHover: 0,           // v0.6.5: part under the cursor (no selection -> hover tint)
     partsNewTarget: false,
     partsBrushOn: false,
     partsBrushSize: 2,
@@ -2334,8 +2335,17 @@
     return "hsl(" + h + ",70%,55%)";
   }
   function invalidatePartsOverlay() { state.partsOverlay = null; }
+  // v0.6.5: highlight ONLY the selected part(s).  Unselected parts stay fully
+  // transparent so the original sprite colours are readable; with no selection
+  // the canvas stays clean and a single part is tinted on hover.
+  function partsFocusSet() {
+    if (state.partsSelected && state.partsSelected.size) return state.partsSelected;
+    if (state.partsHover) { const s = new Set(); s.add(state.partsHover); return s; }
+    return null;
+  }
   function buildPartsOverlay() {
-    if (!state.partsPartMap || !state.result) { state.partsOverlay = null; return; }
+    const focus = partsFocusSet();
+    if (!state.partsPartMap || !state.result || !focus) { state.partsOverlay = null; return; }
     const W = state.imgW, H = state.imgH;
     const g = state.result.grid;
     const ex = edgesFromGrid(g, state.cols, W);
@@ -2344,15 +2354,27 @@
     cv.width = W; cv.height = H;
     const c2 = cv.getContext("2d");
     const pm = state.partsPartMap;
-    for (let r = 0; r < state.rows; r++) {
-      for (let c = 0; c < state.cols; c++) {
-        const id = pm[r * state.cols + c];
-        if (!id) continue;
-        if (state.partsHidden.has(id)) continue;
-        const active = (id === state.partsActive);
-        c2.globalAlpha = active ? 0.34 : 0.20;
+    const rows = state.rows, cols = state.cols;
+    function cellId(r, c) {
+      if (r < 0 || c < 0 || r >= rows || c >= cols) return 0;
+      return pm[r * cols + c];
+    }
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const id = pm[r * cols + c];
+        if (!id || !focus.has(id) || state.partsHidden.has(id)) continue;
+        const x0 = ex[c], y0 = ey[r], x1 = ex[c + 1], y1 = ey[r + 1];
+        c2.globalAlpha = 0.34;
         c2.fillStyle = partColor(id);
-        c2.fillRect(ex[c], ey[r], ex[c + 1] - ex[c], ey[r + 1] - ey[r]);
+        c2.fillRect(x0, y0, x1 - x0, y1 - y0);
+        // crisp border where the selected part meets a different part or the background
+        c2.globalAlpha = 0.95;
+        c2.fillStyle = partColor(id);
+        const t = Math.max(1, Math.round(Math.min(x1 - x0, y1 - y0) / 8));
+        if (cellId(r - 1, c) !== id) c2.fillRect(x0, y0, x1 - x0, t);
+        if (cellId(r + 1, c) !== id) c2.fillRect(x0, y1 - t, x1 - x0, t);
+        if (cellId(r, c - 1) !== id) c2.fillRect(x0, y0, t, y1 - y0);
+        if (cellId(r, c + 1) !== id) c2.fillRect(x1 - t, y0, t, y1 - y0);
       }
     }
     c2.globalAlpha = 1;
@@ -2469,7 +2491,10 @@
     const all = j.parts.every(function (p) { return state.partsSelected.has(p.id); });
     state.partsSelected.clear();
     if (!all) j.parts.forEach(function (p) { state.partsSelected.add(p.id); });
+    state.partsHover = 0;
+    invalidatePartsOverlay();
     renderPartsList();
+    draw();
   }
   function renderPartsList() {
     const list = $("parts-list"); if (!list) return;
@@ -2510,6 +2535,8 @@
         ev.stopPropagation();
         if (cb.checked) state.partsSelected.add(p.id); else state.partsSelected.delete(p.id);
         if ($("parts-merge")) $("parts-merge").disabled = state.partsSelected.size < 2;
+        invalidatePartsOverlay();
+        draw();
       });
       const sw = document.createElement("span");
       sw.className = "parts-swatch"; sw.style.background = p.dominant_color || partColor(p.id);
@@ -2541,6 +2568,14 @@
         invalidatePartsOverlay(); renderPartsList(); draw();
       });
       row.appendChild(cb); row.appendChild(sw); row.appendChild(nm); row.appendChild(px); row.appendChild(eye);
+      row.addEventListener("mouseenter", function () {
+        if (state.partsSelected.size) return;
+        state.partsHover = p.id; invalidatePartsOverlay(); draw();
+      });
+      row.addEventListener("mouseleave", function () {
+        if (state.partsHover !== p.id) return;
+        state.partsHover = 0; invalidatePartsOverlay(); draw();
+      });
       row.addEventListener("click", function (ev) {
         if (ev.target && (ev.target.tagName === "INPUT" || ev.target.tagName === "BUTTON")) return;
         state.partsActive = p.id; state.partsNewTarget = false;

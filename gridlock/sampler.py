@@ -560,17 +560,47 @@ def _minority_pass(
 
 # --- v0.6.5: mixed-pixel-size (mixel) diagnostic ------------------------------
 # Purely diagnostic: never changes a single output pixel (golden stays 0 diff).
+#
 # A "mixel" cell is a foreground cell that two distinct colours split roughly
 # half-and-half — the signature of a sprite whose pixels come in two sizes (or
-# of a grid that is slightly off).  We count those cells with the same weighted
-# 2-means the minority pass uses, then report mixed_cells / fg_cells / ratio.
+# of a grid that is slightly off).
+#
+# v0.6.5 re-calibration (real-machine fix): on real AI sprites at pitch 3 a
+# 1 px outline or colour border that crosses a cell leaves 33-44 % of the cell
+# in the neighbour's colour.  Those cells are NOT mixels — they are ordinary
+# outline cells, and counting them gave 14-23 % false positives on clean
+# sprites.  A cell now counts only when it is
+#   * interior  — all four orthogonal neighbour cells are foreground (an edge
+#                 cell always has a legitimate two-colour boundary), and
+#   * unexplained — its minority colour is not simply the dominant colour of
+#                 one of those four neighbours (a border cell is explained by
+#                 the neighbour it touches; a mixed-pixel cell is not), or
+#   * complex  — its two colours alternate inside the cell (the per-pixel
+#                 label map has at least h+w transitions, i.e. the pattern is
+#                 not a single straight cut).
+# Genuine half-pitch / mixed-size cells keep their alternating pattern and
+# their unexplained minority, so they still trigger the warning.
 
 MIXEL_RATIO_MIN = 0.30      # minority share must be >= 30 % of the cell
 MIXEL_DELTA_E = 0.08        # the two colours must actually differ (OKLab)
 MIXEL_VAR_GATE = 0.004      # same variance gate as the minority pass
+MIXEL_NEIGH_TOL = 0.10      # OKLab distance that explains a minority colour
 MIXEL_WARN_RATIO = 0.05     # warn when >= 5 % of foreground cells are mixed
 MIXEL_WARN_CELLS = 8        # ... and at least 8 such cells exist
 _MIXEL_MAX_CELLS = 40000    # deterministic subsample cap for huge photos
+
+
+def _mixel_cell_mean(rgba: np.ndarray, fg: np.ndarray,
+                     y0: int, y1: int, x0: int, x1: int) -> np.ndarray | None:
+    """Weighted OKLab mean colour of one cell (None when it has no weight)."""
+    cell = rgba[y0:y1, x0:x1]
+    ww = (cell[:, :, 3].astype(np.float64) / 255.0
+          * fg[y0:y1, x0:x1].astype(np.float64)).reshape(-1)
+    tot = float(ww.sum())
+    if tot <= 0.0:
+        return None
+    ll = rgb8_to_oklab_arr(cell[:, :, :3].reshape(-1, 3))
+    return (ll * ww[:, None]).sum(0) / tot
 
 
 def _mixel_scan(rgba: np.ndarray, fg: np.ndarray,
@@ -578,8 +608,10 @@ def _mixel_scan(rgba: np.ndarray, fg: np.ndarray,
                 opaque: np.ndarray, var: np.ndarray,
                 ratio_min: float = MIXEL_RATIO_MIN,
                 delta_e: float = MIXEL_DELTA_E,
-                max_cells: int = _MIXEL_MAX_CELLS) -> dict:
-    """Count foreground cells whose two dominant colours split the cell."""
+                max_cells: int = _MIXEL_MAX_CELLS,
+                neigh_tol: float = MIXEL_NEIGH_TOL) -> dict:
+    """Count interior foreground cells that two colours split without a border reason."""
+    rows, cols = opaque.shape
     fg_cells = int(opaque.sum())
     cand = opaque & (var > MIXEL_VAR_GATE)
     rr, cc = np.nonzero(cand)
@@ -591,6 +623,15 @@ def _mixel_scan(rgba: np.ndarray, fg: np.ndarray,
         stride = int(np.ceil(total_cand / float(max_cells)))
         rr, cc = rr[::stride], cc[::stride]
         scale = float(total_cand) / float(len(rr))
+    # interior = all four orthogonal neighbour cells are foreground
+    interior = np.zeros(len(rr), dtype=bool)
+    if rows >= 3 and cols >= 3:
+        ok = (rr > 0) & (cc > 0) & (rr < rows - 1) & (cc < cols - 1)
+        rr_s = np.clip(rr, 1, max(1, rows - 2))
+        cc_s = np.clip(cc, 1, max(1, cols - 2))
+        ok &= (opaque[rr_s - 1, cc_s] & opaque[rr_s + 1, cc_s]
+               & opaque[rr_s, cc_s - 1] & opaque[rr_s, cc_s + 1])
+        interior = ok
     hs = (y1c[rr] - y0c[rr]).astype(np.int64)
     ws = (x1c[cc] - x0c[cc]).astype(np.int64)
     key = hs * np.int64(100000) + ws
@@ -607,17 +648,30 @@ def _mixel_scan(rgba: np.ndarray, fg: np.ndarray,
         if n > 64:
             # large patch: scalar 2-means per cell (rare)
             for i in sel:
-                ll = rgb8_to_oklab_arr(rgba[int(y0c[rr[i]]):int(y1c[rr[i]]),
-                                            int(x0c[cc[i]]):int(x1c[cc[i]]), :3]).reshape(-1, 3)
-                wwv = (rgba[int(y0c[rr[i]]):int(y1c[rr[i]]),
-                            int(x0c[cc[i]]):int(x1c[cc[i]]), 3].astype(np.float64) / 255.0
-                       * fg[int(y0c[rr[i]]):int(y1c[rr[i]]),
-                            int(x0c[cc[i]]):int(x1c[cc[i]])].astype(np.float64)).reshape(-1)
+                y0 = int(y0c[rr[i]]); y1 = int(y1c[rr[i]])
+                x0 = int(x0c[cc[i]]); x1 = int(x1c[cc[i]])
+                ll = rgb8_to_oklab_arr(rgba[y0:y1, x0:x1, :3]).reshape(-1, 3)
+                wwv = (rgba[y0:y1, x0:x1, 3].astype(np.float64) / 255.0
+                       * fg[y0:y1, x0:x1].astype(np.float64)).reshape(-1)
                 res = _two_means(ll, wwv)
                 if res is None:
                     continue
                 dom, mino, ratio = res
-                if ratio >= ratio_min and float(np.sqrt(((mino - dom) ** 2).sum())) >= delta_e:
+                if ratio < ratio_min or float(np.sqrt(((mino - dom) ** 2).sum())) < delta_e:
+                    continue
+                if not interior[i]:
+                    continue
+                # complex test needs the per-pixel labels
+                labl = _mixel_labels(ll, wwv, dom, mino)
+                if labl is None:
+                    continue
+                l3 = labl.reshape(hh, ww_)
+                tr = int((l3[:-1, :] != l3[1:, :]).sum()) + int((l3[:, :-1] != l3[:, 1:]).sum())
+                if tr >= hh + ww_:
+                    mixed += 1
+                    continue
+                if not _mixel_neigh_explains(rgba, fg, opaque, rr[i], cc[i], mino,
+                                             y0c, y1c, x0c, x1c, neigh_tol):
                     mixed += 1
             continue
         ys = y0c[r_sel][:, None] + np.arange(hh)[None, :]
@@ -658,11 +712,57 @@ def _mixel_scan(rgba: np.ndarray, fg: np.ndarray,
         denom = np.maximum(1e-12, w0 + w1)
         ratio = np.where(w0 >= w1, w1 / denom, w0 / denom)
         de = np.sqrt(((mino - dom) ** 2).sum(axis=1))
-        mixed += int(np.sum(valid & (ratio >= ratio_min) & (de >= delta_e)))
+        sel_mask = valid & (ratio >= ratio_min) & (de >= delta_e) & interior[sel]
+        if not sel_mask.any():
+            continue
+        l3 = labl.reshape(B, hh, ww_)
+        tr = ((l3[:, :-1, :] != l3[:, 1:, :]).sum(axis=(1, 2))
+              + (l3[:, :, :-1] != l3[:, :, 1:]).sum(axis=(1, 2)))
+        complex_ = tr >= (hh + ww_)
+        for i in np.flatnonzero(sel_mask):
+            if complex_[i]:
+                mixed += 1
+                continue
+            if not _mixel_neigh_explains(rgba, fg, opaque, int(rr[sel[i]]), int(cc[sel[i]]),
+                                         mino[i], y0c, y1c, x0c, x1c, neigh_tol):
+                mixed += 1
     if scale != 1.0:
         mixed = int(round(mixed * scale))
     return {"mixed_cells": int(mixed), "fg_cells": fg_cells,
             "ratio": float(mixed) / float(max(1, fg_cells)), "sampled": bool(scale != 1.0)}
+
+
+def _mixel_labels(ll: np.ndarray, ww: np.ndarray,
+                  dom: np.ndarray, mino: np.ndarray) -> np.ndarray | None:
+    """Per-pixel 0/1 labels for a large cell, by nearest of the two centroids."""
+    if ww.sum() <= 0:
+        return None
+    d0 = ((ll - dom) ** 2).sum(axis=1)
+    d1 = ((ll - mino) ** 2).sum(axis=1)
+    return (d1 < d0).astype(np.int64)
+
+
+def _mixel_neigh_explains(rgba: np.ndarray, fg: np.ndarray, opaque: np.ndarray,
+                          r: int, c: int, mino: np.ndarray,
+                          y0c: np.ndarray, y1c: np.ndarray,
+                          x0c: np.ndarray, x1c: np.ndarray, tol: float) -> bool:
+    """True when a 4-neighbour cell's mean colour is the cell's minority colour.
+
+    A cell whose minority colour is simply the colour of the neighbouring cell
+    is an ordinary border cell, not a mixed-pixel cell.
+    """
+    rows, cols = opaque.shape
+    for dr, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        r2 = r + dr; c2 = c + dc
+        if r2 < 0 or c2 < 0 or r2 >= rows or c2 >= cols or not opaque[r2, c2]:
+            continue
+        mu = _mixel_cell_mean(rgba, fg, int(y0c[r2]), int(y1c[r2]),
+                              int(x0c[c2]), int(x1c[c2]))
+        if mu is None:
+            continue
+        if float(np.sqrt(((mu - mino) ** 2).sum())) <= tol:
+            return True
+    return False
 
 
 def mixel_warning(rgba: np.ndarray, fg: np.ndarray,
