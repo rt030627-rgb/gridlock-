@@ -3,6 +3,7 @@ name: Release
 on:
   push:
     tags: ["v*"]
+    branches: ["build/**"]   # pre-tag build for owner real-machine check (no Release is created)
   workflow_dispatch:
 
 permissions:
