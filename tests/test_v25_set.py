@@ -317,3 +317,76 @@ def test_seam_transparent_edges_match():
     arr = np.zeros((5, 5, 4), dtype=np.uint8)   # all transparent
     rep = check_tile_seam(arr)
     assert rep["seamless"] is True
+
+
+# --- 5) engine metadata export (Godot .tres) ---------------------------------
+
+def test_sheet_engine_godot_writes_tres(tmp_path, capsys):
+    src = tmp_path / "src"
+    _sprite(src / "a.png")
+    _sprite(src / "b.png", seed=1)
+    out = tmp_path / "s.zip"
+    rc, j = _run_json(["sheet", str(src), "-o", str(out), "--engine", "godot",
+                       "--engine-animation", "walk", "--engine-fps", "8",
+                       "--json"], capsys)
+    assert rc == 0 and j["engine"]["name"] == "godot"
+    assert j["engine"]["file"] == "sheet_frames.tres"
+    assert j["engine"]["animation"] == "walk" and j["engine"]["fps"] == 8.0
+    zf = zipfile.ZipFile(out)
+    assert "sheet_frames.tres" in zf.namelist()
+    tres = zf.read("sheet_frames.tres").decode("utf-8")
+    assert '[gd_resource type="SpriteFrames"' in tres
+    assert 'path="res://sheet.png"' in tres
+    assert tres.count('[sub_resource type="AtlasTexture"') == 2
+    assert '"name": &"walk"' in tres and '"speed": 8.0' in tres
+    assert '"loop": true' in tres
+    js = json.loads(zf.read("sheet.json"))
+    assert js["meta"]["engine"]["name"] == "godot"
+    # the regions match sheet.json's frame rectangles
+    import re
+    regions = re.findall(r"region = Rect2\((\d+), (\d+), (\d+), (\d+)\)", tres)
+    assert len(regions) == 2
+    for fr, (x, y, w, h) in zip(js["frames"], regions):
+        f = fr["frame"]
+        assert (int(x), int(y), int(w), int(h)) == (f["x"], f["y"], f["w"], f["h"])
+
+
+def test_sheet_engine_absent_by_default(tmp_path, capsys):
+    src = tmp_path / "src"
+    _sprite(src / "a.png")
+    out = tmp_path / "s.zip"
+    rc, j = _run_json(["sheet", str(src), "-o", str(out), "--json"], capsys)
+    assert rc == 0 and "engine" not in j
+    zf = zipfile.ZipFile(out)
+    assert "sheet_frames.tres" not in zf.namelist()
+    assert "engine" not in json.loads(zf.read("sheet.json"))["meta"]
+
+
+def test_sheet_engine_godot_with_scale_and_no_loop(tmp_path, capsys):
+    src = tmp_path / "src"
+    _sprite(src / "a.png")
+    out = tmp_path / "s.zip"
+    rc, j = _run_json(["sheet", str(src), "-o", str(out), "--engine", "godot",
+                       "--scale", "4", "--engine-no-loop", "--json"], capsys)
+    assert rc == 0 and j["engine"]["loop"] is False
+    tres = zipfile.ZipFile(out).read("sheet_frames.tres").decode("utf-8")
+    assert '"loop": false' in tres
+    js = json.loads(zipfile.ZipFile(out).read("sheet.json"))
+    f = js["frames"][0]["frame"]
+    assert f"region = Rect2({f['x']}, {f['y']}, {f['w']}, {f['h']})" in tres
+
+
+def test_godot_tres_builder_unit():
+    from gridlock.engine_export import build_engine_meta
+
+    name, data, meta = build_engine_meta(
+        "godot", [{"x": 0, "y": 0, "w": 4, "h": 6}, {"x": 4, "y": 0, "w": 4, "h": 6}],
+        scale=2, animation="idle", fps=4.0, loop=False)
+    text = data.decode("utf-8")
+    assert name == "sheet_frames.tres"
+    assert meta == {"name": "godot", "file": "sheet_frames.tres", "animation": "idle",
+                    "fps": 4.0, "loop": False, "frames": 2}
+    assert text.count("AtlasTexture_") >= 2
+    assert "Rect2(0, 0, 8, 12)" in text
+    with pytest.raises(ValueError):
+        build_engine_meta("unity", [], scale=1)

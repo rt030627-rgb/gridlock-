@@ -189,6 +189,7 @@ MCP 클라이언트 설정(예: Claude Desktop `claude_desktop_config.json`)에 
 - **세트 전체 pitch 통일** — `gridlock sheet --pitch K[KX,KY]`(직접 지정) 또는 `--pitch-lock`(첫 프레임의 pitch)으로 모든 프레임을 같은 pitch로 샘플링하고 위상은 프레임마다 따로 탐색합니다. `sheet.json`에 `pitch_locked`·`pitch`·`pitch_source`가 기록됩니다. `--lock-grid`(pitch+phase)와는 함께 쓸 수 없습니다(exit 2 `E_BAD_SHEET_OPTION`).
 - **발 기준선 정렬** — `gridlock sheet --align-baseline`로 모든 프레임의 가장 아래 불투명 줄(발)을 하나의 지면 선에 맞춥니다. 캔버스 높이를 맞추고 `sheet.json`에 `baseline_aligned`·`baseline`·프레임별 `baseline_shifts`가 기록됩니다(`--json`에도).
 - **타일 이음새 검사** — `gridlock seam tile.png ...`(파일 또는 폴더)로 타일을 감아 좌/우, 위/아래 가장자리를 비교합니다. 가장자리 쌍마다 `compared`·`mismatch`·`mismatch_ratio`·`max_delta_e`·최대 64개 `positions`와 `seamless`를 보고합니다. 이음새가 없으면 exit 0, 있으면 exit 4(`EXIT_GATE`), `--tol`로 OKLab 색 거리 허용, `--report`로 JSON 저장.
+- **엔진 메타데이터 내보내기** — `gridlock sheet --engine godot`로 Godot 4 `SpriteFrames` 리소스 `sheet_frames.tres`(프레임마다 `AtlasTexture`, region은 시트 배율에 맞춤)를 `sheet.png`·`sheet.json`·`palette.gpl` 옆에 함께 넣습니다. `--engine-animation NAME`(기본 `default`), `--engine-fps 5`, `--engine-no-loop`. `sheet.json` meta에 `engine`이 기록됩니다.
 - **보호 마스크** — 스튜디오에서 보호할 셀을 칠하면 위상 정리(clean_topology)가 그 셀을 건드리지 않습니다.
 - **게임용 내보내기** — Indexed PNG(`IHDR` 컬러 타입 3 + `tRNS`, mode `P`, index 0 투명), GIMP/Aseprite `.gpl`, Aseprite JSON, 또는 셋을 묶은 `.zip`. 스튜디오 내보내기는 1× / 4× / 8× 확대(NEAREST)를 지원합니다(기본 1×는 Indexed PNG 그대로).
 

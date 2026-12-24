@@ -497,3 +497,8 @@ calibration 272·270 변동 0(구제 0, 역행 0). 골든 5/168 변동(모두 �
 ### 4. 타일 이음새 검사 (`gridlock seam`)
 - `gridlock/seam.py`: 타일을 감아(left↔right, top↔bottom) 가장자리 쌍마다 `compared`, `mismatch`, `mismatch_ratio`, `max_delta_e`, `positions`(최대 64)를 계산, `seamless` 판정. 투명↔투명 쌍은 ΔE 0. `--tol`로 OKLab 색 거리 허용(기본 0 = RGBA 정확 일치).
 - CLI `gridlock seam <files|folder> [--tol] [--recursive] [--report] [--json]`: 검사·보고만(수정 없음). 이음새 없으면 exit 0, 있으면 exit 4 `EXIT_GATE`(이전 "예약" 코드가 실제로 쓰임). `--json`에 `total`·`seamless_count`·`seam_count`·`seamless`·`tiles`, `warnings`에 `tile_seam`.
+
+### 5. 엔진 메타데이터 내보내기 (`gridlock sheet --engine godot`)
+- `gridlock/engine_export.py`: Godot 4 `SpriteFrames` `.tres` 텍스트(ext_resource `res://sheet.png`, 프레임마다 `AtlasTexture` sub_resource + `region = Rect2(x·scale, y·scale, w·scale, h·scale)`, animations 항목 name/speed/loop/duration). `sheet_frames.tres`를 Sheet ZIP에 추가.
+- CLI `--engine godot`(확장 가능: `ENGINES`), `--engine-animation`(기본 default), `--engine-fps`(5.0), `--engine-no-loop`. `sheet.json` meta `engine` = {name, file, animation, fps, loop, frames}, `--json`에도 `engine`.
+- 기본(engine 없음)은 ZIP 구성·바이트 불변. 다른 엔진 이름은 `E_BAD_ENGINE`.

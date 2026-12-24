@@ -820,6 +820,21 @@ def _pad_frames_uniform(frames: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def _engine_members(engine: str | None, placements: list[dict[str, Any]],
+                    scale: int, animation: str, fps: float,
+                    loop: bool) -> tuple[list[tuple[str, bytes]], dict[str, Any] | None]:
+    """v2.5: engine metadata member(s) for the sheet ZIP (e.g. Godot .tres)."""
+    if not engine:
+        return [], None
+    from ..engine_export import build_engine_meta
+
+    name, data, meta = build_engine_meta(
+        engine, placements, scale=scale, image="sheet.png",
+        animation=animation, fps=fps, loop=loop,
+    )
+    return [(name, data)], meta
+
+
 def _add_baseline_meta(meta: dict[str, Any], baseline: int | None,
                        shifts: list[int] | None, scale: int) -> None:
     """v2.5: feet baseline meta (absent when not aligned)."""
@@ -887,7 +902,11 @@ def build_sheet_zip_bytes(frames: list[dict[str, Any]], *, scale: int = 1,
                           locked_set_pitch: tuple[float, float] | None = None,
                           pitch_source: str | None = None,
                           baseline: int | None = None,
-                          baseline_shifts: list[int] | None = None) -> bytes:
+                          baseline_shifts: list[int] | None = None,
+                          engine: str | None = None,
+                          engine_animation: str = "default",
+                          engine_fps: float = 5.0,
+                          engine_loop: bool = True) -> bytes:
     """Build the Sheet ZIP bytes from per-frame index grids + palettes.
 
     ``frames`` = [{"filename": str, "idx": uint8 (rows, cols), "palette_hex": [...]}]
@@ -954,8 +973,13 @@ def build_sheet_zip_bytes(frames: list[dict[str, Any]], *, scale: int = 1,
                                               round(float(locked_phase[1]), 4)]
         js_bytes = (json.dumps(js, ensure_ascii=False, indent=1) + "\n").encode("utf-8")
         gpl = _gpl_text(pid, ["#000000"] + tgt).encode("utf-8")
+        eng_members, eng_meta = _engine_members(engine, placements, scale,
+                                                 engine_animation, engine_fps, engine_loop)
+        if eng_meta is not None:
+            js["meta"]["engine"] = eng_meta
+            js_bytes = (json.dumps(js, ensure_ascii=False, indent=1) + "\n").encode("utf-8")
         data = build_export_zip([("sheet.png", png), ("sheet.json", js_bytes),
-                                 ("palette.gpl", gpl)])
+                                 ("palette.gpl", gpl)] + eng_members)
         if len(data) > MAX_SHEET_ZIP_BYTES:
             raise ValueError("E_EXPORT_TOO_LARGE")
         return data
@@ -1063,8 +1087,13 @@ def build_sheet_zip_bytes(frames: list[dict[str, Any]], *, scale: int = 1,
         union_gpl = _gpl_text_comment(
             pid, ["#000000"] + union,
             f"# GridLock shared_order palette ({len(union)} colors; frame 0 slots locked)").encode("utf-8")
+        eng_members, eng_meta = _engine_members(engine, placements, scale,
+                                                 engine_animation, engine_fps, engine_loop)
+        if eng_meta is not None:
+            js["meta"]["engine"] = eng_meta
+            js_bytes = (json.dumps(js, ensure_ascii=False, indent=1) + "\n").encode("utf-8")
         data = build_export_zip([members[0], ("sheet.json", js_bytes),
-                                 ("palette.gpl", union_gpl)] + members[1:])
+                                 ("palette.gpl", union_gpl)] + members[1:] + eng_members)
         if len(data) > MAX_SHEET_ZIP_BYTES:
             raise ValueError("E_EXPORT_TOO_LARGE")
         return data
@@ -1168,8 +1197,13 @@ def build_sheet_zip_bytes(frames: list[dict[str, Any]], *, scale: int = 1,
     union_gpl = _gpl_text_comment(
         pid, ["#000000"] + union,
         f"# GridLock per_frame union palette ({len(union)} colors)").encode("utf-8")
+    eng_members, eng_meta = _engine_members(engine, placements, scale,
+                                             engine_animation, engine_fps, engine_loop)
+    if eng_meta is not None:
+        js["meta"]["engine"] = eng_meta
+        js_bytes = (json.dumps(js, ensure_ascii=False, indent=1) + "\n").encode("utf-8")
     data = build_export_zip([members[0], ("sheet.json", js_bytes),
-                             ("palette.gpl", union_gpl)] + members[1:])
+                             ("palette.gpl", union_gpl)] + members[1:] + eng_members)
     if len(data) > MAX_SHEET_ZIP_BYTES:
         raise ValueError("E_EXPORT_TOO_LARGE")
     return data
