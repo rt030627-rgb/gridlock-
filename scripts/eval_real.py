@@ -69,7 +69,7 @@ def _validate(manifest: dict) -> None:
 
 def evaluate(manifest_path: Path) -> dict:
     from gridlock.pipeline import run_stage_a
-    from gridlock.preprocess import InputError, load_rgba
+    from gridlock.preprocess import load_rgba
 
     m = json.loads(manifest_path.read_text(encoding="utf-8"))
     _validate(m)

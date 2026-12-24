@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import secrets
 import time
-from dataclasses import dataclass, field
 from typing import Optional
 
 ALLOWED_STATIC = {"index.html", "styles.css"}
@@ -14,15 +13,6 @@ ALLOWED_STATIC_PREFIX = "js/"
 SESSION_TTL = 5 * 60  # bootstrap token validity (seconds)
 RATE_LIMIT_WINDOW = 60.0
 RATE_LIMIT_MAX = 10
-
-
-@dataclass
-class SecurityState:
-    boot_token: str
-    port: int
-    sessions: dict[str, float] = field(default_factory=dict)   # sid -> expiry
-    exchange_attempts: list[float] = field(default_factory=list)
-    used_tokens: set[str] = field(default_factory=set)
 
 
 class Security:

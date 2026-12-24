@@ -18,7 +18,7 @@
 
 ![GridLock Studio — live split view](docs/assets/01_studio_split.png)
 
-**GridLock Studio 分屏视图。** 左侧是黑色背景的高分辨率红龙原图，右侧是 `64×36` 16 色像素结果 — AI 原图与 16 色像素实时并排对比。
+**GridLock Studio 分屏视图。** 左侧是黑色背景的高分辨率红龙原图（1344×756，用 Pixelize 打开），右侧是 `64×36` 像素结果 — 16 种颜色加透明索引（调色板 17 格）、pitch 21.00 — AI 原图与像素画实时并排对比。
 
 ![Pixelorama — 1× Indexed PNG opened](docs/assets/02_pixelorama_full.png)
 
@@ -227,6 +227,24 @@ numpy 和 Pillow，ComfyUI 环境已自带。文件夹名保持 `gridlock-`（�
 - ComfyUI 自定义节点为手动 `git clone` 安装，**尚未进入 ComfyUI Registry**。
 - 示例工作流以默认控件值发布并指向 ComfyUI 的示例图片；若是 RGBA 抠图，请设 `mode=snap`、`manual_pitch=3.0`、`bg_model=gradient`、打开清理开关、`alpha_cutoff=200`，并连接 `LoadImage.MASK → GridLockNormalize.mask`。
 
+## CLI 退出码
+
+所有子命令（`snap` / `pixelize` / `bench` / `batch` / `sheet` / `serve` / `app`）都支持
+`--json`：在 stdout 输出一个 JSON 对象（`ok`、`command`、`exit_code`、`input`、`outputs`、
+`pitch`、`palette_count`、`warnings`、`mixel_warning`，失败时还有 `error`）。退出码说明失败的*原因*：
+
+| 代码 | 含义 |
+| :--- | :--- |
+| `0` | 成功 |
+| `1` | 仅 `serve` / `app`：应用窗口或本地服务器未能启动 |
+| `2` | 参数/选项错误（`E_BAD_GRID_OVERRIDE`、`E_INPUT_FORMAT`、`E_INPUT_NOT_DIR`、`E_BAD_SCALE` …） |
+| `3` | 网格不确定（`snap`）／批量中有失败或不确定的帧 |
+| `4` | 预留给门禁检查（当前不发出） |
+| `5` | 意外的内部错误（`E_INTERNAL`） |
+| `6` | 输入文件或文件夹不存在（`E_INPUT_NOT_FOUND`） |
+| `7` | 转换失败（`E_SNAP_BUDGET`、Stage A 错误） |
+| `8` | 输出文件无法写入（`E_OUTPUT_WRITE`） |
+
 ## 结构
 
 | 模块 | 作用 |
@@ -241,7 +259,7 @@ numpy 和 Pillow，ComfyUI 环境已自带。文件夹名保持 `gridlock-`（�
 | `gridlock/server/` | FastAPI 本地工作台：上传、实时预览、导出、安全（白名单 · `#token` 交换 · If-Match · Origin）、原生保存桥（`bridge.py`）、打包冒烟测试（`smoke.py`） |
 | `gridlock/server/static/` | 工作台外壳（`index.html`, `styles.css`）、`js/app.js`、`js/i18n.js`（EN/KO/JA/ZH 词典） |
 | `packaging/` | 桌面应用入口、PyInstaller 规格、图标生成器、发布约束文件 |
-| `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `serve` / `app`，退出码 0/2/3/4/5 |
+| `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `sheet` / `serve` / `app`，`--json`，退出码 0/1/2/3/4/5/6/7/8 |
 | `gridlock/batch.py` | 文件夹批量：保留相对路径、skip/overwrite、调色板锁定、按文件隔离错误 |
 | `gridlock/server/sheet.py` | 多帧图集：帧索引、原子调色板锁定任务、倍率同步图集 ZIP 导出 |
 | `scripts/eval_real.py` | Gate A3 观测工具（`split=real`，仅观测） |

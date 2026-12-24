@@ -14,7 +14,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from gridlock.bench.generator import CORRUPTIONS, build_originals, corrupt  # noqa: E402
+from gridlock.bench.generator import build_originals, corrupt  # noqa: E402
 from gridlock.pipeline import run_stage_a  # noqa: E402
 
 

@@ -5,8 +5,7 @@ Also holds palette preset parsing (.hex/.gpl/.pal) and optional Bayer dithering.
 
 from __future__ import annotations
 
-import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np

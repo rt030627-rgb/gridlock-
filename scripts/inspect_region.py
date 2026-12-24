@@ -132,7 +132,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="auto mode: number of largest low-chroma fg patches to list")
     args = ap.parse_args(argv)
 
-    from gridlock.preprocess import (A0Result, _shadow_fields, step_a0,
+    from gridlock.preprocess import (_shadow_fields, step_a0,
                                      step_a0_gradient)
     from gridlock.topology import label_components
 

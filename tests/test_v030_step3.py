@@ -186,7 +186,7 @@ def test_apply_lock_job_all_or_nothing_success(tmp_path):
     after = {fid: c.get(f"/api/projects/sh/sheet/frames/{fid}").json()["palette_hex"]
              for fid in ("0", "f1", "f2")}
     assert after["0"] == after["f1"] == after["f2"]
-    assert before["f1"] != after["f1"] or before["f2"] != after["f2"] or True
+    assert before["f1"] != after["f1"] or before["f2"] != after["f2"]
 
 
 def test_apply_lock_partial_failure_rolls_back(tmp_path, monkeypatch):

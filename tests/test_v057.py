@@ -172,7 +172,8 @@ def test_content_disposition_helper_and_ascii_fallback():
     assert content_disposition("hero.png") == \
         "attachment; filename=\"hero.png\"; filename*=UTF-8''hero.png"
     # quotes/backslashes never leak into the header
-    assert '"' not in ascii_fallback('a"b\\c.png').replace('"', "", 0) or True
+    fb = ascii_fallback('a"b\\c.png')
+    assert '"' not in fb and "\\" not in fb
     cdq = content_disposition('a"b.png')
     assert cdq.count('"') == 2
 

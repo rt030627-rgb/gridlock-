@@ -18,7 +18,7 @@
 
 ![GridLock Studio — live split view](docs/assets/01_studio_split.png)
 
-**GridLock Studio — live split view.** The high-res red dragon source on the left; the `64×36` 16-colour pixel result on the right — AI original vs 16-colour dot art, compared side by side in real time.
+**GridLock Studio — live split view.** The high-res red dragon source (1344×756, opened in Pixelize) on the left; the `64×36` pixel result on the right — 16 colours plus the transparent index (17 palette entries), pitch 21.00 — AI original vs dot art, compared side by side in real time.
 
 ![Pixelorama — 1× Indexed PNG opened](docs/assets/02_pixelorama_full.png)
 
@@ -255,6 +255,25 @@ Remaining weak spots (documented, not tuned on the evaluation set): bicubic 25.0
 - The ComfyUI custom node is a manual `git clone` install — it is **not in the ComfyUI Registry** yet.
 - The example workflow ships with default widget values and points at ComfyUI's sample image; for an RGBA cutout set `mode=snap`, `manual_pitch=3.0`, `bg_model=gradient`, cleanup toggles on, `alpha_cutoff=200`, and wire `LoadImage.MASK → GridLockNormalize.mask`.
 
+## CLI exit codes
+
+Every subcommand (`snap` / `pixelize` / `bench` / `batch` / `sheet` / `serve` / `app`) accepts
+`--json`: one JSON object on stdout with `ok`, `command`, `exit_code`, `input`, `outputs`,
+`pitch`, `palette_count`, `warnings` and `mixel_warning` (plus `error` on failure). The exit
+code says *why* a run failed:
+
+| Code | Meaning |
+| :--- | :--- |
+| `0` | success |
+| `1` | `serve` / `app` only: the app window or local server failed to start |
+| `2` | bad arguments/options (`E_BAD_GRID_OVERRIDE`, `E_INPUT_FORMAT`, `E_INPUT_NOT_DIR`, `E_BAD_SCALE`, …) |
+| `3` | grid is ambiguous (`snap`) / batch had failed or ambiguous frames |
+| `4` | reserved for a gate check (not emitted today) |
+| `5` | unexpected internal error (`E_INTERNAL`) |
+| `6` | input file or folder not found (`E_INPUT_NOT_FOUND`) |
+| `7` | conversion failed (`E_SNAP_BUDGET`, Stage A error) |
+| `8` | an output file could not be written (`E_OUTPUT_WRITE`) |
+
 ## How It Works
 
 | Module | Role |
@@ -269,7 +288,7 @@ Remaining weak spots (documented, not tuned on the evaluation set): bicubic 25.0
 | `gridlock/server/` | FastAPI local studio: upload, live preview, exports, security (allow-list · `#token` exchange · If-Match · Origin), native save bridge (`bridge.py`), packaged smoke test (`smoke.py`) |
 | `gridlock/server/static/` | Studio shell (`index.html`, `styles.css`), `js/app.js`, `js/i18n.js` (EN/KO/JA/ZH dictionaries) |
 | `packaging/` | Desktop app entry point, PyInstaller spec, icon generator, release constraints |
-| `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `serve` / `app`, exit codes 0/2/3/4/5 |
+| `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `sheet` / `serve` / `app`, `--json`, exit codes 0/1/2/3/4/5/6/7/8 |
 | `gridlock/batch.py` | Folder batch: relpath-preserving, skip/overwrite, palette lock, per-file error isolation |
 | `gridlock/server/sheet.py` | Multi-frame sheet: frame index, atomic palette-lock job, scaled sheet ZIP export |
 | `scripts/eval_real.py` | Gate A3 observation harness (`split=real`, observation only) |

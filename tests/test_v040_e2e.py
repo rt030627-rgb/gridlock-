@@ -89,7 +89,7 @@ def test_e2e_frame_switch_updates_canvas_and_candidates(tmp_path):
         time.sleep(2.0)
         b = snapshot()
         assert b["hash"] != a["hash"], "canvas did not change on frame switch"
-        assert b["cands"] != a["cands"] or True
+        assert b["cands"] != a["cands"]
         # click frame 3
         pg.click("#filmstrip .fchip:nth-child(3)")
         time.sleep(2.0)

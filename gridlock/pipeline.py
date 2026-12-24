@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 
 from . import TOOL_VERSION
-from .cancel import CancelledError, check_cancel
+from .cancel import check_cancel
 from .grid_recover import cell_edges, recover_grid
 from .palette import PaletteResult, assign_indices, build_palette, palette_from_rgb
 from .png_io import semantic_digest
@@ -259,8 +259,13 @@ def run_stage_a(
     try:
         mxw = mixel_warning(rgba, a0.fg, edges_x, edges_y, sample.opaque, sample.var,
                              mode=("pixelize" if (mode == "pixelize" and target_size) else "snap"))
-    except Exception:  # noqa: BLE001 - a diagnostic must never fail a run
-        mxw = {"warn": False, "mixed_cells": 0, "fg_cells": int(sample.opaque.sum()), "ratio": 0.0}
+    except Exception as exc:  # noqa: BLE001 - a diagnostic must never fail a run
+        # v0.6.6: the swallow is recorded, not silent — the report says why the
+        # diagnostic is missing (mixel_warning["reason"] = "exception: ...").
+        mxw = {"warn": False, "mixed_cells": 0, "fg_cells": int(sample.opaque.sum()),
+               "ratio": 0.0, "reason": f"exception: {type(exc).__name__}: {exc}",
+               "error": True}
+        warnings.append("mixel_warning_failed")
 
     # digest over the logical grid
     pal_rgb = [(int(r), int(g), int(b)) for r, g, b in pal.rgb]

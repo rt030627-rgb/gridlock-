@@ -64,17 +64,6 @@ def mask_version(store, pid: str, fid: str) -> str:
     return h.hexdigest()[:16]
 
 
-def bg_remove_mode(store, pid: str, fid: str) -> str:
-    """v0.5.7: the frame's background-removal toggle ("auto" | "off")."""
-    from . import frames as frames_mod
-
-    st = frames_mod.load_state(store, pid, fid)
-    if st is None:
-        return "auto"
-    m = str((st.get("params") or {}).get("bg_remove") or "auto").lower()
-    return "off" if m == "off" else "auto"
-
-
 def frame_key(store, pid: str, fid: str, bg_remove: str | None = None) -> dict[str, str]:
     """The cache key for one frame: source_hash + mask_version (+ hitl_version, bg_remove)."""
     from . import frames as frames_mod

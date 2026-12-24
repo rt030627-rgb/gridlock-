@@ -232,17 +232,6 @@ def _run_length_candidates(rgba: np.ndarray, axis: int, top: int = 12) -> list[i
     return sorted(out)
 
 
-def _band_limits(x0: float, i: int, k: float, W: int, delta_max: float) -> tuple[int, int]:
-    centre = x0 + i * k
-    lo = int(math.ceil(centre - delta_max))
-    hi = int(math.floor(centre + delta_max))
-    lo = max(lo, max(1, int(math.ceil(0.7 * k * 0 + 0)) if False else 1))
-    hi = min(hi, W - 1)
-    if lo > hi:
-        return (0, -1)
-    return lo, hi
-
-
 def _dp_phase(
     P: np.ndarray, W: int, k: float, x0: float, w_e: float, w_w: float,
     lambda_cell: float, band_factor: float = 0.5, band_min: float = 4.0,

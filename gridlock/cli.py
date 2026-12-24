@@ -1,4 +1,25 @@
-"""gridlock CLI: snap, pixelize, bench, serve (M2), sheet (M3). Exit codes per §6.3."""
+"""gridlock CLI: snap, pixelize, bench, batch, sheet, serve, app.
+
+Exit codes (documented in the README "CLI exit codes" section):
+
+====  =================  ===========================================================
+code  name               meaning
+====  =================  ===========================================================
+0     EXIT_OK            success
+1     (serve/app only)   the app window or local server failed to start
+2     EXIT_INPUT         bad arguments/options, or an input that cannot be converted
+3     EXIT_GRID          grid is ambiguous (snap) / batch had failed or ambiguous frames
+4     EXIT_GATE          reserved for a gate check (not emitted today)
+5     EXIT_INTERNAL      unexpected internal error
+6     EXIT_NOT_FOUND     input file or folder does not exist
+7     EXIT_CONVERT       conversion failed (Stage A error, snap time budget exceeded)
+8     EXIT_OUTPUT        an output file could not be written
+====  =================  ===========================================================
+
+Every subcommand accepts ``--json``: one JSON object on stdout with ``ok``,
+``command``, ``exit_code``, ``input``, ``outputs``, ``pitch``, ``palette_count``,
+``warnings`` (and ``error`` on failure) so scripts can read the result.
+"""
 
 from __future__ import annotations
 
@@ -10,8 +31,11 @@ from pathlib import Path
 EXIT_OK = 0
 EXIT_INPUT = 2
 EXIT_GRID = 3
-EXIT_GATE = 4
+EXIT_GATE = 4          # reserved: gate check failed (not emitted today)
 EXIT_INTERNAL = 5
+EXIT_NOT_FOUND = 6
+EXIT_CONVERT = 7
+EXIT_OUTPUT = 8
 
 
 def _emit_report(report: dict, out: str | None) -> None:
@@ -20,6 +44,32 @@ def _emit_report(report: dict, out: str | None) -> None:
         Path(out).write_text(text + "\n", encoding="utf-8")
     else:
         print(text)
+
+
+def _json_out(payload: dict) -> None:
+    """Machine-readable result on stdout (``--json``)."""
+    print(json.dumps(payload, ensure_ascii=False, sort_keys=True))
+
+
+def _wants_json(args) -> bool:
+    return bool(getattr(args, "json", False))
+
+
+def _fail(args, code: str, message, exit_code: int, **extra) -> int:
+    """Report one CLI error: plain ``error: CODE: msg`` on stderr, or JSON."""
+    if _wants_json(args):
+        payload = {
+            "ok": False,
+            "command": getattr(args, "cmd", None),
+            "exit_code": exit_code,
+            "error": {"code": code, "message": str(message)},
+            "warnings": [],
+        }
+        payload.update(extra)
+        _json_out(payload)
+    else:
+        print(f"error: {code}: {message}", file=sys.stderr)
+    return exit_code
 
 
 def _parse_pitch(text: str) -> tuple[float, float]:
@@ -64,104 +114,159 @@ def _parse_grid(text: str) -> tuple[int, int]:
     return cols, rows
 
 
+def _stage_result_json(res, *, command: str, input_path: str, output_path: str,
+                       report_path: str | None, extra: dict | None = None) -> dict:
+    """Common ``--json`` payload for a Stage A result (snap / pixelize)."""
+    grid = res.grid
+    payload = {
+        "ok": True,
+        "command": command,
+        "exit_code": EXIT_OK,
+        "input": str(input_path),
+        "output": str(output_path),
+        "outputs": [str(output_path)],
+        "width": int(res.idx.shape[1]),
+        "height": int(res.idx.shape[0]),
+        "pitch": {"x": round(float(grid.pitch_x), 6), "y": round(float(grid.pitch_y), 6)},
+        "phase": {"x": round(float(grid.phase_x), 6), "y": round(float(grid.phase_y), 6)},
+        "palette_count": int(len(res.palette.hexes)),
+        "warnings": list(res.report.warnings),
+        "mixel_warning": res.report.mixel_warning,
+        "digest": res.report.semantic_digest,
+        "report": str(report_path) if report_path else None,
+    }
+    if extra:
+        payload.update(extra)
+    return payload
+
+
+def _write_bytes(path: str, data: bytes) -> OSError | None:
+    """Write an output file; return the OSError instead of raising (code 8)."""
+    try:
+        Path(path).write_bytes(data)
+    except OSError as e:
+        return e
+    return None
+
+
 def cmd_snap(args) -> int:
+    from .cancel import BudgetExceeded
     from .preprocess import InputError, load_rgba
     from .pipeline import run_stage_a
     from .png_io import encode_indexed_png
 
     manual_grid = None
     manual_pitch = None
-    if getattr(args, "grid", None):
+    if args.grid:
         try:
             manual_grid = _parse_grid(args.grid)
         except ValueError as e:
-            print(f"error: E_BAD_GRID_OVERRIDE: {e}", file=sys.stderr)
-            return EXIT_INPUT
-    if getattr(args, "pitch", None):
+            return _fail(args, "E_BAD_GRID_OVERRIDE", e, EXIT_INPUT)
+    if args.pitch:
         try:
             manual_pitch = _parse_pitch(args.pitch)
         except ValueError as e:
-            print(f"error: E_BAD_GRID_OVERRIDE: {e}", file=sys.stderr)
-            return EXIT_INPUT
+            return _fail(args, "E_BAD_GRID_OVERRIDE", e, EXIT_INPUT)
 
+    if not Path(args.input).exists():
+        return _fail(args, "E_INPUT_NOT_FOUND", args.input, EXIT_NOT_FOUND,
+                     input=str(args.input))
     try:
         rgba = load_rgba(args.input)
     except InputError as e:
-        print(f"error: {e.code}: {e}", file=sys.stderr)
-        return EXIT_INPUT
+        return _fail(args, e.code, e, EXIT_INPUT, input=str(args.input))
     except Exception as e:  # unreadable file
-        print(f"error: E_INPUT_FORMAT: {e}", file=sys.stderr)
-        return EXIT_INPUT
+        return _fail(args, "E_INPUT_FORMAT", e, EXIT_INPUT, input=str(args.input))
 
     params = {}
-    if getattr(args, "w_e", None) is not None:
+    if args.w_e is not None:
         params["w_e"] = args.w_e
-    if getattr(args, "w_w", None) is not None:
+    if args.w_w is not None:
         params["w_w"] = args.w_w
-    if getattr(args, "lambda_cell", None) is not None:
+    if args.lambda_cell is not None:
         params["lambda_cell"] = args.lambda_cell
     try:
         res = run_stage_a(
             rgba, params, mode="snap",
             outline_mode=args.outline or "none",
-            outline_index=getattr(args, "outline_index", None),
-            dither=bool(getattr(args, "dither", False)),
-            palette_size=getattr(args, "palette_size", None),
+            outline_index=args.outline_index,
+            dither=bool(args.dither),
+            palette_size=args.palette_size,
             manual_grid=manual_grid,
             manual_pitch=manual_pitch,
         )
     except InputError as e:
-        print(f"error: {e.code}: {e}", file=sys.stderr)
-        return EXIT_INPUT
-    if res.grid.ambiguous or res.report.warnings.count("bg_needs_hitl") > 0:
-        # still produce output but signal low confidence
-        rc = EXIT_GRID
-    else:
-        rc = EXIT_OK
-    if args.output:
-        out_png = args.output
-    else:
-        out_png = str(Path(args.input).with_suffix("")) + ".snap.png"
+        return _fail(args, e.code, e, EXIT_INPUT, input=str(args.input))
+    except BudgetExceeded as e:
+        return _fail(args, "E_SNAP_BUDGET", e, EXIT_CONVERT, input=str(args.input))
+
+    ambiguous = bool(res.grid.ambiguous or res.report.warnings.count("bg_needs_hitl") > 0)
+    # still produce output but signal low confidence
+    rc = EXIT_GRID if ambiguous else EXIT_OK
+    out_png = args.output or (str(Path(args.input).with_suffix("")) + ".snap.png")
     data = encode_indexed_png(
         res.idx.shape[1], res.idx.shape[0],
         [tuple(int(v) for v in c) for c in res.palette.rgb],
         res.idx.tobytes(), deterministic=bool(args.deterministic_png),
     )
-    Path(out_png).write_bytes(data)
+    err = _write_bytes(out_png, data)
+    if err is not None:
+        return _fail(args, "E_OUTPUT_WRITE", err, EXIT_OUTPUT, input=str(args.input))
     if args.report:
         _emit_report(res.report.to_dict(), args.report)
+    if _wants_json(args):
+        payload = _stage_result_json(res, command="snap", input_path=args.input,
+                                     output_path=out_png, report_path=args.report,
+                                     extra={"ambiguous": ambiguous, "exit_code": rc,
+                                            "ok": rc == EXIT_OK})
+        _json_out(payload)
     return rc
 
 
 def cmd_pixelize(args) -> int:
+    from .cancel import BudgetExceeded
     from .preprocess import InputError, load_rgba
     from .pipeline import run_stage_a
     from .png_io import encode_indexed_png
 
+    if not Path(args.input).exists():
+        return _fail(args, "E_INPUT_NOT_FOUND", args.input, EXIT_NOT_FOUND,
+                     input=str(args.input))
     try:
         rgba = load_rgba(args.input)
     except InputError as e:
-        print(f"error: {e.code}: {e}", file=sys.stderr)
-        return EXIT_INPUT
-    res = run_stage_a(
-        rgba, mode="pixelize", target_size=args.size,
-        palette_size=getattr(args, "palette_size", None),
-        outline_mode=getattr(args, "outline", None) or "none",
-    )
-    out_png = args.output or (str(Path(args.input).with_suffix("")) + ".pixelize.png")
-    Path(out_png).write_bytes(
-        encode_indexed_png(
-            res.idx.shape[1], res.idx.shape[0],
-            [tuple(int(v) for v in c) for c in res.palette.rgb],
-            res.idx.tobytes(), deterministic=bool(args.deterministic_png),
+        return _fail(args, e.code, e, EXIT_INPUT, input=str(args.input))
+    try:
+        res = run_stage_a(
+            rgba, mode="pixelize", target_size=args.size,
+            palette_size=args.palette_size,
+            outline_mode=args.outline or "none",
         )
+    except InputError as e:
+        return _fail(args, e.code, e, EXIT_INPUT, input=str(args.input))
+    except BudgetExceeded as e:
+        return _fail(args, "E_SNAP_BUDGET", e, EXIT_CONVERT, input=str(args.input))
+    out_png = args.output or (str(Path(args.input).with_suffix("")) + ".pixelize.png")
+    data = encode_indexed_png(
+        res.idx.shape[1], res.idx.shape[0],
+        [tuple(int(v) for v in c) for c in res.palette.rgb],
+        res.idx.tobytes(), deterministic=bool(args.deterministic_png),
     )
+    err = _write_bytes(out_png, data)
+    if err is not None:
+        return _fail(args, "E_OUTPUT_WRITE", err, EXIT_OUTPUT, input=str(args.input))
     if args.report:
         _emit_report(res.report.to_dict(), args.report)
+    if _wants_json(args):
+        _json_out(_stage_result_json(
+            res, command="pixelize", input_path=args.input, output_path=out_png,
+            report_path=args.report, extra={"target_size": int(args.size)}))
     return EXIT_OK
 
 
 def cmd_bench(args) -> int:
+    import numpy as np
+
     from .bench.generator import CORRUPTIONS, build_originals, corrupt
     from .bench.metrics import index_accuracy, grid_exact, summarize
     from .pipeline import run_stage_a
@@ -174,14 +279,14 @@ def cmd_bench(args) -> int:
     for o in originals:
         for cat in cats:
             im, meta = corrupt(o, cat, k=args.scale, seed=args.seed)
-            rgba = __import__("numpy").asarray(im.convert("RGBA")).copy()
+            rgba = np.asarray(im.convert("RGBA")).copy()
             try:
                 r = run_stage_a(rgba, palette_size=args.palette_size)
             except Exception as e:  # record and continue
                 results.append({"name": o.name, "category": cat, "accuracy": 0.0,
                                 "grid_exact": False, "error": str(e)})
                 continue
-            truth = __import__("numpy").frombuffer(o.index_grid, dtype="uint8").reshape(o.logical_h, o.logical_w)
+            truth = np.frombuffer(o.index_grid, dtype="uint8").reshape(o.logical_h, o.logical_w)
             acc = index_accuracy(r.idx, [tuple(int(v) for v in c) for c in r.palette.rgb], truth, o.palette)
             results.append({
                 "name": o.name, "category": cat, "accuracy": round(float(acc), 4),
@@ -195,7 +300,20 @@ def cmd_bench(args) -> int:
     out = args.out or "reports/bench.json"
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     Path(out).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(json.dumps(summary["overall"], ensure_ascii=False))
+    if _wants_json(args):
+        _json_out({
+            "ok": True,
+            "command": "bench",
+            "exit_code": EXIT_OK,
+            "input": "bench:" + (args.split or "all"),
+            "output": str(out),
+            "outputs": [str(out)],
+            "n": len(results),
+            "summary": summary,
+            "warnings": [],
+        })
+    else:
+        print(json.dumps(summary["overall"], ensure_ascii=False))
     return EXIT_OK
 
 
@@ -204,9 +322,10 @@ def cmd_batch(args) -> int:
     from .batch import run_batch, write_report
 
     inp = Path(args.input)
+    if not inp.exists():
+        return _fail(args, "E_INPUT_NOT_FOUND", inp, EXIT_NOT_FOUND, input=str(inp))
     if not inp.is_dir():
-        print(f"error: E_INPUT_NOT_DIR: {inp}", file=sys.stderr)
-        return EXIT_INPUT
+        return _fail(args, "E_INPUT_NOT_DIR", inp, EXIT_INPUT, input=str(inp))
     try:
         report = run_batch(
             inp, args.output, recursive=bool(args.recursive),
@@ -214,19 +333,32 @@ def cmd_batch(args) -> int:
             palette_lock=bool(args.palette_lock),
             palette_file=args.palette_file, scale=int(args.scale),
             strict=bool(args.strict), palette_size=args.palette_size,
-            orphan_max_delta_e=float(getattr(args, "orphan_max_delta_e", 0.15)),
+            orphan_max_delta_e=float(args.orphan_max_delta_e),
         )
     except ValueError as e:
-        print(f"error: E_BAD_BATCH_OPTION: {e}", file=sys.stderr)
-        return EXIT_INPUT
-    write_report(report, args.report)
+        return _fail(args, "E_BAD_BATCH_OPTION", e, EXIT_INPUT, input=str(inp))
     if args.report:
-        print(json.dumps({k: report[k] for k in
-                          ("total", "processed", "ok", "skipped", "ambiguous", "failed")},
-                         ensure_ascii=False))
-    if report["failed"] or report["ambiguous"]:
-        return EXIT_GRID
-    return EXIT_OK
+        write_report(report, args.report)
+    elif not _wants_json(args):
+        write_report(report, None)
+    counts = {k: report[k] for k in
+              ("total", "processed", "ok", "skipped", "ambiguous", "failed")}
+    rc = EXIT_GRID if (report["failed"] or report["ambiguous"]) else EXIT_OK
+    if _wants_json(args):
+        _json_out({
+            "ok": rc == EXIT_OK,
+            "command": "batch",
+            "exit_code": rc,
+            "input": str(inp),
+            "output": str(args.output),
+            "outputs": [str(args.output)],
+            "counts": counts,
+            "warnings": [],
+            "report": str(args.report) if args.report else None,
+        })
+    elif args.report:
+        print(json.dumps(counts, ensure_ascii=False))
+    return rc
 
 
 def cmd_sheet(args) -> int:
@@ -236,44 +368,42 @@ def cmd_sheet(args) -> int:
     from .preprocess import InputError, load_rgba
     from .server.sheet import ATLAS_PALETTE_MODES, build_sheet_zip_bytes
 
-    mode = getattr(args, "atlas_palette_mode", "shared")
+    mode = args.atlas_palette_mode
     if mode not in ATLAS_PALETTE_MODES:
-        print("error: E_BAD_ATLAS_PALETTE_MODE: use shared, per_frame or shared_order", file=sys.stderr)
-        return EXIT_INPUT
-    scale = int(getattr(args, "scale", 1))
+        return _fail(args, "E_BAD_ATLAS_PALETTE_MODE",
+                     "use shared, per_frame or shared_order", EXIT_INPUT)
+    scale = int(args.scale)
     if scale not in (1, 4, 8):
-        print("error: E_BAD_SCALE: use 1, 4 or 8", file=sys.stderr)
-        return EXIT_INPUT
+        return _fail(args, "E_BAD_SCALE", "use 1, 4 or 8", EXIT_INPUT)
 
     items: list[tuple[str, Path]] = []
     for raw in args.input:
         pth = Path(raw)
         if pth.is_dir():
-            for rel, src in discover_images(pth, bool(getattr(args, "recursive", False))):
+            for rel, src in discover_images(pth, bool(args.recursive)):
                 items.append((Path(rel).name, src))
         elif pth.is_file():
             items.append((pth.name, pth))
         else:
-            print(f"error: E_INPUT_NOT_FOUND: {raw}", file=sys.stderr)
-            return EXIT_INPUT
+            return _fail(args, "E_INPUT_NOT_FOUND", raw, EXIT_NOT_FOUND,
+                         input=str(raw))
     if not items:
-        print("error: E_NO_FRAMES: no input images", file=sys.stderr)
-        return EXIT_INPUT
+        return _fail(args, "E_NO_FRAMES", "no input images", EXIT_INPUT)
 
-    lock_grid = bool(getattr(args, "lock_grid", False))
+    lock_grid = bool(args.lock_grid)
     frames = []
+    frames_detail = []
     grid0 = None
     for name, src in items:
         try:
             rgba = load_rgba(src)
         except InputError as e:
-            print(f"error: {e.code}: {src}", file=sys.stderr)
-            return EXIT_INPUT
+            return _fail(args, e.code, src, EXIT_INPUT, input=str(src))
         if lock_grid and grid0 is not None:
-            res = run_stage_a(rgba, palette_size=getattr(args, "palette_size", None),
+            res = run_stage_a(rgba, palette_size=args.palette_size,
                               grid_override=grid0)
         else:
-            res = run_stage_a(rgba, palette_size=getattr(args, "palette_size", None))
+            res = run_stage_a(rgba, palette_size=args.palette_size)
         if lock_grid and grid0 is None:
             grid0 = {"pitch_x": float(res.grid.pitch_x), "pitch_y": float(res.grid.pitch_y),
                      "phase_x": float(res.grid.phase_x), "phase_y": float(res.grid.phase_y),
@@ -285,6 +415,16 @@ def cmd_sheet(args) -> int:
                             for r, g, b in res.palette.rgb],
             "grid": {"pitch_x": float(res.grid.pitch_x), "pitch_y": float(res.grid.pitch_y),
                      "phase_x": float(res.grid.phase_x), "phase_y": float(res.grid.phase_y)},
+        })
+        frames_detail.append({
+            "filename": name,
+            "width": int(res.idx.shape[1]),
+            "height": int(res.idx.shape[0]),
+            "pitch": {"x": round(float(res.grid.pitch_x), 6),
+                      "y": round(float(res.grid.pitch_y), 6)},
+            "palette_count": int(len(res.palette.hexes)),
+            "warnings": list(res.report.warnings),
+            "mixel_warning": res.report.mixel_warning,
         })
     target_hex = frames[0]["palette_hex"] if mode in ("shared", "shared_order") else None
     locked_pitch = locked_phase = None
@@ -299,9 +439,25 @@ def cmd_sheet(args) -> int:
                                  locked_phase=locked_phase)
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_bytes(data)
-    print(json.dumps({"output": str(out), "frames": len(frames), "scale": scale,
-                      "atlas_palette_mode": mode, "lock_grid": lock_grid}, ensure_ascii=False))
+    err = _write_bytes(str(out), data)
+    if err is not None:
+        return _fail(args, "E_OUTPUT_WRITE", err, EXIT_OUTPUT)
+    summary = {"output": str(out), "frames": len(frames), "scale": scale,
+               "atlas_palette_mode": mode, "lock_grid": lock_grid}
+    if _wants_json(args):
+        payload = dict(summary)
+        payload.update({
+            "ok": True,
+            "command": "sheet",
+            "exit_code": EXIT_OK,
+            "input": [str(x) for x in args.input],
+            "outputs": [str(out)],
+            "frames_detail": frames_detail,
+            "warnings": sorted({w for fd in frames_detail for w in fd["warnings"]}),
+        })
+        _json_out(payload)
+    else:
+        print(json.dumps(summary, ensure_ascii=False))
     return EXIT_OK
 
 
@@ -309,21 +465,28 @@ def cmd_serve(args) -> int:  # M2
     from .server.app import serve
 
     return serve(port=args.port, no_browser=args.no_browser, project_dir=args.project,
-                 app_mode=bool(getattr(args, "app", False)))
+                 app_mode=bool(args.app), json_out=_wants_json(args))
 
 
 def cmd_app(args) -> int:  # A-17
     from .server.app import serve
 
-    return serve(port=getattr(args, "port", 0), no_browser=False,
-                 project_dir=getattr(args, "project", None), app_mode=True)
+    return serve(port=args.port, no_browser=False, project_dir=args.project,
+                 app_mode=True, json_out=_wants_json(args))
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="gridlock")
+    # --json is accepted both before and after the subcommand
+    p.add_argument("--json", dest="json_global", action="store_true",
+                   help="print one machine-readable JSON result on stdout")
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--json", action="store_true",
+                        help="print one machine-readable JSON result on stdout")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    s = sub.add_parser("snap", help="restore a pixel-art grid from a corrupted/upscaled image")
+    s = sub.add_parser("snap", parents=[common],
+                       help="restore a pixel-art grid from a corrupted/upscaled image")
     s.add_argument("input")
     s.add_argument("-o", "--output")
     s.add_argument("--report")
@@ -343,7 +506,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="logical grid cols x rows; skips A1")
     s.set_defaults(func=cmd_snap)
 
-    px = sub.add_parser("pixelize", help="pixelize a continuous-tone image to a target size")
+    px = sub.add_parser("pixelize", parents=[common],
+                        help="pixelize a continuous-tone image to a target size")
     px.add_argument("input")
     px.add_argument("--size", type=int, default=32)
     px.add_argument("-o", "--output")
@@ -353,7 +517,7 @@ def build_parser() -> argparse.ArgumentParser:
     px.add_argument("--deterministic-png", action="store_true")
     px.set_defaults(func=cmd_pixelize)
 
-    b = sub.add_parser("bench", help="run the P0 benchmark")
+    b = sub.add_parser("bench", parents=[common], help="run the P0 benchmark")
     b.add_argument("--split", choices=["calibration", "evaluation"])
     b.add_argument("--corruption", nargs="*")
     b.add_argument("--scale", type=int, default=6)
@@ -362,7 +526,8 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--out", default="reports/bench.json")
     b.set_defaults(func=cmd_bench)
 
-    bt = sub.add_parser("batch", help="process a folder of images (v0.3.0)")
+    bt = sub.add_parser("batch", parents=[common],
+                        help="process a folder of images (v0.3.0)")
     bt.add_argument("input", help="input folder")
     bt.add_argument("-o", "--output", required=True, help="output folder")
     bt.add_argument("--recursive", action="store_true",
@@ -378,7 +543,8 @@ def build_parser() -> argparse.ArgumentParser:
     bt.add_argument("--report", help="write the summary JSON report here")
     bt.set_defaults(func=cmd_batch)
 
-    sh = sub.add_parser("sheet", help="build a Sheet ZIP from image files/folders (v2.0 Step 2)")
+    sh = sub.add_parser("sheet", parents=[common],
+                        help="build a Sheet ZIP from image files/folders (v2.0 Step 2)")
     sh.add_argument("input", nargs="+", help="image files or folders")
     sh.add_argument("-o", "--output", required=True, help="output .zip path")
     sh.add_argument("--scale", type=int, choices=[1, 4, 8], default=1)
@@ -394,14 +560,15 @@ def build_parser() -> argparse.ArgumentParser:
     sh.add_argument("--pid", default=None, help="project id used in sheet.json / .gpl names")
     sh.set_defaults(func=cmd_sheet)
 
-    sv = sub.add_parser("serve", help="local cockpit web server (M2)")
+    sv = sub.add_parser("serve", parents=[common], help="local cockpit web server (M2)")
     sv.add_argument("--port", type=int, default=0)
     sv.add_argument("--no-browser", action="store_true")
     sv.add_argument("--project")
     sv.add_argument("--app", action="store_true", help="open in a desktop app window (A-17)")
     sv.set_defaults(func=cmd_serve)
 
-    ap = sub.add_parser("app", help="GridLock Desktop Studio in a native app window (A-17)")
+    ap = sub.add_parser("app", parents=[common],
+                        help="GridLock Desktop Studio in a native app window (A-17)")
     ap.add_argument("--port", type=int, default=0)
     ap.add_argument("--project")
     ap.set_defaults(func=cmd_app)
@@ -415,11 +582,19 @@ def main(argv: list[str] | None = None) -> int:
     from .filename_safety import ensure_utf8_stdio
 
     ensure_utf8_stdio()
+    want_json = "--json" in argv
     parser = build_parser()
     try:
         args = parser.parse_args(argv)
     except SystemExit as e:
-        return EXIT_INPUT if e.code != 0 else EXIT_OK
+        rc = EXIT_INPUT if e.code != 0 else EXIT_OK
+        if want_json and rc != EXIT_OK:
+            _json_out({"ok": False, "command": None, "exit_code": rc,
+                       "error": {"code": "E_USAGE", "message": "bad arguments"},
+                       "warnings": []})
+        return rc
+    if getattr(args, "json_global", False):
+        args.json = True
     try:
         return int(args.func(args) or 0)
     except KeyboardInterrupt:
@@ -427,7 +602,12 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit as e:
         return int(e.code or 0)
     except Exception as e:
-        print(f"error: E_INTERNAL: {e}", file=sys.stderr)
+        if _wants_json(args):
+            _json_out({"ok": False, "command": args.cmd, "exit_code": EXIT_INTERNAL,
+                       "error": {"code": "E_INTERNAL", "message": str(e)},
+                       "warnings": []})
+        else:
+            print(f"error: E_INTERNAL: {e}", file=sys.stderr)
         return EXIT_INTERNAL
 
 

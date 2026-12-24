@@ -37,11 +37,6 @@ def hex_to_rgb(h: str) -> tuple[int, int, int]:
     return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
 
 
-def rgb_to_hex(rgb) -> str:
-    r, g, b = (int(v) for v in rgb)
-    return "#%02X%02X%02X" % (r & 255, g & 255, b & 255)
-
-
 def _b64(data: bytes) -> str:
     return base64.b64encode(data).decode("ascii")
 

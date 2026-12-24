@@ -2,7 +2,6 @@
 """P0.2 baseline comparison: proper-pixel-art 2.0.0 vs GridLock Stage A on the evaluation split."""
 from __future__ import annotations
 
-import io
 import json
 import sys
 import time

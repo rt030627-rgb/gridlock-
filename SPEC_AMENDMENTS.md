@@ -396,3 +396,34 @@ calibration 272·270 변동 0(구제 0, 역행 0). 골든 5/168 변동(모두 �
 - `.github/workflows/deploy-pages.yml`: push main + workflow_dispatch, `permissions: pages: write, id-token: write`, build → `actions/upload-pages-artifact@v3` → `actions/deploy-pages@v4`. `.gitignore`에 `dist-web/`.
 
 **검증:** `tests/test_v059.py` 13건 신규 → 전체 `pytest -q` **314 passed, 0 skipped, 0 failed**(301 + 13). `check_golden.py --check` 168건 0 diff, `check_licenses.py` 0 copyleft. 실브라우저(Playwright Chromium) E2E: 로컬 Pyodide(314.0.8) 번들로 부팅 → 64×64 PNG 업로드 → 16×16 결과 → 1× PNG 다운로드 → `+ Add frame`으로 시트 2프레임 → KO 전환 배너 확인. 샌드박스 프록시가 CDN을 막아 E2E는 로컬 Pyodide 사본으로 검증(배포 빌드는 CDN 설정 그대로).
+
+## 미출시 · `test/a2-automation` — CLI 자동화 A2 · 안정화 · 레거시 정리
+
+**요청(2026-12-24):** 모든 CLI 명령에 `--json`, 이유별 exit code와 표 문서화, 동작 변경 없는 레거시 정리, mixel 예외 기록·tautology 테스트 수정·README 64×36 캡션 수정. `main`·태그·버전 불변(0.6.5 그대로), golden 168/0 · copyleft 0 · build_web · pytest 산수 · 4개국어 i18n 패리티.
+
+### 1. `--json` (전 명령)
+- `gridlock/cli.py`: 하위 명령 공통 `--json`(`parents=[common]`) + 전역 `--json`(서브커맨드 앞). stdout에 JSON 객체 하나:
+  `ok`, `command`, `exit_code`, `input`, `outputs`, `pitch`(`{x,y}`), `palette_count`, `warnings`, `mixel_warning`, 실패 시 `error: {code, message}`.
+  - `snap`/`pixelize`: + `width`, `height`, `phase`, `digest`, `report`; snap은 `ambiguous`. pixelize는 `target_size`.
+  - `batch`: + `counts`(`total/processed/ok/skipped/ambiguous/failed`), `report`.
+  - `sheet`: + `frames`, `scale`, `atlas_palette_mode`, `lock_grid`, `frames_detail`(프레임마다 width/height/pitch/palette_count/warnings/mixel_warning).
+  - `bench`: + `n`, `summary`. `serve`/`app`: 바인딩 시 `{ok, command, url, port, app_mode}` 한 줄(토큰은 JSON에 넣지 않음).
+- `--json`이면 batch의 report를 `--report` 없이 stdout으로 덤프하지 않는다(JSON 한 줄만). `--report` 파일은 그대로.
+
+### 2. 이유별 exit code
+- 기존 0/2/3/4/5 의미는 그대로 두고 세분화: `6` 입력 없음(`E_INPUT_NOT_FOUND`) · `7` 변환 실패(`E_SNAP_BUDGET` — Snap A1 시간 예산 초과) · `8` 출력 쓰기 실패(`E_OUTPUT_WRITE`). `1`은 serve/app 전용(서버·창 시작 실패).
+- `snap`/`pixelize`/`batch`/`sheet`는 입력 경로가 없으면 이제 `6`(전에는 `E_INPUT_FORMAT`/`E_INPUT_NOT_DIR`의 `2`). 폴더가 아닌 batch 입력은 `2`(`E_INPUT_NOT_DIR`).
+- argparse 사용 오류에 `--json`이 붙어 있으면 `E_USAGE` JSON을 stdout에 한 줄 더한다(종료 코드 2 유지).
+- 표는 README 4개 언어 "CLI exit codes" 절 + `gridlock/cli.py` 모듈 docstring.
+
+### 3. 안정화
+- `gridlock/pipeline.py`: mixel 예외를 조용히 `warn=False`로 넘기던 자리에 `reason: "exception: <Type>: <msg>"`, `error: True`를 남기고 `warnings`에 `mixel_warning_failed`를 추가(진단은 여전히 실행을 실패시키지 않음).
+- tautology 4건(`tests/test_v030_step2.py:54`, `test_v030_step3.py:189`, `test_v040_e2e.py:92`, `test_v057.py:175`의 `or True`)을 실제 단언으로 교체.
+- README 4개국어 01_studio_split 캡션: 스크린샷 UI가 "팔레트 17색"(색 16 + 투명 인덱스 0)과 원본 1344×756·pitch 21.00을 보여 주므로 캡션을 그에 맞게 고침(16색 → "색 16개와 투명 인덱스(팔레트 17칸)").
+
+### 4. 레거시 정리 (동작 변경 없음)
+- 미사용 import 제거: `palette.py`(math, field), `pipeline.py`(CancelledError), `bench/generator.py`(field), `preprocess.py`(io, ImageFile), `server/sheet.py`(io, zipfile), `server/app.py`(io, numpy, ensure_utf8_stdio), `batch.py`(InputError), `comfyui/nodes.py`(speck_gap_hist), `scripts/{baseline_compare,calib_exp,check_version,eval_real,inspect_region}.py`.
+- 미사용 정의 제거: `topology._n8/_row_runs/_luma_one`, `sampler._cell_bounds`, `grid_recover._band_limits`, `studio.rgb_to_hex`, `security.SecurityState`, `cache.bg_remove_mode`, `schemas.canonical_json/GridCandidate`.
+- `batch.py`: `except (InputError, Exception)` → `except Exception`(같은 의미, InputError는 Exception의 하위).
+- `cli.py`: `__import__("numpy")` 2곳 → `import numpy as np`, 불필요한 `getattr(args, ...)` 제거(파서가 정의한 속성은 직접 접근).
+- 검증: `tests/test_v065_round11.py` 19건 신규.

@@ -107,7 +107,7 @@ def run_batch(
     """Process a folder of images; returns the JSON-serialisable report dict."""
     from .palette import parse_palette_file
     from .pipeline import run_stage_a
-    from .preprocess import InputError, load_rgba
+    from .preprocess import load_rgba
 
     if scale not in (1, 4, 8):
         raise ValueError("bad_scale")
@@ -183,7 +183,7 @@ def run_batch(
             })
             counts["ambiguous" if status == "ambiguous" else "ok"] += 1
             del rgba, res, idx
-        except (InputError, Exception) as e:  # noqa: BLE001 - isolate per-file failures
+        except Exception as e:  # noqa: BLE001 - isolate per-file failures (InputError included)
             code = getattr(e, "code", "") or type(e).__name__
             entry.update({"status": "error", "error": str(code)[:200],
                           "warnings": extra_warn, "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1)})

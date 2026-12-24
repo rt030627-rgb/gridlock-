@@ -18,7 +18,7 @@
 
 ![GridLock Studio — live split view](docs/assets/01_studio_split.png)
 
-**GridLock Studio 반반 분할 화면.** 왼쪽은 검정 배경의 고해상도 레드 드래곤 원본, 오른쪽은 `64×36` 16색 도트 결과 — AI 원본과 16색 도트를 실시간으로 나란히 비교합니다.
+**GridLock Studio 반반 분할 화면.** 왼쪽은 검정 배경의 고해상도 레드 드래곤 원본(1344×756, Pixelize로 열림), 오른쪽은 `64×36` 도트 결과 — 색 16개와 투명 인덱스(팔레트 17칸), pitch 21.00 — AI 원본과 도트를 실시간으로 나란히 비교합니다.
 
 ![Pixelorama — 1× Indexed PNG opened](docs/assets/02_pixelorama_full.png)
 
@@ -235,6 +235,25 @@ v0.5.7부터 다운로드 헤더가 RFC 5987(`filename` ASCII 폴백 + UTF-8 `fi
 - ComfyUI 커스텀 노드는 수동 `git clone` 설치이고 아직 **ComfyUI Registry에 등록되지 않았습니다**.
 - 예제 워크플로는 기본 위젯 값으로 배포되며 ComfyUI 샘플 이미지를 가리킵니다. RGBA 컷아웃이라면 `mode=snap`, `manual_pitch=3.0`, `bg_model=gradient`, 정리 토글 켜기, `alpha_cutoff=200`으로 두고 `LoadImage.MASK → GridLockNormalize.mask`를 연결하세요.
 
+## CLI 종료 코드
+
+모든 하위 명령(`snap` / `pixelize` / `bench` / `batch` / `sheet` / `serve` / `app`)이 `--json`을
+받습니다: stdout에 JSON 객체 하나(`ok`, `command`, `exit_code`, `input`, `outputs`, `pitch`,
+`palette_count`, `warnings`, `mixel_warning`, 실패 시 `error`)를 내보냅니다. 종료 코드는
+실패한 *이유*를 말합니다:
+
+| 코드 | 뜻 |
+| :--- | :--- |
+| `0` | 성공 |
+| `1` | `serve` / `app` 전용: 앱 창 또는 로컬 서버가 뜨지 못함 |
+| `2` | 인자·옵션 오류 (`E_BAD_GRID_OVERRIDE`, `E_INPUT_FORMAT`, `E_INPUT_NOT_DIR`, `E_BAD_SCALE` …) |
+| `3` | 격자가 불확실함(`snap`) / 배치에 실패·불확실 프레임 있음 |
+| `4` | 게이트 검사용 예약 (현재 발행 안 함) |
+| `5` | 예상치 못한 내부 오류 (`E_INTERNAL`) |
+| `6` | 입력 파일·폴더가 없음 (`E_INPUT_NOT_FOUND`) |
+| `7` | 변환 실패 (`E_SNAP_BUDGET`, Stage A 오류) |
+| `8` | 출력 파일을 쓸 수 없음 (`E_OUTPUT_WRITE`) |
+
 ## 구조
 
 | 모듈 | 역할 |
@@ -249,7 +268,7 @@ v0.5.7부터 다운로드 헤더가 RFC 5987(`filename` ASCII 폴백 + UTF-8 `fi
 | `gridlock/server/` | FastAPI 로컬 스튜디오: 업로드, 라이브 프리뷰, 내보내기, 보안(허용목록·`#token` 교환·If-Match·Origin), 네이티브 저장 브리지(`bridge.py`), 패키지 스모크 테스트(`smoke.py`) |
 | `gridlock/server/static/` | 스튜디오 셸(`index.html`, `styles.css`), `js/app.js`, `js/i18n.js` (EN/KO/JA/ZH 사전) |
 | `packaging/` | 데스크톱 앱 진입점, PyInstaller 스펙, 아이콘 생성기, 릴리스 제약 파일 |
-| `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `serve` / `app`, 종료 코드 0/2/3/4/5 |
+| `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `sheet` / `serve` / `app`, `--json`, 종료 코드 0/1/2/3/4/5/6/7/8 |
 | `gridlock/batch.py` | 폴더 배치: 상대 경로 보존, skip/overwrite, 팔레트 락, 파일별 오류 격리 |
 | `gridlock/server/sheet.py` | 다중 프레임 시트: 프레임 인덱스, 원자적 팔레트 락 잡, 배율 동기화 시트 ZIP |
 | `scripts/eval_real.py` | Gate A3 관측 하네스 (`split=real`, 관측 전용) |

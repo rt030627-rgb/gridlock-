@@ -37,17 +37,6 @@ DEFAULT_PARAMS: dict[str, Any] = {
 
 
 @dataclass
-class GridCandidate:
-    pitch_x: float
-    pitch_y: float
-    phases_x: list[float] = field(default_factory=list)
-    phases_y: list[float] = field(default_factory=list)
-    score_uniform: float = 0.0
-    score_dp: float = 0.0
-    chosen: bool = False
-
-
-@dataclass
 class DiagnosticReport:
     tool_version: str
     revision: int = 1
@@ -72,19 +61,3 @@ class DiagnosticReport:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
-
-
-def canonical_json(obj: Any) -> str:
-    """JSON normalisation rule: sorted keys, floats to 6 decimals, LF."""
-    import json
-
-    def _norm(v: Any) -> Any:
-        if isinstance(v, float):
-            return round(v, 6)
-        if isinstance(v, dict):
-            return {k: _norm(v[k]) for k in sorted(v)}
-        if isinstance(v, (list, tuple)):
-            return [_norm(x) for x in v]
-        return v
-
-    return json.dumps(_norm(obj), ensure_ascii=False, sort_keys=True) + "\n"

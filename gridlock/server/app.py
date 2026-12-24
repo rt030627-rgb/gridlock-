@@ -2,17 +2,15 @@
 
 from __future__ import annotations
 
-import io
 import json
 import time
 from pathlib import Path
 
-import numpy as np
 from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect, HTTPException
 from fastapi.responses import JSONResponse, FileResponse
 
 from .security import Security
-from ..filename_safety import content_disposition, ensure_utf8_stdio
+from ..filename_safety import content_disposition
 from .store import ProjectStore
 from . import sheet as sheet_mod
 from . import studio
@@ -921,7 +919,7 @@ def _bind_socket(host: str, port: int):
 
 def serve(port: int = 0, no_browser: bool = True, project_dir: str | None = None,
           static_dir: str | Path | None = None, app_mode: bool = False,
-          allow_browser_fallback: bool = True) -> int:
+          allow_browser_fallback: bool = True, json_out: bool = False) -> int:
     import threading
     import uvicorn
     from pathlib import Path as P
@@ -937,7 +935,16 @@ def serve(port: int = 0, no_browser: bool = True, project_dir: str | None = None
                             log_config=None)
     server = uvicorn.Server(config)
     url = f"http://127.0.0.1:{real_port}/#token={sec.boot_token}"
-    print(f"GridLock cockpit: {url}", flush=True)
+    if json_out:
+        # --json: one machine-readable line when the server is bound. The token is
+        # left out of the JSON (it is in the URL line only for the local browser).
+        import json as _json
+        print(_json.dumps({"ok": True, "command": "app" if app_mode else "serve",
+                           "exit_code": 0, "url": f"http://127.0.0.1:{real_port}/",
+                           "port": real_port, "app_mode": bool(app_mode)},
+                          ensure_ascii=False, sort_keys=True), flush=True)
+    else:
+        print(f"GridLock cockpit: {url}", flush=True)
 
     if app_mode:
         # A-19: run uvicorn in a daemon thread on the already-bound socket, open
@@ -951,7 +958,11 @@ def serve(port: int = 0, no_browser: bool = True, project_dir: str | None = None
                 break
             _time.sleep(0.05)
         if not server.started:
-            print("GridLock: server did not start; not opening a window", flush=True)
+            if json_out:
+                print('{"error": {"code": "E_SERVER_START", "message": "server did not start"}, '
+                      '"exit_code": 1, "ok": false, "warnings": []}', flush=True)
+            else:
+                print("GridLock: server did not start; not opening a window", flush=True)
             server.should_exit = True
             try:
                 sock.close()
@@ -964,7 +975,8 @@ def serve(port: int = 0, no_browser: bool = True, project_dir: str | None = None
 
         mode = deliver_app_window(url, shutdown=_shutdown,
                                   allow_fallback=allow_browser_fallback)
-        print(f"GridLock app window: {mode}", flush=True)
+        if not json_out:
+            print(f"GridLock app window: {mode}", flush=True)
         if mode in ("pywebview", "none", "error"):
             server.should_exit = True
             try:

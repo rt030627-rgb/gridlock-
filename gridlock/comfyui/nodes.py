@@ -52,7 +52,7 @@ from ..pipeline import run_stage_a
 from ..png_io import encode_indexed_png
 from ..preprocess import (A0Result, ALPHA_TRANSPARENT, SPECK_MODES,
                           _detect_corner_watermark, bg_distance_map,
-                          remove_contact_shadows, speck_gap_hist,
+                          remove_contact_shadows,
                           detect_corner_watermark_scaled, dilate_corner_watermark,
                           enclosed_bg_hole_mask, remove_stray_specks,
                           step_a0, step_a0_gradient)

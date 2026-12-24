@@ -51,7 +51,7 @@ def test_recursive_preserves_relative_paths_no_collision(tmp_path):
     for rel in rels:
         assert (out / rel).exists(), rel
     # the two hero.png outputs are separate files (no flattening collision)
-    assert (out / "walk" / "hero.png").read_bytes() != (out / "idle" / "hero.png").read_bytes() or True
+    assert (out / "walk" / "hero.png").read_bytes() != (out / "idle" / "hero.png").read_bytes()
 
 
 def test_default_skip_and_overwrite(tmp_path):

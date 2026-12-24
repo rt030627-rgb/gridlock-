@@ -37,12 +37,6 @@ class CellSample:
     minority_adopted: int = 0
 
 
-def _cell_bounds(edges_x: list[int], edges_y: list[int]):
-    for r in range(len(edges_y) - 1):
-        for c in range(len(edges_x) - 1):
-            yield r, c, edges_x[c], edges_x[c + 1], edges_y[r], edges_y[r + 1]
-
-
 def _hysteresis_opaque(ar: np.ndarray, alpha_core: float, alpha_bg: float) -> np.ndarray:
     """Boundary cells (alpha_bg <= ar < alpha_core) become opaque when >=2 of
     their 8 neighbours are opaque (v0.8 §5.2)."""

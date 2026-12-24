@@ -8,13 +8,12 @@
 
 from __future__ import annotations
 
-import io
 import os
 import warnings
 from dataclasses import dataclass, field
 
 import numpy as np
-from PIL import Image, ImageFile, ImageFilter
+from PIL import Image, ImageFilter
 
 Image.MAX_IMAGE_PIXELS = 16_000_000
 warnings.simplefilter("error", Image.DecompressionBombWarning)

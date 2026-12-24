@@ -14,43 +14,12 @@ def _n4(y, x, h, w):
             yield ny, nx
 
 
-def _n8(y, x, h, w):
-    for dy in (-1, 0, 1):
-        for dx in (-1, 0, 1):
-            if dy == 0 and dx == 0:
-                continue
-            ny, nx = y + dy, x + dx
-            if 0 <= ny < h and 0 <= nx < w:
-                yield ny, nx
-
-
 def _luma(idx: np.ndarray, palette_lab: np.ndarray) -> np.ndarray:
     """Map idx (0 transparent) to OKLab L (0 for transparent)."""
     out = np.zeros(idx.shape, dtype=np.float64)
     m = idx > 0
     out[m] = palette_lab[idx[m] - 1, 0]
     return out
-
-
-def _row_runs(mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Return (starts, ends) of True runs per row (python lists of lists)."""
-    h, w = mask.shape
-    rows = mask.tolist()
-    runs: list[list[tuple[int, int]]] = []
-    for y in range(h):
-        row = rows[y]
-        out: list[tuple[int, int]] = []
-        x = 0
-        while x < w:
-            if row[x]:
-                x0 = x
-                while x < w and row[x]:
-                    x += 1
-                out.append((x0, x))
-            else:
-                x += 1
-        runs.append(out)
-    return runs
 
 
 def label_components(mask: np.ndarray, conn8: bool = True) -> tuple[np.ndarray, int]:
@@ -645,12 +614,6 @@ def clean_topology(
         if not changed:
             break
     return idx
-
-
-def _luma_one(v: int, palette_lab: np.ndarray) -> float:
-    if v <= 0:
-        return 0.0
-    return float(palette_lab[v - 1, 0])
 
 
 def apply_outline(
