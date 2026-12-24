@@ -19,6 +19,8 @@ from __future__ import annotations
 
 from typing import Any, Iterable, Sequence
 
+from collections import deque
+
 import numpy as np
 
 from .color_space import srgb8_to_oklab
@@ -1224,6 +1226,68 @@ def merge_parts(part_map: np.ndarray, part_ids: Sequence[int]) -> np.ndarray:
     return _renumber(pm)
 
 
+def delete_part(part_map: np.ndarray, part_id: int) -> np.ndarray:
+    """v0.6.5: drop one part — its pixels are absorbed by the neighbouring part.
+
+    A partition must still cover every opaque pixel exactly once, so the
+    deleted part's cells go to the part that shares the longest border with
+    it.  An island with no neighbour at all falls back to the nearest other
+    part (BFS).  The last remaining part cannot be deleted.
+    """
+    pm = np.array(part_map, dtype=np.int32, copy=True)
+    pid = int(part_id)
+    k = int(pm.max()) if pm.size else 0
+    if pid < 1 or pid > k:
+        raise ValueError("E_BAD_PART_ID")
+    if k < 2:
+        raise ValueError("E_CANT_DELETE_LAST")
+    mask = pm == pid
+    h, w = pm.shape
+    # count shared border cells with each other part
+    votes: dict[int, int] = {}
+    for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        sh = _shift(pm, dy, dx, 0)
+        nb = sh[mask & (sh > 0) & (sh != pid)]
+        if nb.size:
+            vals, counts = np.unique(nb, return_counts=True)
+            for v, c in zip(vals.tolist(), counts.tolist()):
+                votes[int(v)] = votes.get(int(v), 0) + int(c)
+    if votes:
+        target = max(votes.items(), key=lambda kv: (kv[1], -kv[0]))[0]
+        pm[mask] = target
+    else:
+        # isolated island: give it to the nearest other part
+        rest = (pm > 0) & (pm != pid)
+        if not rest.any():
+            raise ValueError("E_CANT_DELETE_LAST")
+        # nearest other part through the empty (transparent) canvas
+        dist: dict[tuple[int, int], tuple[int, int] | None] = {}
+        q: deque[tuple[int, int]] = deque()
+        for y, x in zip(*np.nonzero(mask)):
+            dist[(int(y), int(x))] = None
+            q.append((int(y), int(x)))
+        hit: tuple[int, int] | None = None
+        while q and hit is None:
+            y, x = q.popleft()
+            for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                ny, nx = y + dy, x + dx
+                if ny < 0 or nx < 0 or ny >= h or nx >= w:
+                    continue
+                if pm[ny, nx] == pid:
+                    continue
+                if pm[ny, nx] > 0:
+                    hit = (ny, nx)
+                    break
+                if (ny, nx) in dist:
+                    continue
+                dist[(ny, nx)] = (y, x)
+                q.append((ny, nx))
+        if hit is None:
+            raise ValueError("E_CANT_DELETE_LAST")
+        pm[mask] = int(pm[hit])
+    return _renumber(pm)
+
+
 def create_part(part_map: np.ndarray, idx: np.ndarray, coords: Iterable[Sequence[int]]) -> np.ndarray:
     """Move opaque pixels in ``coords`` into a brand-new part id (K+1)."""
     pm = np.array(part_map, dtype=np.int32, copy=True)
@@ -1293,44 +1357,67 @@ def _extend_stroke(pts: Sequence[tuple[float, float]], part: np.ndarray,
                    shape: tuple[int, int]) -> np.ndarray:
     """v0.6.5: the drawn stroke as a barrier, run out to the part's edge.
 
-    The stroke's own cells are the cut.  A user drags across a shape and lifts
-    the pen inside it, so each open end is continued straight along its last
-    segment until it leaves the part.  Only the stroke is extended — nothing is
-    chosen from connected components.
+    The stroke's own cells are the cut — pixel for pixel.  A drag often lifts
+    the pen inside the shape, so an open end must still reach the part's edge
+    or the cut does not close.  Each open end is continued by the SHORTEST
+    4-connected path inside the part (BFS), never a straight ray: a ray can
+    shoot off through the body and cut somewhere the user did not draw.  The
+    path cannot cross the stroke itself, and it stops at the first cell that
+    touches the part's boundary.  Nothing is chosen from connected components.
     """
     h, w = shape
     barrier = raster_line(pts, (h, w)) & part
-    if len(pts) < 2:
+    if len(pts) < 2 or not barrier.any():
         return barrier
-    def _dir(end_i: int, step: int) -> tuple[float, float] | None:
-        """Direction out of the stroke at one end; skips repeated points."""
-        x0, y0 = pts[end_i]
-        j = end_i + step
-        while 0 <= j < len(pts):
-            x1, y1 = pts[j]
-            dx, dy = x0 - x1, y0 - y1
-            n = max(abs(dx), abs(dy))
-            if n >= 1e-9:
-                return dx / n, dy / n
+
+    def _end_cell(end_i: int, step: int) -> tuple[int, int] | None:
+        """First cell of the stroke (walking in from the end) that is in the part."""
+        x, y = pts[end_i]
+        cx, cy = int(round(x)), int(round(y))
+        if 0 <= cy < h and 0 <= cx < w and part[cy, cx]:
+            return cy, cx
+        j = end_i
+        while 0 <= j + step < len(pts):
+            x, y = pts[j]
+            cx, cy = int(round(x)), int(round(y))
+            if 0 <= cy < h and 0 <= cx < w and part[cy, cx]:
+                return cy, cx
             j += step
         return None
 
-    ends = ((0, 1), (len(pts) - 1, -1))
-    for end_i, step in ends:
-        d = _dir(end_i, step)
-        if d is None:
+    def _edge_path(start: tuple[int, int]) -> list[tuple[int, int]]:
+        dist: dict[tuple[int, int], tuple[int, int] | None] = {start: None}
+        q = deque([start])
+        goal: tuple[int, int] | None = None
+        while q:
+            y, x = q.popleft()
+            if (y == 0 or not part[y - 1, x]) or (y == h - 1 or not part[y + 1, x]) or \
+               (x == 0 or not part[y, x - 1]) or (x == w - 1 or not part[y, x + 1]):
+                goal = (y, x)
+                break
+            for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                ny, nx = y + dy, x + dx
+                if ny < 0 or nx < 0 or ny >= h or nx >= w or not part[ny, nx]:
+                    continue
+                if (ny, nx) in dist:
+                    continue
+                if barrier[ny, nx] and (ny, nx) != start:
+                    continue
+                dist[(ny, nx)] = (y, x)
+                q.append((ny, nx))
+        path: list[tuple[int, int]] = []
+        cur = goal
+        while cur is not None:
+            path.append(cur)
+            cur = dist[cur]
+        return path
+
+    for end_i, step in ((0, 1), (len(pts) - 1, -1)):
+        cell = _end_cell(end_i, step)
+        if cell is None:
             continue
-        ux, uy = d
-        x, y = pts[end_i]
-        for _ in range(h + w + 4):
-            x += ux
-            y += uy
-            cx, cy = int(round(x)), int(round(y))
-            if cx < 0 or cy < 0 or cx >= w or cy >= h:
-                break
-            if not part[cy, cx]:
-                break
-            barrier[cy, cx] = True
+        for py, px in _edge_path(cell):
+            barrier[py, px] = True
     return barrier
 
 

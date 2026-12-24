@@ -30,7 +30,7 @@ from .store import _atomic_write
 
 MAX_UNDO = 40
 OPS = ("init", "reassign", "merge", "split", "create", "rename", "undo", "redo", "reset",
-       "clear", "line")
+       "clear", "line", "delete")
 
 
 def _dir(store, pid: str) -> Path:
@@ -316,6 +316,22 @@ def edit(store, pid: str, fid: str, op: str, body: dict[str, Any]) -> dict[str, 
             pm2 = parts_mod.reassign_pixels(pm, idx, coords, tgt)
             names, sources = names, sources
         _commit(store, pid, fid, doc, pm2, names, sources)
+        return payload(store, pid, fid)
+
+    if op == "delete":
+        # v0.6.5: remove one part; its pixels go to the neighbour that shares
+        # the longest border with it (Undo restores it)
+        pid_ = int(body.get("part_id") or 0)
+        if pid_ < 1 or pid_ > pm.max():
+            raise ValueError("E_BAD_PART_ID")
+        try:
+            pm2 = parts_mod.delete_part(pm, pid_)
+        except ValueError as e:
+            raise ValueError(str(e)[:60])
+        keep = [i for i in range(1, int(pm.max()) + 1) if i != pid_]
+        new_names = [names[i - 1] if i - 1 < len(names) else f"Part {i}" for i in keep]
+        new_sources = [sources[i - 1] if i - 1 < len(sources) else "island" for i in keep]
+        _commit(store, pid, fid, doc, pm2, new_names, new_sources)
         return payload(store, pid, fid)
 
     if op == "merge":

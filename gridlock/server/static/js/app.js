@@ -786,10 +786,17 @@
     const after = document.createElement("canvas");
     after.width = W; after.height = H;
     const actx = after.getContext("2d");
+    // v0.6.5: a hidden part disappears from the canvas (only that part — its
+    // cells fall through to the checker base so the layer stack shows through)
+    const hiddenParts = (state.partsPartMap && state.partsHidden && state.partsHidden.size) ? state.partsHidden : null;
     for (let r = 0; r < state.rows; r++) {
       for (let c = 0; c < state.cols; c++) {
         const v = state.idx[r * state.cols + c];
         if (v === 0) continue;
+        if (hiddenParts) {
+          const hid = state.partsPartMap[r * state.cols + c];
+          if (hid && hiddenParts.has(hid)) continue;
+        }
         const hex = state.palette[v - 1] || "#888";
         actx.fillStyle = hex;
         actx.fillRect(ex[c], ey[r], ex[c + 1] - ex[c], ey[r + 1] - ey[r]);
@@ -2630,6 +2637,21 @@
     renderPartsList();
     draw();
   }
+  async function partsDeletePart(id) {
+    if (state.partsBusy) return;
+    const ok = await partsEdit("delete", { part_id: id }, true);
+    if (ok) {
+      // ids are renumbered after a delete, so a stale selection / hidden id
+      // would point at a different part
+      state.partsSelected = new Set();
+      state.partsHidden = new Set();
+      state.partsHover = 0;
+      invalidatePartsOverlay();
+      renderPartsList();
+      draw();
+      toast(t("toast.partsDeleted"));
+    }
+  }
   function renderPartsList() {
     const list = $("parts-list"); if (!list) return;
     const j = state.parts;
@@ -2708,12 +2730,28 @@
       eye.className = "mini"; eye.textContent = state.partsHidden.has(p.id) ? t("parts.show") : t("parts.hide");
       eye.addEventListener("click", function (ev) {
         ev.stopPropagation();
-        if (state.partsHidden.has(p.id)) state.partsHidden.delete(p.id); else state.partsHidden.add(p.id);
+        if (state.partsHidden.has(p.id)) state.partsHidden.delete(p.id);
+        else {
+          state.partsHidden.add(p.id);
+          // a hover tint on the part just hidden would leave the overlay empty
+          if (state.partsHover === p.id) state.partsHover = 0;
+        }
         invalidatePartsOverlay(); renderPartsList(); draw();
       });
-      row.appendChild(cb); row.appendChild(sw); row.appendChild(nm); row.appendChild(px); row.appendChild(eye);
+      const del = document.createElement("button");
+      del.className = "mini danger";
+      del.textContent = t("parts.delete");
+      del.title = t("parts.deleteTitle");
+      del.disabled = j.count < 2;
+      del.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        if (state.partsBusy || j.count < 2) return;
+        partsDeletePart(p.id);
+      });
+      row.appendChild(cb); row.appendChild(sw); row.appendChild(nm); row.appendChild(px); row.appendChild(eye); row.appendChild(del);
       row.addEventListener("mouseenter", function () {
         if (state.partsSelected.size) return;
+        if (state.partsHidden.has(p.id)) return;
         state.partsHover = p.id; invalidatePartsOverlay(); draw();
       });
       row.addEventListener("mouseleave", function () {
