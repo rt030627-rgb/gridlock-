@@ -561,7 +561,11 @@ def cmd_sheet(args) -> int:
                                  locked_set_pitch=sheet_pitch,
                                  pitch_source=("explicit" if getattr(args, "pitch", None)
                                                else ("first_frame" if pitch_lock_sheet else None)),
-                                 baseline=baseline, baseline_shifts=baseline_shifts)
+                                 baseline=baseline, baseline_shifts=baseline_shifts,
+                                 engine=(getattr(args, "engine", None) or None),
+                                 engine_animation=(getattr(args, "engine_animation", None) or "default"),
+                                 engine_fps=float(getattr(args, "engine_fps", None) or 5.0),
+                                 engine_loop=not bool(getattr(args, "engine_no_loop", False)))
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)
     err = _write_bytes(str(out), data)
@@ -573,6 +577,14 @@ def cmd_sheet(args) -> int:
         summary["pitch_lock"] = bool(pitch_lock_sheet)
         summary["pitch"] = [round(float(sheet_pitch[0]), 6), round(float(sheet_pitch[1]), 6)] if sheet_pitch else None
         summary["pitch_source"] = "explicit" if getattr(args, "pitch", None) else "first_frame"
+    if getattr(args, "engine", None):
+        from .engine_export import ENGINE_FILE
+
+        summary["engine"] = {"name": args.engine, "file": ENGINE_FILE[args.engine],
+                             "animation": args.engine_animation or "default",
+                             "fps": float(args.engine_fps or 5.0),
+                             "loop": not bool(args.engine_no_loop),
+                             "frames": len(frames)}
     if baseline is not None:
         summary["baseline_aligned"] = True
         summary["baseline"] = int(baseline)
@@ -790,6 +802,14 @@ def build_parser() -> argparse.ArgumentParser:
                     help="one explicit pitch for the whole set (v2.5; phase per frame)")
     sh.add_argument("--align-baseline", dest="align_baseline", action="store_true",
                     help="align every frame's feet on one ground line (v2.5)")
+    sh.add_argument("--engine", choices=["godot"], default=None,
+                    help="also write engine metadata into the Sheet ZIP (v2.5: godot → sheet_frames.tres)")
+    sh.add_argument("--engine-animation", dest="engine_animation", default="default",
+                    help="animation name for the engine metadata (default: default)")
+    sh.add_argument("--engine-fps", dest="engine_fps", type=float, default=5.0,
+                    help="animation fps for the engine metadata (default: 5.0)")
+    sh.add_argument("--engine-no-loop", dest="engine_no_loop", action="store_true",
+                    help="mark the engine animation as non-looping")
     sh.add_argument("--palette-size", type=int)
     sh.add_argument("--palette-file",
                     help="lock every frame to the colours of a .gpl/.hex/.pal "

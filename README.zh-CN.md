@@ -179,6 +179,7 @@ exit_code: 3`（批量附带 `outcome: "partial_failure"`），而不是传输�
 - **整套统一 pitch** — `gridlock sheet --pitch K[KX,KY]`（显式指定）或 `--pitch-lock`（取第一帧的 pitch）让所有帧用同一 pitch 采样，相位仍逐帧扫描；`sheet.json` 记录 `pitch_locked`、`pitch`、`pitch_source`。不能与 `--lock-grid`（pitch+相位）同时使用（退出码 2 `E_BAD_SHEET_OPTION`）。
 - **脚底基线对齐** — `gridlock sheet --align-baseline` 把所有帧最低的不透明行（脚）对齐到同一条地面线，画布高度统一，`sheet.json` 记录 `baseline_aligned`、`baseline` 和逐帧 `baseline_shifts`（`--json` 也有）。
 - **瓦片接缝检查** — `gridlock seam tile.png ...`（文件或文件夹）把瓦片首尾相接，比较左右与上下边缘：每对边缘给出 `compared`、`mismatch`、`mismatch_ratio`、`max_delta_e` 与最多 64 个 `positions`，以及 `seamless`。无缝 exit 0，有缝 exit 4（`EXIT_GATE`）；`--tol` 允许 OKLab 色差，`--report` 写出 JSON。
+- **引擎元数据导出** — `gridlock sheet --engine godot` 会在 `sheet.png`、`sheet.json`、`palette.gpl` 旁加入 Godot 4 的 `SpriteFrames` 资源 `sheet_frames.tres`（每帧一个 `AtlasTexture`，region 随图集缩放）；`--engine-animation NAME`（默认 `default`）、`--engine-fps 5`、`--engine-no-loop`。`sheet.json` 的 meta 记录 `engine`。
 - **保护蒙版** — 在工作台涂抹要保护的单元格，拓扑整理（clean_topology）不会改动这些单元格。
 - **游戏用导出** — Indexed PNG（`IHDR` 颜色类型 3 + `tRNS`，mode `P`，index 0 透明）、GIMP/Aseprite `.gpl`、Aseprite JSON，或三者打包的 `.zip`。工作台导出支持 1× / 4× / 8× 放大（NEAREST）；默认 1× 即原样 Indexed PNG。
 

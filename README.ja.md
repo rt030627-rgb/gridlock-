@@ -190,6 +190,7 @@ MCP クライアントの設定（例: Claude Desktop の `claude_desktop_config
 - **セット全体でピッチを統一** — `gridlock sheet --pitch K[KX,KY]`（指定値）または `--pitch-lock`（最初のフレームのピッチ）で全フレームを同じピッチでサンプリングし、位相はフレームごとに別途探索します。`sheet.json` に `pitch_locked`・`pitch`・`pitch_source` が記録されます。`--lock-grid`（ピッチ＋位相）とは併用できません（exit 2 `E_BAD_SHEET_OPTION`）。
 - **足のベースライン揃え** — `gridlock sheet --align-baseline` で全フレームの最下段の不透明行（足）を1本の接地ラインに揃えます。キャンバス高さを揃え、`sheet.json` に `baseline_aligned`・`baseline`・フレーム別 `baseline_shifts` が記録されます（`--json` にも）。
 - **タイル継ぎ目チェック** — `gridlock seam tile.png ...`（ファイルまたはフォルダ）でタイルを巻き、左/右・上/下の端を比較します。端の組ごとに `compared`・`mismatch`・`mismatch_ratio`・`max_delta_e`・最大64件の `positions` と `seamless` を報告します。継ぎ目が無ければ exit 0、あれば exit 4（`EXIT_GATE`）。`--tol` で OKLab 色距離を許容、`--report` で JSON を保存。
+- **エンジンメタデータ出力** — `gridlock sheet --engine godot` で Godot 4 の `SpriteFrames` リソース `sheet_frames.tres`（フレームごとに `AtlasTexture`、region はシート倍率に合わせる）を `sheet.png`・`sheet.json`・`palette.gpl` と一緒に ZIP へ入れます。`--engine-animation NAME`（既定 `default`）、`--engine-fps 5`、`--engine-no-loop`。`sheet.json` の meta に `engine` が入ります。
 - **保護マスク** — スタジオで保護したいセルを塗ると、トポロジー整理（clean_topology）がそのセルに手を触れません。
 - **ゲーム用エクスポート** — Indexed PNG（`IHDR` カラータイプ 3 + `tRNS`、mode `P`、index 0 透明）、GIMP/Aseprite `.gpl`、Aseprite JSON、または3つをまとめた `.zip`。スタジオのエクスポートは 1× / 4× / 8× 拡大（NEAREST）に対応します（既定の 1× は Indexed PNG そのまま）。
 
