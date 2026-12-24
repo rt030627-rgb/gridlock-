@@ -1226,44 +1226,47 @@ def merge_parts(part_map: np.ndarray, part_ids: Sequence[int]) -> np.ndarray:
     return _renumber(pm)
 
 
-def delete_part(part_map: np.ndarray, part_id: int) -> np.ndarray:
-    """v0.6.5: drop one part — its pixels are absorbed by the neighbouring part.
+def delete_parts(part_map: np.ndarray, part_ids: Sequence[int]) -> np.ndarray:
+    """v0.6.5: drop one or more parts — their pixels join a neighbouring part.
 
-    A partition must still cover every opaque pixel exactly once, so the
-    deleted part's cells go to the part that shares the longest border with
-    it.  An island with no neighbour at all falls back to the nearest other
-    part (BFS).  The last remaining part cannot be deleted.
+    A partition must still cover every opaque pixel exactly once, so each
+    deleted region is given to the remaining part that shares the longest
+    border with it.  A region with no remaining neighbour at all falls back to
+    the nearest remaining part through the transparent canvas (BFS).  The last
+    remaining part cannot be deleted.
     """
     pm = np.array(part_map, dtype=np.int32, copy=True)
-    pid = int(part_id)
     k = int(pm.max()) if pm.size else 0
-    if pid < 1 or pid > k:
+    ids = sorted({int(i) for i in part_ids if int(i) > 0})
+    if not ids:
         raise ValueError("E_BAD_PART_ID")
-    if k < 2:
+    for i in ids:
+        if i > k:
+            raise ValueError("E_BAD_PART_ID")
+    if len(ids) >= k:
         raise ValueError("E_CANT_DELETE_LAST")
-    mask = pm == pid
+    mask = np.isin(pm, ids)
     h, w = pm.shape
-    # count shared border cells with each other part
-    votes: dict[int, int] = {}
-    for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-        sh = _shift(pm, dy, dx, 0)
-        nb = sh[mask & (sh > 0) & (sh != pid)]
-        if nb.size:
-            vals, counts = np.unique(nb, return_counts=True)
-            for v, c in zip(vals.tolist(), counts.tolist()):
-                votes[int(v)] = votes.get(int(v), 0) + int(c)
-    if votes:
-        target = max(votes.items(), key=lambda kv: (kv[1], -kv[0]))[0]
-        pm[mask] = target
-    else:
-        # isolated island: give it to the nearest other part
-        rest = (pm > 0) & (pm != pid)
-        if not rest.any():
-            raise ValueError("E_CANT_DELETE_LAST")
-        # nearest other part through the empty (transparent) canvas
+    rem = (pm > 0) & ~mask
+    lab, n = label_components(mask, conn8=False)
+    for c in range(1, n + 1):
+        comp = lab == c
+        votes: dict[int, int] = {}
+        for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            sh = _shift(pm, dy, dx, 0)
+            nb = sh[comp & (sh > 0) & ~np.isin(sh, ids)]
+            if nb.size:
+                vals, counts = np.unique(nb, return_counts=True)
+                for v, cnt in zip(vals.tolist(), counts.tolist()):
+                    votes[int(v)] = votes.get(int(v), 0) + int(cnt)
+        if votes:
+            target = max(votes.items(), key=lambda kv: (kv[1], -kv[0]))[0]
+            pm[comp] = target
+            continue
+        # isolated region: nearest remaining part through the empty canvas
         dist: dict[tuple[int, int], tuple[int, int] | None] = {}
         q: deque[tuple[int, int]] = deque()
-        for y, x in zip(*np.nonzero(mask)):
+        for y, x in zip(*np.nonzero(comp)):
             dist[(int(y), int(x))] = None
             q.append((int(y), int(x)))
         hit: tuple[int, int] | None = None
@@ -1273,19 +1276,21 @@ def delete_part(part_map: np.ndarray, part_id: int) -> np.ndarray:
                 ny, nx = y + dy, x + dx
                 if ny < 0 or nx < 0 or ny >= h or nx >= w:
                     continue
-                if pm[ny, nx] == pid:
-                    continue
-                if pm[ny, nx] > 0:
+                if pm[ny, nx] == 0 and (ny, nx) not in dist:
+                    dist[(ny, nx)] = (y, x)
+                    q.append((ny, nx))
+                elif pm[ny, nx] > 0 and not np.isin(pm[ny, nx], ids):
                     hit = (ny, nx)
                     break
-                if (ny, nx) in dist:
-                    continue
-                dist[(ny, nx)] = (y, x)
-                q.append((ny, nx))
         if hit is None:
             raise ValueError("E_CANT_DELETE_LAST")
-        pm[mask] = int(pm[hit])
+        pm[comp] = int(pm[hit])
     return _renumber(pm)
+
+
+def delete_part(part_map: np.ndarray, part_id: int) -> np.ndarray:
+    """Delete one part (see :func:`delete_parts`)."""
+    return delete_parts(part_map, [part_id])
 
 
 def create_part(part_map: np.ndarray, idx: np.ndarray, coords: Iterable[Sequence[int]]) -> np.ndarray:

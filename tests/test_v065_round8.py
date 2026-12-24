@@ -61,15 +61,18 @@ def test_delete_part_absorbs_into_the_longest_border_neighbour():
         P.check_partition(idx, out)
         assert int(out.max()) == k - 1
         assert int((out > 0).sum()) == int((pm > 0).sum())
-        # no pixel vanished; the deleted part's pixels all went to one part
+        # no pixel vanished
         assert (out[pm == pid] > 0).all()
-        assert len(np.unique(out[pm == pid])) == 1
         # pixels that were not in the deleted part keep their grouping: the
         # same set of parts, just renumbered
         keep_before = {int(v) for v in np.unique(pm[pm != pid]) if v > 0}
         assert int(out.max()) == len(keep_before)
-        # the deleted part's pixels all went to ONE neighbour
-        assert len(np.unique(out[pm == pid])) == 1
+        # every connected region of the deleted part went wholly to ONE
+        # neighbour (a part split over several regions may go to different ones)
+        from gridlock.parts import label_components
+        lab, n = label_components(pm == pid, conn8=False)
+        for c in range(1, n + 1):
+            assert len(np.unique(out[lab == c])) == 1
 
 
 def test_delete_part_cannot_remove_the_last_part():
@@ -384,9 +387,13 @@ def test_e2e_delete_button_removes_a_part_and_undo_brings_it_back(tmp_path):
             n = pg.evaluate("window.__gl.parts.count")
             rows = pg.query_selector_all("#parts-list .parts-row")
             assert len(rows) == n
-            assert rows[0].query_selector("button.danger") is not None
+            # v0.6.5 round 9: the row only carries the hide button; deletion is
+            # the one "delete selected" button in the action bar
+            assert len(rows[0].query_selector_all("button")) == 1
 
-            pg.click("#parts-list .parts-row:nth-child(2) button.danger")
+            pg.click("#parts-list .parts-row:nth-child(2) input")
+            pg.wait_for_function("!document.getElementById('parts-delete-selected').disabled", timeout=10000)
+            pg.click("#parts-delete-selected")
             pg.wait_for_function(f"window.__gl.parts.count === {n - 1}", timeout=20000)
             assert pg.evaluate("window.__gl.parts.count") == n - 1
             # pixels stay whole: the canvas is still fully drawn

@@ -319,16 +319,21 @@ def edit(store, pid: str, fid: str, op: str, body: dict[str, Any]) -> dict[str, 
         return payload(store, pid, fid)
 
     if op == "delete":
-        # v0.6.5: remove one part; its pixels go to the neighbour that shares
-        # the longest border with it (Undo restores it)
-        pid_ = int(body.get("part_id") or 0)
-        if pid_ < 1 or pid_ > pm.max():
+        # v0.6.5: remove the chosen part(s); their pixels go to the neighbour
+        # that shares the longest border with them (Undo restores it)
+        ids = body.get("part_ids")
+        if ids is None:
+            ids = [body.get("part_id") or 0]
+        if not isinstance(ids, list) or not ids or len(ids) > 64:
+            raise ValueError("E_BAD_PART_IDS")
+        ids = sorted({int(i) for i in ids})
+        if any(i < 1 or i > pm.max() for i in ids):
             raise ValueError("E_BAD_PART_ID")
         try:
-            pm2 = parts_mod.delete_part(pm, pid_)
+            pm2 = parts_mod.delete_parts(pm, ids)
         except ValueError as e:
             raise ValueError(str(e)[:60])
-        keep = [i for i in range(1, int(pm.max()) + 1) if i != pid_]
+        keep = [i for i in range(1, int(pm.max()) + 1) if i not in ids]
         new_names = [names[i - 1] if i - 1 < len(names) else f"Part {i}" for i in keep]
         new_sources = [sources[i - 1] if i - 1 < len(sources) else "island" for i in keep]
         _commit(store, pid, fid, doc, pm2, new_names, new_sources)

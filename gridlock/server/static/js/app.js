@@ -227,6 +227,7 @@
     updateTargetSizeMax();
     renderFilmstrip();
     renderAtlasHint();
+    renderPartsList();
   }
 
   let toastTimer = null;
@@ -2367,6 +2368,7 @@
       renderPartsList();
     });
     if ($("parts-select-all")) $("parts-select-all").addEventListener("click", function () { partsSelectAll(); });
+    if ($("parts-delete-selected")) $("parts-delete-selected").addEventListener("click", function () { partsDeleteSelected(); });
     if ($("parts-export-aseprite")) $("parts-export-aseprite").addEventListener("click", function () { partsExport("aseprite"); });
     if ($("parts-export-zip")) $("parts-export-zip").addEventListener("click", function () { partsExport("zip"); });
     $("undo-btn").addEventListener("click", undoPalette);
@@ -2637,9 +2639,17 @@
     renderPartsList();
     draw();
   }
-  async function partsDeletePart(id) {
+  async function partsDeleteSelected() {
     if (state.partsBusy) return;
-    const ok = await partsEdit("delete", { part_id: id }, true);
+    const j = state.parts;
+    if (!j || !j.exists || !j.parts) return;
+    const ids = Array.from(state.partsSelected).sort(function (a, b) { return a - b; });
+    if (!ids.length) return;
+    if (j.parts.length - ids.length < 1) {
+      toast(t("err.E_CANT_DELETE_LAST"), true);
+      return;
+    }
+    const ok = await partsEdit("delete", { part_ids: ids }, true);
     if (ok) {
       // ids are renumbered after a delete, so a stale selection / hidden id
       // would point at a different part
@@ -2649,7 +2659,20 @@
       invalidatePartsOverlay();
       renderPartsList();
       draw();
-      toast(t("toast.partsDeleted"));
+      toast(t("toast.partsDeleted", { n: ids.length }));
+    }
+  }
+  // v0.6.5: merge needs 2+, delete needs 1+ but never the last remaining part
+  function syncPartsSelectionButtons() {
+    const j = state.parts;
+    const has = !!(j && j.exists && j.parts && j.parts.length);
+    const n = state.partsSelected.size;
+    const total = has ? j.parts.length : 0;
+    const mergeBtn = $("parts-merge"); if (mergeBtn) mergeBtn.disabled = n < 2;
+    const delBtn = $("parts-delete-selected");
+    if (delBtn) {
+      delBtn.disabled = !(has && n >= 1 && n < total);
+      delBtn.title = t("parts.deleteSelectedTitle");
     }
   }
   function renderPartsList() {
@@ -2677,7 +2700,7 @@
     ["parts-export-aseprite", "parts-export-zip"].forEach(function (id) {
       const b = $(id); if (b) b.disabled = !has;
     });
-    const mergeBtn = $("parts-merge"); if (mergeBtn) mergeBtn.disabled = state.partsSelected.size < 2;
+    syncPartsSelectionButtons();
     const selBtn = $("parts-select-all");
     if (selBtn) {
       const allSel = has && j.parts.every(function (p) { return state.partsSelected.has(p.id); });
@@ -2700,7 +2723,7 @@
       cb.addEventListener("click", function (ev) {
         ev.stopPropagation();
         if (cb.checked) state.partsSelected.add(p.id); else state.partsSelected.delete(p.id);
-        if ($("parts-merge")) $("parts-merge").disabled = state.partsSelected.size < 2;
+        syncPartsSelectionButtons();
         invalidatePartsOverlay();
         draw();
       });
@@ -2738,17 +2761,7 @@
         }
         invalidatePartsOverlay(); renderPartsList(); draw();
       });
-      const del = document.createElement("button");
-      del.className = "mini danger";
-      del.textContent = t("parts.delete");
-      del.title = t("parts.deleteTitle");
-      del.disabled = j.count < 2;
-      del.addEventListener("click", function (ev) {
-        ev.stopPropagation();
-        if (state.partsBusy || j.count < 2) return;
-        partsDeletePart(p.id);
-      });
-      row.appendChild(cb); row.appendChild(sw); row.appendChild(nm); row.appendChild(px); row.appendChild(eye); row.appendChild(del);
+      row.appendChild(cb); row.appendChild(sw); row.appendChild(nm); row.appendChild(px); row.appendChild(eye);
       row.addEventListener("mouseenter", function () {
         if (state.partsSelected.size) return;
         if (state.partsHidden.has(p.id)) return;
