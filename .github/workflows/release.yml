@@ -245,9 +245,10 @@ jobs:
             exchange → sample upload / Stage A → PNG export).
 
             - **CI smoke test:** passed
-            - **Real-machine verification:** owner-verified on 0.7.0 — MCP server install/use
-              (`pip install -e ".[mcp]"`, `gridlock mcp`) and the desktop app; the macOS arm64
-              bundle is a best-effort CI build and not manually verified.
+            - **Real-machine verification:** owner-verified on 0.7.0 — MCP server install and
+              use (`pip install -e ".[mcp]"`, `gridlock mcp`, four tools) and the desktop app
+              on Windows x64; the macOS arm64 bundle is a best-effort CI build and not
+              manually verified.
             - **Verification:** `pytest -q` (632 passed · 1 skipped locally, with Playwright and
               the optional MCP extra) · `check_golden.py --check` (168 cases, 0 diff) ·
               `check_licenses.py` (0 copyleft) · `check_version.py` · `build_web.py` (44 files)
@@ -270,8 +271,8 @@ jobs:
             - **v0.7.0 — stabilisation:** `mixel_warning` exceptions are recorded as
               `mixel_warning_failed` instead of being swallowed, tautology tests fixed, legacy code
               cleanup, README palette-count caption corrected (16 colours + transparent = 17).
-            - **Also in 0.6.5 (first tagged here):** Parts Split (Beta), `mixel_warning`,
-              sheet `lock_grid`, `shared_order` atlas palette mode, accordion Studio panel.
+            - **Carried from 0.6.5:** Parts Split (Beta), `mixel_warning`, sheet `lock_grid`,
+              `shared_order` atlas palette mode, accordion Studio panel.
             - **Accuracy:** Gate A1 `clean_nearest` 100% · Gate A2 `grid_exact` mean 0.8828
               (16 corruption categories, ≥ 80% pass)
             - **Platforms:** Windows x64 zip is attached. The macOS arm64 zip is built on
