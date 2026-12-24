@@ -100,9 +100,8 @@ def test_line_split_starts_from_one_part_when_no_proposal(tmp_path):
     res = c.get("/api/projects/acc/stage-a").json()
     gidx = np.frombuffer(base64.b64decode(res["idx_b64"]), dtype=np.uint8).reshape(
         res["size"][1], res["size"][0])
-    col = next(cx for cx in range(gidx.shape[1]) if gidx[:, cx].any() and (~gidx[:, cx].astype(bool)).any())
-    rows_on = np.where(gidx[:, col] > 0)[0]
-    pts = [[col, int(rows_on[0])], [col, int(rows_on[-1])]]
+    col = gidx.shape[1] // 2
+    pts = [[col, 0], [col, gidx.shape[0] - 1]]
     r = c.post("/api/projects/acc/frames/0/parts/edit", json={"op": "line", "points": pts},
                headers={**ORIGIN, "if-match": f'"{rev}"'})
     assert r.status_code == 200, r.text

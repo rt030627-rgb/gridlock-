@@ -2377,7 +2377,27 @@
       if (e.key === "Escape") clearPick();
       if (e.key === "1") fitZoom();
       if (e.key === "0") { state.zoom = 1; applyTransform(); updateSplitHandle(); }
+      // v0.6.5: keyboard pan — arrows and WASD move the canvas
+      const pan = panKeyDelta(e.key, e.shiftKey);
+      if (pan) { e.preventDefault(); panBy(pan[0], pan[1]); }
     });
+  }
+
+  // v0.6.5: keyboard panning. Arrows/WASD nudge the view; Shift moves faster.
+  function panKeyDelta(key, fast) {
+    const k = String(key || "").toLowerCase();
+    const step = fast ? 96 : 32;
+    if (k === "arrowleft" || k === "a") return [-step, 0];
+    if (k === "arrowright" || k === "d") return [step, 0];
+    if (k === "arrowup" || k === "w") return [0, -step];
+    if (k === "arrowdown" || k === "s") return [0, step];
+    return null;
+  }
+  function panBy(dx, dy) {
+    if (!state.result) return;
+    state.panX += dx; state.panY += dy;
+    applyTransform();
+    updateSplitHandle();
   }
 
   function zoomAt(factor, cx, cy) {

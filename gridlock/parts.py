@@ -1290,14 +1290,21 @@ def raster_line(points: Iterable[Sequence[float]], shape: tuple[int, int]) -> np
 
 
 def split_by_line(part_map: np.ndarray, idx: np.ndarray,
-                  points: Iterable[Sequence[float]]) -> np.ndarray:
+                  points: Iterable[Sequence[float]],
+                  min_fragment: int = 8) -> np.ndarray:
     """v0.6.5: cut parts along a user-drawn line from end to end.
 
-    The line's opaque cells become a barrier; every part it crosses is split
-    into the connected pieces left on either side.  The largest piece keeps
-    the original id, the others become new parts (appended, renumbered 1..K).
-    Line cells themselves are given to the nearest piece so the partition
-    invariant (every opaque pixel has exactly one part) holds.
+    The line is a divider, not a sieve: every part the line crosses is split
+    into exactly two pieces — the pixels on one side of the drawn line and the
+    pixels on the other — so one cut through a one-part sprite always gives
+    exactly two parts (no crumbs, no empty parts, no per-island explosion).
+    Parts the line does not touch keep their ids.  The larger half keeps the
+    original id, the other half becomes a new part.
+
+    A half smaller than ``min_fragment`` px means the line only nicked the
+    part; that part is left alone.  The line's own cells are given to the
+    nearest piece so the partition invariant (every opaque pixel belongs to
+    exactly one part) holds.
     """
     pm = np.array(part_map, dtype=np.int32, copy=True)
     idx = np.asarray(idx)
@@ -1308,28 +1315,47 @@ def split_by_line(part_map: np.ndarray, idx: np.ndarray,
     body = (pm > 0) & ~line
     if not body.any():
         raise ValueError("E_EMPTY_LINE")
-    lab, n = label_components(body, conn8=False)
-    if n < 2:
-        raise ValueError("E_LINE_NO_SPLIT")
-    # group the pieces by the original part they came from
-    pieces: list[tuple[int, int, int]] = []   # (orig_id, comp_id, size)
-    for c in range(1, n + 1):
-        m = lab == c
-        orig = int(np.bincount(pm[m]).argmax())
-        pieces.append((orig, c, int(m.sum())))
-    out = np.zeros((h, w), dtype=np.int32)
+
+    pts = [(float(p[0]), float(p[1])) for p in points if len(p) >= 2]
+    x0, y0 = pts[0]
+    x1, y1 = pts[-1]
+    dx, dy = x1 - x0, y1 - y0
+    if abs(dx) < 1e-9 and abs(dy) < 1e-9:
+        raise ValueError("E_EMPTY_LINE")
+    ys, xs = np.mgrid[0:h, 0:w]
+    side = (xs - x0) * (-dy) + (ys - y0) * dx     # >0 = left of the chord
+
+    touched = sorted({int(v) for v in np.unique(pm[line]) if v > 0})
+    out = pm.copy()
     next_id = int(pm.max())
-    by_orig: dict[int, list[tuple[int, int]]] = {}
-    for orig, c, size in pieces:
-        by_orig.setdefault(orig, []).append((size, c))
-    for orig, lst in by_orig.items():
-        lst.sort(reverse=True)
-        out[lab == lst[0][1]] = orig
-        for _size, c in lst[1:]:
-            next_id += 1
-            out[lab == c] = next_id
-    # fill the line cells from the nearest piece
-    if (out[pm > 0] == 0).any():
+    split_any = False
+    for orig in touched:
+        part = (pm == orig) & body
+        if not part.any():
+            continue
+        a = part & (side > 0)
+        b = part & (side < 0)
+        na, nb = int(a.sum()), int(b.sum())
+        if na == 0 or nb == 0:
+            continue
+        if min(na, nb) < min_fragment:
+            continue                    # the line only nicked this part
+        if na >= nb:
+            keep, new = a, b
+        else:
+            keep, new = b, a
+        out[keep] = orig
+        next_id += 1
+        out[new] = next_id
+        split_any = True
+    if not split_any:
+        raise ValueError("E_LINE_NO_SPLIT")
+
+    # pixels sitting exactly on the chord, and the line cells themselves,
+    # go to the nearest piece
+    out = np.where(pm > 0, out, 0).astype(np.int32)
+    unassigned = (pm > 0) & (out == 0)
+    if unassigned.any():
         out = _grow_any(out, np.ones((h, w), dtype=bool))
     left = (pm > 0) & (out == 0)
     if left.any():
