@@ -1526,3 +1526,38 @@ def sync_names(names: Sequence[str], count: int, sources: Sequence[str] | None =
     while len(src) < count:
         src.append("island")
     return nm, src
+
+
+# --- v0.6.5: part numbers are never reused -----------------------------------
+#
+# Part ids inside the part map must stay contiguous 1..K (the partition
+# invariant), so the number a person sees is the auto name "Part N".  After a
+# part is deleted that name is gone from the list, and counting the list again
+# handed out the same N to the next new part ("Part 2" twice, and two layers
+# with the same name in the exported .aseprite).  ``next_num`` remembers the
+# next number to hand out; only a fresh proposal / reset starts over at 1.
+
+import re as _re
+
+_PART_NUM_RE = _re.compile(r"^\s*Part\s+(\d+)\s*$")
+
+
+def next_part_num(names: Sequence[str], next_num: int | None = None) -> int:
+    """The number the next new part gets: past every number used so far."""
+    n = int(next_num or 1)
+    for nm in names:
+        m = _PART_NUM_RE.match(str(nm))
+        if m:
+            n = max(n, int(m.group(1)) + 1)
+    return max(n, 1)
+
+
+def fill_part_names(names: Sequence[str], count: int, next_num: int | None = None
+                    ) -> tuple[list[str], int]:
+    """Grow ``names`` to ``count`` with fresh, never-reused part numbers."""
+    nm = list(names[:count])
+    seq = next_part_num(nm, next_num)
+    while len(nm) < count:
+        nm.append(f"Part {seq}")
+        seq += 1
+    return nm, max(seq, next_part_num(nm, next_num))

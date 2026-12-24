@@ -80,7 +80,7 @@ def _save_raw(store, pid: str, fid: str, doc: dict[str, Any]) -> None:
 def _pack(idx: np.ndarray, part_map: np.ndarray, names: Sequence[str],
           sources: Sequence[str], opts: dict[str, Any],
           undo: list[dict[str, Any]], redo: list[dict[str, Any]],
-          pal_len: int) -> dict[str, Any]:
+          pal_len: int, next_num: int | None = None) -> dict[str, Any]:
     """Serialize one partition state."""
     pm = np.asarray(part_map, dtype=np.uint8)
     return {
@@ -92,12 +92,20 @@ def _pack(idx: np.ndarray, part_map: np.ndarray, names: Sequence[str],
         "undo": undo[-MAX_UNDO:],
         "redo": redo[-MAX_UNDO:],
         "palette_len": int(pal_len),
+        # v0.6.5: next auto part number — a deleted number is never reused
+        "next_num": int(parts_mod.next_part_num(names, next_num)),
     }
 
 
 def _snapshot(doc: dict[str, Any]) -> dict[str, Any]:
     return {"part_map_b64": doc["part_map_b64"], "names": list(doc["names"]),
-            "sources": list(doc["sources"])}
+            "sources": list(doc["sources"]),
+            "next_num": int(parts_mod.next_part_num(doc.get("names") or [],
+                                                     doc.get("next_num")))}
+
+
+def _next_num(doc: dict[str, Any]) -> int:
+    return int(parts_mod.next_part_num(doc.get("names") or [], doc.get("next_num")))
 
 
 def _unpack(doc: dict[str, Any]) -> tuple[np.ndarray, list[str], list[str]]:
@@ -130,6 +138,7 @@ def payload(store, pid: str, fid: str) -> dict[str, Any]:
         "can_undo": bool(doc.get("undo")),
         "can_redo": bool(doc.get("redo")),
         "boundary": doc.get("boundary") or {},
+        "next_num": _next_num(doc),
     }
 
 
@@ -168,7 +177,7 @@ def propose(store, pid: str, fid: str, opts: dict[str, Any] | None = None) -> di
     if prev is not None and prev.get("part_map_b64"):
         undo = list(prev.get("undo") or [])
         undo.append(_snapshot(prev))
-    doc = _pack(idx, pm, names, sources, o, undo, [], len(pal_hex))
+    doc = _pack(idx, pm, names, sources, o, undo, [], len(pal_hex), len(names) + 1)
     # v0.6.5: how well the proposed boundary follows internal outlines
     doc["boundary"] = res.get("boundary") or {}
     _save_raw(store, pid, fid, doc)
@@ -183,7 +192,13 @@ def _commit(store, pid: str, fid: str, doc: dict[str, Any], pm: np.ndarray,
     pm = parts_mod._renumber(pm) if pm.max() > 0 else pm
     parts_mod.check_partition(idx, pm)
     k = int(pm.max()) if pm.size else 0
-    names, sources = parts_mod.sync_names(names, k, sources)
+    # v0.6.5: names added here take the next unused number, never a gap
+    names, seq = parts_mod.fill_part_names(names, k, doc.get("next_num"))
+    names = list(names[:k])
+    src = list(sources[:k])
+    while len(src) < k:
+        src.append("island")
+    sources = src
     undo = list(doc.get("undo") or [])
     if push_undo:
         undo.append(_snapshot(doc))
@@ -194,6 +209,7 @@ def _commit(store, pid: str, fid: str, doc: dict[str, Any], pm: np.ndarray,
         "undo": undo[-MAX_UNDO:],
         "redo": [],
         "palette_len": len(pal_hex),
+        "next_num": int(seq),
     })
     _save_raw(store, pid, fid, doc)
 
@@ -213,6 +229,7 @@ def _base_doc(idx: np.ndarray, pal_len: int) -> dict[str, Any]:
         "undo": [],
         "redo": [],
         "palette_len": int(pal_len),
+        "next_num": 2,
     }
 
 
@@ -242,6 +259,9 @@ def edit(store, pid: str, fid: str, op: str, body: dict[str, Any]) -> dict[str, 
         doc["part_map_b64"] = snap["part_map_b64"]
         doc["names"] = snap["names"]
         doc["sources"] = snap["sources"]
+        # v0.6.5: the number book only moves forward — a deleted number is
+        # never handed out again, even after an undo
+        doc["next_num"] = max(_next_num(doc), int(snap.get("next_num") or 1))
         doc["undo"] = undo
         doc["redo"] = redo[-MAX_UNDO:]
         _save_raw(store, pid, fid, doc)
@@ -257,6 +277,7 @@ def edit(store, pid: str, fid: str, op: str, body: dict[str, Any]) -> dict[str, 
         doc["part_map_b64"] = snap["part_map_b64"]
         doc["names"] = snap["names"]
         doc["sources"] = snap["sources"]
+        doc["next_num"] = max(_next_num(doc), int(snap.get("next_num") or 1))
         doc["undo"] = undo[-MAX_UNDO:]
         doc["redo"] = redo
         _save_raw(store, pid, fid, doc)
@@ -285,9 +306,7 @@ def edit(store, pid: str, fid: str, op: str, body: dict[str, Any]) -> dict[str, 
         except ValueError as e:
             raise ValueError(str(e)[:60])
         k = int(pm2.max())
-        nm = list(names)
-        while len(nm) < k:
-            nm.append(f"Part {len(nm) + 1}")
+        nm, _ = parts_mod.fill_part_names(names, k, doc.get("next_num"))
         src = list(sources)
         while len(src) < k:
             src.append("line")
@@ -310,7 +329,7 @@ def edit(store, pid: str, fid: str, op: str, body: dict[str, Any]) -> dict[str, 
         if body.get("create_new"):
             pm2 = parts_mod.create_part(pm, idx, coords)
             k = int(pm2.max())
-            names = names + [f"Part {k}"]
+            names, _ = parts_mod.fill_part_names(names, k, doc.get("next_num"))
             sources = sources + ["region"]
         else:
             pm2 = parts_mod.reassign_pixels(pm, idx, coords, tgt)
@@ -370,7 +389,8 @@ def edit(store, pid: str, fid: str, op: str, body: dict[str, Any]) -> dict[str, 
         else:
             pm2 = parts_mod.create_part(pm, idx, coords)
         k = int(pm2.max())
-        _commit(store, pid, fid, doc, pm2, names + [f"Part {k}"], sources + ["region"])
+        nm, _ = parts_mod.fill_part_names(names, k, doc.get("next_num"))
+        _commit(store, pid, fid, doc, pm2, nm, sources + ["region"])
         return payload(store, pid, fid)
 
     raise ValueError("E_BAD_PARTS_OP")
