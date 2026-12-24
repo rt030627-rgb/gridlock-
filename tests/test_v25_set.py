@@ -253,3 +253,67 @@ def test_align_frames_baseline_shifts_only_short_frames():
     for f in out:
         ys = np.nonzero(f["idx"].any(axis=1))[0]
         assert int(ys.max() + 1) == 10
+
+
+# --- 4) tile seam check -------------------------------------------------------
+
+def _tile(path: Path, seamless: bool) -> Path:
+    """A 4x4 opaque tile: seamless has the same left/right and top/bottom colour."""
+    arr = np.zeros((4, 4, 4), dtype=np.uint8)
+    arr[:, :, 3] = 255
+    arr[:, :, :3] = (40, 120, 200)
+    if not seamless:
+        arr[:, 0, :3] = (250, 10, 10)     # left edge differs from right
+        arr[0, :, :3] = (250, 10, 10)     # top edge differs from bottom
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(arr, "RGBA").save(path)
+    return path
+
+
+def test_seam_cli_seamless_tile_is_exit_0(tmp_path, capsys):
+    p = _tile(tmp_path / "t.png", True)
+    rc, j = _run_json(["seam", str(p), "--json"], capsys)
+    assert rc == 0 and j["ok"] is True and j["seamless"] is True
+    assert j["seam_count"] == 0 and j["seamless_count"] == 1
+    t = j["tiles"][0]
+    assert t["left_right"]["mismatch"] == 0 and t["top_bottom"]["mismatch"] == 0
+
+
+def test_seam_cli_seamed_tile_is_exit_4_and_reports_edges(tmp_path, capsys):
+    p = _tile(tmp_path / "bad.png", False)
+    rc, j = _run_json(["seam", str(p), "--json"], capsys)
+    assert rc == 4 and j["ok"] is False and j["seamless"] is False
+    assert j["seam_count"] == 1
+    t = j["tiles"][0]
+    assert t["left_right"]["mismatch"] == 3 and t["left_right"]["mismatch_ratio"] == 0.75
+    assert t["top_bottom"]["mismatch"] == 3
+    assert t["left_right"]["max_delta_e"] > 0.1
+    assert "tile_seam" in j["warnings"]
+
+
+def test_seam_folder_and_tolerance(tmp_path, capsys):
+    d = tmp_path / "tiles"
+    _tile(d / "ok.png", True)
+    _tile(d / "bad.png", False)
+    rc, j = _run_json(["seam", str(d), "--json"], capsys)
+    assert rc == 4 and j["total"] == 2 and j["seamless_count"] == 1
+    # a tolerance lets a near-matching edge pass (the colour gap is ~0.4 OKLab)
+    rc, j = _run_json(["seam", str(d), "--tol", "1.0", "--json"], capsys)
+    assert rc == 0 and j["seamless"] is True
+
+
+def test_seam_report_file_written(tmp_path, capsys):
+    p = _tile(tmp_path / "t.png", False)
+    rep = tmp_path / "seam.json"
+    rc, j = _run_json(["seam", str(p), "--report", str(rep), "--json"], capsys)
+    assert rc == 4 and j["tiles"]
+    r = json.loads(rep.read_text(encoding="utf-8"))
+    assert r["seam_count"] == 1 and r["tiles"][0]["top_bottom"]["mismatch"] == 3
+
+
+def test_seam_transparent_edges_match():
+    from gridlock.seam import check_tile_seam
+
+    arr = np.zeros((5, 5, 4), dtype=np.uint8)   # all transparent
+    rep = check_tile_seam(arr)
+    assert rep["seamless"] is True

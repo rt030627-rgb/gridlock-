@@ -9,7 +9,7 @@ code  name               meaning
 1     (serve/app only)   the app window or local server failed to start
 2     EXIT_INPUT         bad arguments/options, or an input that cannot be converted
 3     EXIT_GRID          grid is ambiguous (snap) / batch had failed or ambiguous frames
-4     EXIT_GATE          reserved for a gate check (not emitted today)
+4     EXIT_GATE          a gate check failed (seam: tile seam found)
 5     EXIT_INTERNAL      unexpected internal error
 6     EXIT_NOT_FOUND     input file or folder does not exist
 7     EXIT_CONVERT       conversion failed (Stage A error, snap time budget exceeded)
@@ -31,7 +31,7 @@ from pathlib import Path
 EXIT_OK = 0
 EXIT_INPUT = 2
 EXIT_GRID = 3
-EXIT_GATE = 4          # reserved: gate check failed (not emitted today)
+EXIT_GATE = 4          # a gate check failed (seam: tile seam found)
 EXIT_INTERNAL = 5
 EXIT_NOT_FOUND = 6
 EXIT_CONVERT = 7
@@ -601,6 +601,69 @@ def cmd_sheet(args) -> int:
     return EXIT_OK
 
 
+def cmd_seam(args) -> int:
+    """v2.5: tile seam check — do the tile edges wrap without a seam?"""
+    from .preprocess import InputError, load_rgba
+    from .seam import check_tile_seam
+
+    tol = float(args.tol)
+    if tol < 0 or tol > 1.0:
+        return _fail(args, "E_BAD_TOL", "tol must be 0..1 (OKLab distance)", EXIT_INPUT)
+
+    items: list[tuple[str, Path]] = []
+    for raw in args.input:
+        pth = Path(raw)
+        if pth.is_dir():
+            from .batch import discover_images
+
+            for rel, src in discover_images(pth, bool(args.recursive)):
+                items.append((rel, src))
+        elif pth.is_file():
+            items.append((pth.name, pth))
+        else:
+            return _fail(args, "E_INPUT_NOT_FOUND", raw, EXIT_NOT_FOUND,
+                         input=str(raw))
+    if not items:
+        return _fail(args, "E_NO_FRAMES", "no input images", EXIT_INPUT)
+
+    tiles = []
+    for rel, src in items:
+        try:
+            rgba = load_rgba(src)
+        except InputError as e:
+            return _fail(args, e.code, src, EXIT_INPUT, input=str(src))
+        rep = check_tile_seam(rgba, tol=tol)
+        rep["input"] = str(src)
+        rep["rel_path"] = rel
+        tiles.append(rep)
+
+    seamless_count = sum(1 for t in tiles if t["seamless"])
+    seam_count = len(tiles) - seamless_count
+    payload = {
+        "ok": seam_count == 0,
+        "command": "seam",
+        "exit_code": EXIT_OK if seam_count == 0 else EXIT_GATE,
+        "input": [str(x) for x in args.input],
+        "outputs": [],
+        "tol": tol,
+        "total": len(tiles),
+        "seamless_count": seamless_count,
+        "seam_count": seam_count,
+        "seamless": seam_count == 0,
+        "tiles": tiles,
+        "warnings": ["tile_seam"] if seam_count else [],
+    }
+    if args.report:
+        _emit_report(payload, args.report)
+    if _wants_json(args):
+        _json_out(payload)
+    else:
+        print(json.dumps({k: payload[k] for k in
+                          ("total", "seamless_count", "seam_count", "seamless")},
+                         ensure_ascii=False))
+    return payload["exit_code"]
+
+
 def cmd_mcp(args) -> int:
     """v0.6.6 A4: run the GridLock MCP server (optional: pip install -e ".[mcp]")."""
     try:
@@ -747,6 +810,15 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--port", type=int, default=0)
     ap.add_argument("--project")
     ap.set_defaults(func=cmd_app)
+
+    sm = sub.add_parser("seam", parents=[common],
+                        help="check tile edges for seams (left/right, top/bottom wrap) (v2.5)")
+    sm.add_argument("input", nargs="+", help="tile image files or folders")
+    sm.add_argument("--tol", type=float, default=0.0,
+                    help="OKLab colour distance a mismatched edge pair may have (default 0 = exact)")
+    sm.add_argument("--recursive", action="store_true")
+    sm.add_argument("--report", help="write the seam report JSON here")
+    sm.set_defaults(func=cmd_seam)
 
     mc = sub.add_parser("mcp", parents=[common],
                         help='run the GridLock MCP server for AI agents (pip install -e ".[mcp]")')

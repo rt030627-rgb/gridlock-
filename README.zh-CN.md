@@ -178,6 +178,7 @@ exit_code: 3`（批量附带 `outcome: "partial_failure"`），而不是传输�
 - **固定调色板匹配** — `gridlock snap --palette-file P`（`pixelize`、`sheet` 与 MCP 的 `convert`/`sheet` 工具同样支持）只使用 `.gpl` / Lospec `.hex` / `.pal` 调色板文件中的颜色转换：所有不透明像素都是该文件的颜色，输出调色板也与文件一致，`--json` 中带 `palette_source: "file"` 和 `palette`。文件不存在或为空时退出码 2（`E_PALETTE_FILE`）。
 - **整套统一 pitch** — `gridlock sheet --pitch K[KX,KY]`（显式指定）或 `--pitch-lock`（取第一帧的 pitch）让所有帧用同一 pitch 采样，相位仍逐帧扫描；`sheet.json` 记录 `pitch_locked`、`pitch`、`pitch_source`。不能与 `--lock-grid`（pitch+相位）同时使用（退出码 2 `E_BAD_SHEET_OPTION`）。
 - **脚底基线对齐** — `gridlock sheet --align-baseline` 把所有帧最低的不透明行（脚）对齐到同一条地面线，画布高度统一，`sheet.json` 记录 `baseline_aligned`、`baseline` 和逐帧 `baseline_shifts`（`--json` 也有）。
+- **瓦片接缝检查** — `gridlock seam tile.png ...`（文件或文件夹）把瓦片首尾相接，比较左右与上下边缘：每对边缘给出 `compared`、`mismatch`、`mismatch_ratio`、`max_delta_e` 与最多 64 个 `positions`，以及 `seamless`。无缝 exit 0，有缝 exit 4（`EXIT_GATE`）；`--tol` 允许 OKLab 色差，`--report` 写出 JSON。
 - **保护蒙版** — 在工作台涂抹要保护的单元格，拓扑整理（clean_topology）不会改动这些单元格。
 - **游戏用导出** — Indexed PNG（`IHDR` 颜色类型 3 + `tRNS`，mode `P`，index 0 透明）、GIMP/Aseprite `.gpl`、Aseprite JSON，或三者打包的 `.zip`。工作台导出支持 1× / 4× / 8× 放大（NEAREST）；默认 1× 即原样 Indexed PNG。
 
@@ -276,7 +277,7 @@ exit_code: 3`（批量附带 `outcome: "partial_failure"`），而不是传输�
 
 ## CLI 退出码
 
-所有子命令（`snap` / `pixelize` / `bench` / `batch` / `sheet` / `serve` / `app`）都支持
+所有子命令（`snap` / `pixelize` / `bench` / `batch` / `sheet` / `seam` / `serve` / `app`）都支持
 `--json`：在 stdout 输出一个 JSON 对象（`ok`、`command`、`exit_code`、`input`、`outputs`、
 `pitch`、`palette_count`、`warnings`、`mixel_warning`，失败时还有 `error`）。退出码说明失败的*原因*：
 
@@ -286,7 +287,7 @@ exit_code: 3`（批量附带 `outcome: "partial_failure"`），而不是传输�
 | `1` | 仅 `serve` / `app`：应用窗口或本地服务器未能启动（`mcp`：服务器启动失败） |
 | `2` | 参数/选项错误（`E_BAD_GRID_OVERRIDE`、`E_INPUT_FORMAT`、`E_INPUT_NOT_DIR`、`E_BAD_SCALE` …） |
 | `3` | 网格不确定（`snap`）／批量中有失败或不确定的帧（批量 `--json` 用 `outcome` 区分 `ok`、`ambiguous`、`partial_failure`、`failed`） |
-| `4` | 预留给门禁检查（当前不发出） |
+| `4` | 门禁检查失败 — `seam` 发现瓦片接缝（`EXIT_GATE`） |
 | `5` | 意外的内部错误（`E_INTERNAL`） |
 | `6` | 输入文件或文件夹不存在（`E_INPUT_NOT_FOUND`） |
 | `7` | 转换失败（`E_SNAP_BUDGET`、Stage A 错误） |
@@ -306,7 +307,7 @@ exit_code: 3`（批量附带 `outcome: "partial_failure"`），而不是传输�
 | `gridlock/server/` | FastAPI 本地工作台：上传、实时预览、导出、安全（白名单 · `#token` 交换 · If-Match · Origin）、原生保存桥（`bridge.py`）、打包冒烟测试（`smoke.py`） |
 | `gridlock/server/static/` | 工作台外壳（`index.html`, `styles.css`）、`js/app.js`、`js/i18n.js`（EN/KO/JA/ZH 词典） |
 | `packaging/` | 桌面应用入口、PyInstaller 规格、图标生成器、发布约束文件 |
-| `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `sheet` / `serve` / `app` / `mcp`，`--json`，退出码 0/1/2/3/4/5/6/7/8 |
+| `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `sheet` / `seam` / `serve` / `app` / `mcp`，`--json`，退出码 0/1/2/3/4/5/6/7/8 |
 | `gridlock/mcp_server.py` | MCP 服务器（可选 extra `.[mcp]`）：4 个工具 `convert` / `batch` / `sheet` / `parts`，与 `--json` 相同的 JSON 契约 |
 | `gridlock/mcp_tools.py` | 不依赖 SDK 也能调用的 MCP 工具本体：运行 CLI `--json` 路径 + `parts` 提案/导出（zip · aseprite） |
 | `gridlock/parts_export.py` | Parts ZIP / `.aseprite` 共用构建器（Studio 与 MCP 生成相同字节） |
