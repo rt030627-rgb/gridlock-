@@ -175,6 +175,7 @@ exit_code: 3`（批量附带 `outcome: "partial_failure"`），而不是传输�
 - **Snap — 自动网格恢复** — FFT 亚 bin 抛物线插值找到小数 pitch（如 1024/48 = 21.333）；带 MDL 单元格惩罚的整数边界 DP 选出网格；高对比度 orphan（1×1 眼睛、腮红、高光）由 OKLab ΔE 保护保留。纯色、棋盘格背景键与 1px JPEG 振铃带去除，使 index 0 透明。
 - **Pixelize — 高分辨率直达路径** — 对大插画完全跳过繁重的 Snap 搜索。长边取 `min(target_size, 原始长边)`，短边保持原始宽高比（16:9 → 64×36，不会被压成正方形），并保证 pitch ≥ 1.0。对于超过 1024px 的图片，若 Snap 搜索超出 6 秒预算，会显示专门提示与一键 **Pixelize** 重试按钮。
 - **手动网格输入** — `gridlock snap --pitch K|KX,KY` 或 `--grid WxH`（含工作台的 W×H / pitch 输入表单）跳过候选搜索，只执行相位扫描；网格不确定时显示 `ambiguous` 横幅。工作台的 `自动恢复` 返回自动网格并同步输入框。
+- **固定调色板匹配** — `gridlock snap --palette-file P`（`pixelize`、`sheet` 与 MCP 的 `convert`/`sheet` 工具同样支持）只使用 `.gpl` / Lospec `.hex` / `.pal` 调色板文件中的颜色转换：所有不透明像素都是该文件的颜色，输出调色板也与文件一致，`--json` 中带 `palette_source: "file"` 和 `palette`。文件不存在或为空时退出码 2（`E_PALETTE_FILE`）。
 - **保护蒙版** — 在工作台涂抹要保护的单元格，拓扑整理（clean_topology）不会改动这些单元格。
 - **游戏用导出** — Indexed PNG（`IHDR` 颜色类型 3 + `tRNS`，mode `P`，index 0 透明）、GIMP/Aseprite `.gpl`、Aseprite JSON，或三者打包的 `.zip`。工作台导出支持 1× / 4× / 8× 放大（NEAREST）；默认 1× 即原样 Indexed PNG。
 

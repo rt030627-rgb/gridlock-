@@ -87,6 +87,7 @@ def _parse_grid(text: str) -> tuple[int, int]:
 def convert(input: str, output: str | None = None, mode: str = "snap", *,
             pitch: str | None = None, grid: str | None = None,
             size: int = 32, palette_size: int | None = None,
+            palette_file: str | None = None,
             outline: str | None = None, deterministic_png: bool = False,
             report: str | None = None) -> dict[str, Any]:
     """Convert one image: ``mode="snap"`` (grid recovery) or ``mode="pixelize"``."""
@@ -102,6 +103,8 @@ def convert(input: str, output: str | None = None, mode: str = "snap", *,
         argv += ["--report", str(report)]
     if palette_size is not None:
         argv += ["--palette-size", str(int(palette_size))]
+    if palette_file:
+        argv += ["--palette-file", str(palette_file)]
     if outline:
         argv += ["--outline", str(outline)]
     if deterministic_png:
@@ -158,6 +161,7 @@ def batch(input: str, output: str, *, recursive: bool = False,
 def sheet(inputs: list[str] | str, output: str, *, scale: int = 1,
           atlas_palette_mode: str = "shared", lock_grid: bool = False,
           recursive: bool = False, palette_size: int | None = None,
+          palette_file: str | None = None,
           pid: str | None = None) -> dict[str, Any]:
     """Build a Sheet ZIP (atlas) from image files/folders."""
     if isinstance(inputs, str):
@@ -172,6 +176,8 @@ def sheet(inputs: list[str] | str, output: str, *, scale: int = 1,
         argv.append("--recursive")
     if palette_size is not None:
         argv += ["--palette-size", str(int(palette_size))]
+    if palette_file:
+        argv += ["--palette-file", str(palette_file)]
     if pid:
         argv += ["--pid", str(pid)]
     payload = _run_cli(argv)

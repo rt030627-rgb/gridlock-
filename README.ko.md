@@ -185,6 +185,7 @@ MCP 클라이언트 설정(예: Claude Desktop `claude_desktop_config.json`)에 
 - **Snap — 자동 격자 복원** — FFT 서브빈 포물선 보간으로 분수 피치(예: 1024/48 = 21.333)를 찾고, MDL 셀 페널티가 붙은 정수 경계 DP가 격자를 고르며, 고대비 orphan(1×1 눈동자·볼터치·하이라이트)은 OKLab ΔE 가드로 보존합니다. 단색·체커보드 배경 키와 1px JPEG 링잉 띠 제거로 index 0을 투명으로 만듭니다.
 - **Pixelize — 고해상도 직행 경로** — 큰 일러스트에서는 무거운 Snap 탐색을 완전히 건너뜁니다. 장변을 `min(target_size, 원본 장변)`으로 맞추고 단변은 원본 종횡비를 지키며(16:9 → 64×36, 정사각형으로 찌그러지지 않음), pitch ≥ 1.0을 보장합니다. 1024px 초과 이미지에서 Snap 탐색이 6초 예산을 넘기면 전용 안내와 원클릭 **Pixelize** 재시도 버튼이 뜹니다.
 - **격자 직접 입력** — `gridlock snap --pitch K|KX,KY` 또는 `--grid WxH`(스튜디오의 W×H / pitch 입력 폼 포함)로 후보 탐색을 건너뛰고 위상 탐색만 실행합니다. 격자가 불확실하면 `ambiguous` 배너가 뜹니다. 스튜디오 `자동 복귀`는 자동 격자로 돌아가며 입력칸을 맞춥니다.
+- **고정 팔레트 매칭** — `gridlock snap --palette-file P`(`pixelize`, `sheet`, MCP `convert`/`sheet` 도구도 동일)로 `.gpl` / Lospec `.hex` / `.pal` 팔레트 파일의 색으로만 변환합니다. 불투명 픽셀은 모두 그 파일의 색이고 출력 팔레트도 파일과 같으며, `--json`에 `palette_source: "file"`과 `palette`가 실립니다. 파일이 없거나 비어 있으면 exit 2(`E_PALETTE_FILE`).
 - **보호 마스크** — 스튜디오에서 보호할 셀을 칠하면 위상 정리(clean_topology)가 그 셀을 건드리지 않습니다.
 - **게임용 내보내기** — Indexed PNG(`IHDR` 컬러 타입 3 + `tRNS`, mode `P`, index 0 투명), GIMP/Aseprite `.gpl`, Aseprite JSON, 또는 셋을 묶은 `.zip`. 스튜디오 내보내기는 1× / 4× / 8× 확대(NEAREST)를 지원합니다(기본 1×는 Indexed PNG 그대로).
 

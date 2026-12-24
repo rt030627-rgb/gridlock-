@@ -114,6 +114,26 @@ def _parse_grid(text: str) -> tuple[int, int]:
     return cols, rows
 
 
+def _load_palette_file(path: str):
+    """Parse a palette file (.gpl / .hex / .pal) for a locked palette.
+
+    Returns ``(colors, warnings)`` or raises ``ValueError`` with a short reason.
+    """
+    from .palette import parse_palette_file
+
+    p = Path(path)
+    if not p.exists():
+        raise ValueError(f"palette file not found: {path}")
+    if not p.is_file():
+        raise ValueError(f"palette path is not a file: {path}")
+    colors, warns = parse_palette_file(p)
+    if not colors:
+        raise ValueError(f"empty palette file: {path}")
+    if len(colors) > 255:
+        raise ValueError(f"palette file has {len(colors)} colours (>255): {path}")
+    return colors, warns
+
+
 def _stage_result_json(res, *, command: str, input_path: str, output_path: str,
                        report_path: str | None, extra: dict | None = None) -> dict:
     """Common ``--json`` payload for a Stage A result (snap / pixelize)."""
@@ -168,6 +188,15 @@ def cmd_snap(args) -> int:
         except ValueError as e:
             return _fail(args, "E_BAD_GRID_OVERRIDE", e, EXIT_INPUT)
 
+    palette_lock = None
+    palette_warnings: list[str] = []
+    if getattr(args, "palette_file", None):
+        try:
+            palette_lock, palette_warnings = _load_palette_file(args.palette_file)
+        except ValueError as e:
+            return _fail(args, "E_PALETTE_FILE", e, EXIT_INPUT,
+                         input=str(args.input))
+
     if not Path(args.input).exists():
         return _fail(args, "E_INPUT_NOT_FOUND", args.input, EXIT_NOT_FOUND,
                      input=str(args.input))
@@ -192,6 +221,7 @@ def cmd_snap(args) -> int:
             outline_index=args.outline_index,
             dither=bool(args.dither),
             palette_size=args.palette_size,
+            palette_lock=palette_lock,
             manual_grid=manual_grid,
             manual_pitch=manual_pitch,
         )
@@ -215,10 +245,16 @@ def cmd_snap(args) -> int:
     if args.report:
         _emit_report(res.report.to_dict(), args.report)
     if _wants_json(args):
+        extra = {"ambiguous": ambiguous, "exit_code": rc, "ok": rc == EXIT_OK}
+        if palette_lock is not None:
+            extra["palette_source"] = "file"
+            extra["palette_file"] = str(args.palette_file)
+            extra["palette"] = list(res.palette.hexes)
+            if palette_warnings:
+                extra["palette_warnings"] = list(palette_warnings)
         payload = _stage_result_json(res, command="snap", input_path=args.input,
                                      output_path=out_png, report_path=args.report,
-                                     extra={"ambiguous": ambiguous, "exit_code": rc,
-                                            "ok": rc == EXIT_OK})
+                                     extra=extra)
         _json_out(payload)
     return rc
 
@@ -229,6 +265,14 @@ def cmd_pixelize(args) -> int:
     from .pipeline import run_stage_a
     from .png_io import encode_indexed_png
 
+    palette_lock = None
+    palette_warnings: list[str] = []
+    if getattr(args, "palette_file", None):
+        try:
+            palette_lock, palette_warnings = _load_palette_file(args.palette_file)
+        except ValueError as e:
+            return _fail(args, "E_PALETTE_FILE", e, EXIT_INPUT,
+                         input=str(args.input))
     if not Path(args.input).exists():
         return _fail(args, "E_INPUT_NOT_FOUND", args.input, EXIT_NOT_FOUND,
                      input=str(args.input))
@@ -240,6 +284,7 @@ def cmd_pixelize(args) -> int:
         res = run_stage_a(
             rgba, mode="pixelize", target_size=args.size,
             palette_size=args.palette_size,
+            palette_lock=palette_lock,
             outline_mode=args.outline or "none",
         )
     except InputError as e:
@@ -258,9 +303,16 @@ def cmd_pixelize(args) -> int:
     if args.report:
         _emit_report(res.report.to_dict(), args.report)
     if _wants_json(args):
+        extra = {"target_size": int(args.size)}
+        if palette_lock is not None:
+            extra["palette_source"] = "file"
+            extra["palette_file"] = str(args.palette_file)
+            extra["palette"] = list(res.palette.hexes)
+            if palette_warnings:
+                extra["palette_warnings"] = list(palette_warnings)
         _json_out(_stage_result_json(
             res, command="pixelize", input_path=args.input, output_path=out_png,
-            report_path=args.report, extra={"target_size": int(args.size)}))
+            report_path=args.report, extra=extra))
     return EXIT_OK
 
 
@@ -422,6 +474,14 @@ def cmd_sheet(args) -> int:
         return _fail(args, "E_NO_FRAMES", "no input images", EXIT_INPUT)
 
     lock_grid = bool(args.lock_grid)
+    palette_lock = None
+    palette_warnings: list[str] = []
+    if getattr(args, "palette_file", None):
+        try:
+            palette_lock, palette_warnings = _load_palette_file(args.palette_file)
+        except ValueError as e:
+            return _fail(args, "E_PALETTE_FILE", e, EXIT_INPUT,
+                         input=str(args.input[0]) if args.input else None)
     frames = []
     frames_detail = []
     grid0 = None
@@ -432,9 +492,10 @@ def cmd_sheet(args) -> int:
             return _fail(args, e.code, src, EXIT_INPUT, input=str(src))
         if lock_grid and grid0 is not None:
             res = run_stage_a(rgba, palette_size=args.palette_size,
-                              grid_override=grid0)
+                              palette_lock=palette_lock, grid_override=grid0)
         else:
-            res = run_stage_a(rgba, palette_size=args.palette_size)
+            res = run_stage_a(rgba, palette_size=args.palette_size,
+                              palette_lock=palette_lock)
         if lock_grid and grid0 is None:
             grid0 = {"pitch_x": float(res.grid.pitch_x), "pitch_y": float(res.grid.pitch_y),
                      "phase_x": float(res.grid.phase_x), "phase_y": float(res.grid.phase_y),
@@ -475,8 +536,15 @@ def cmd_sheet(args) -> int:
         return _fail(args, "E_OUTPUT_WRITE", err, EXIT_OUTPUT)
     summary = {"output": str(out), "frames": len(frames), "scale": scale,
                "atlas_palette_mode": mode, "lock_grid": lock_grid}
+    if palette_lock is not None:
+        summary["palette_source"] = "file"
+        summary["palette_file"] = str(args.palette_file)
+        summary["palette_count"] = len(palette_lock)
     if _wants_json(args):
         payload = dict(summary)
+        warns = sorted({w for fd in frames_detail for w in fd["warnings"]})
+        if palette_warnings:
+            warns = sorted(set(warns) | set(palette_warnings))
         payload.update({
             "ok": True,
             "command": "sheet",
@@ -484,7 +552,7 @@ def cmd_sheet(args) -> int:
             "input": [str(x) for x in args.input],
             "outputs": [str(out)],
             "frames_detail": frames_detail,
-            "warnings": sorted({w for fd in frames_detail for w in fd["warnings"]}),
+            "warnings": warns,
         })
         _json_out(payload)
     else:
@@ -537,6 +605,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("-o", "--output")
     s.add_argument("--report")
     s.add_argument("--palette-size", type=int)
+    s.add_argument("--palette-file",
+                   help="lock to the colours of a .gpl/.hex/.pal palette file "
+                        "(only those colours are used; v2.5)")
     s.add_argument("--outline", choices=["none", "auto", "preset"], default="none")
     s.add_argument("--outline-index", type=int)
     s.add_argument("--dither", action="store_true")
@@ -559,6 +630,9 @@ def build_parser() -> argparse.ArgumentParser:
     px.add_argument("-o", "--output")
     px.add_argument("--report")
     px.add_argument("--palette-size", type=int)
+    px.add_argument("--palette-file",
+                    help="lock to the colours of a .gpl/.hex/.pal palette file "
+                         "(only those colours are used; v2.5)")
     px.add_argument("--outline", choices=["none", "auto", "preset"], default="none")
     px.add_argument("--deterministic-png", action="store_true")
     px.set_defaults(func=cmd_pixelize)
@@ -606,6 +680,9 @@ def build_parser() -> argparse.ArgumentParser:
     sh.add_argument("--lock-grid", dest="lock_grid", action="store_true",
                     help="lock every frame to frame 0's pitch/phase (no 1px jitter)")
     sh.add_argument("--palette-size", type=int)
+    sh.add_argument("--palette-file",
+                    help="lock every frame to the colours of a .gpl/.hex/.pal "
+                         "palette file (v2.5)")
     sh.add_argument("--recursive", action="store_true")
     sh.add_argument("--pid", default=None, help="project id used in sheet.json / .gpl names")
     sh.set_defaults(func=cmd_sheet)
