@@ -54,14 +54,15 @@ def build_server() -> Any:
         grid: str | None = None,
         size: int = 32,
         palette_size: int | None = None,
+        palette_file: str | None = None,
         outline: str | None = None,
         deterministic_png: bool = False,
         report: str | None = None,
     ) -> dict[str, Any]:
         return mcp_tools.convert(
             input, output, mode, pitch=pitch, grid=grid, size=size,
-            palette_size=palette_size, outline=outline,
-            deterministic_png=deterministic_png, report=report,
+            palette_size=palette_size, palette_file=palette_file,
+            outline=outline, deterministic_png=deterministic_png, report=report,
         )
 
     @mcp.tool(
@@ -117,12 +118,13 @@ def build_server() -> Any:
         lock_grid: bool = False,
         recursive: bool = False,
         palette_size: int | None = None,
+        palette_file: str | None = None,
         pid: str | None = None,
     ) -> dict[str, Any]:
         return mcp_tools.sheet(
             inputs, output, scale=scale, atlas_palette_mode=atlas_palette_mode,
             lock_grid=lock_grid, recursive=recursive, palette_size=palette_size,
-            pid=pid,
+            palette_file=palette_file, pid=pid,
         )
 
     @mcp.tool(
