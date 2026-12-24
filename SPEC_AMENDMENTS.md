@@ -483,3 +483,8 @@ calibration 272·270 변동 0(구제 0, 역행 0). 골든 5/168 변동(모두 �
 - `snap` / `pixelize` / `sheet` / MCP `convert`·`sheet`에 `--palette-file P` 추가(.gpl · Lospec .hex · JASC .pal). 파일 색만으로 `palette_lock`을 걸어 A3가 그 팔레트를 그대로 쓰고 최근접 배정합니다. 출력 팔레트 = 파일 색 그대로.
 - `--json`에 `palette_source: "file"`, `palette_file`, `palette`(hex 목록), `palette_warnings`. 파일이 없거나 비면 exit 2 `E_PALETTE_FILE`. 255색 초과도 거부.
 - 골든 불변(기본 경로는 palette_lock=None 그대로).
+
+### 2. 세트 전체 pitch 통일 (`gridlock sheet --pitch / --pitch-lock`)
+- `--pitch K[KX,KY]` 직접 지정, `--pitch-lock` 첫 프레임의 pitch를 모든 프레임에 사용(위상은 프레임별 탐색). A1은 `manual_pitch` 경로로 건너뛴다.
+- `sheet.json` meta: `pitch_locked`, `pitch`, `pitch_source`("explicit"|"first_frame"). `--json`에도 `pitch_lock`, `pitch`, `pitch_source`.
+- `--lock-grid`(pitch+phase)와 조합 불가 → exit 2 `E_BAD_SHEET_OPTION`.

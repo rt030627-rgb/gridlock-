@@ -187,6 +187,7 @@ MCP クライアントの設定（例: Claude Desktop の `claude_desktop_config
 - **Pixelize — 高解像度直行ルート** — 大きなイラストでは重い Snap 探索を完全にスキップします。長辺は `min(target_size, 元の長辺)`、短辺は元の縦横比を保ち（16:9 → 64×36、正方形に潰れません）、pitch ≥ 1.0 を保証します。1024px を超える画像で Snap 探索が 6 秒の予算を超えると、専用の案内とワンクリックの **Pixelize** 再試行ボタンが表示されます。
 - **グリッド直接入力** — `gridlock snap --pitch K|KX,KY` または `--grid WxH`（スタジオの W×H / pitch 入力フォームを含む）で候補探索をスキップし、位相探索だけを実行します。グリッドが不確実なときは `ambiguous` バナーが表示されます。スタジオの `自動に戻す` は自動グリッドに戻し、入力欄を合わせます。
 - **固定パレットマッチング** — `gridlock snap --palette-file P`（`pixelize`、`sheet`、MCP の `convert`/`sheet` ツールも同様）で `.gpl` / Lospec `.hex` / `.pal` パレットファイルの色だけに変換します。不透明ピクセルはすべてそのファイルの色になり、出力パレットもファイルと同一で、`--json` に `palette_source: "file"` と `palette` が入ります。ファイルが無い・空なら exit 2（`E_PALETTE_FILE`）。
+- **セット全体でピッチを統一** — `gridlock sheet --pitch K[KX,KY]`（指定値）または `--pitch-lock`（最初のフレームのピッチ）で全フレームを同じピッチでサンプリングし、位相はフレームごとに別途探索します。`sheet.json` に `pitch_locked`・`pitch`・`pitch_source` が記録されます。`--lock-grid`（ピッチ＋位相）とは併用できません（exit 2 `E_BAD_SHEET_OPTION`）。
 - **保護マスク** — スタジオで保護したいセルを塗ると、トポロジー整理（clean_topology）がそのセルに手を触れません。
 - **ゲーム用エクスポート** — Indexed PNG（`IHDR` カラータイプ 3 + `tRNS`、mode `P`、index 0 透明）、GIMP/Aseprite `.gpl`、Aseprite JSON、または3つをまとめた `.zip`。スタジオのエクスポートは 1× / 4× / 8× 拡大（NEAREST）に対応します（既定の 1× は Indexed PNG そのまま）。
 

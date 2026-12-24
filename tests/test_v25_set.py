@@ -154,3 +154,47 @@ def test_mcp_convert_accepts_palette_file(tmp_path):
                           grid="8x6", palette_file=str(pal))
     assert j["ok"] is True and j["palette_source"] == "file"
     assert j["palette_count"] == 4
+
+
+# --- 2) one pitch for the whole set -----------------------------------------
+
+def _sheet_pitches(zip_path: Path):
+    zf = zipfile.ZipFile(zip_path)
+    js = json.loads(zf.read("sheet.json"))
+    return js["meta"], zf
+
+
+def test_sheet_pitch_explicit_locks_every_frame(tmp_path, capsys):
+    src = tmp_path / "src"
+    _sprite(src / "a.png")
+    _sprite(src / "b.png", seed=1, pad_bottom=1)
+    out = tmp_path / "s.zip"
+    rc, j = _run_json(["sheet", str(src), "-o", str(out), "--pitch", "4",
+                       "--json"], capsys)
+    assert rc == 0 and j["pitch_lock"] is False
+    assert j["pitch"] == [4.0, 4.0] and j["pitch_source"] == "explicit"
+    assert all(fd["pitch"] == {"x": 4.0, "y": 4.0} for fd in j["frames_detail"])
+    meta, _ = _sheet_pitches(out)
+    assert meta["pitch"] == [4.0, 4.0]
+    assert meta["pitch_locked"] is True
+    assert meta["pitch_source"] == "explicit"
+
+
+def test_sheet_pitch_lock_uses_first_frame(tmp_path, capsys):
+    src = tmp_path / "src"
+    _sprite(src / "a.png")
+    _sprite(src / "b.png", seed=1)
+    out = tmp_path / "s.zip"
+    rc, j = _run_json(["sheet", str(src), "-o", str(out), "--pitch-lock",
+                       "--json"], capsys)
+    assert rc == 0 and j["pitch_lock"] is True and j["pitch_source"] == "first_frame"
+    p0 = j["frames_detail"][0]["pitch"]
+    assert all(fd["pitch"] == p0 for fd in j["frames_detail"])
+
+
+def test_sheet_pitch_and_lock_grid_conflict(tmp_path, capsys):
+    src = tmp_path / "src"
+    _sprite(src / "a.png")
+    rc, j = _run_json(["sheet", str(src), "-o", str(tmp_path / "s.zip"),
+                       "--lock-grid", "--pitch", "4", "--json"], capsys)
+    assert rc == 2 and j["error"]["code"] == "E_BAD_SHEET_OPTION"

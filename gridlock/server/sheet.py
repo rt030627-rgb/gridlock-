@@ -820,13 +820,30 @@ def _pad_frames_uniform(frames: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def _add_set_pitch_meta(meta: dict[str, Any], pitch_locked: bool,
+                        locked_set_pitch: tuple[float, float] | None,
+                        pitch_source: str | None) -> None:
+    """v2.5: one pitch for the whole set — meta fields (absent when not used)."""
+    if not pitch_locked and locked_set_pitch is None:
+        return
+    meta["pitch_locked"] = True
+    if locked_set_pitch is not None:
+        meta["pitch"] = [round(float(locked_set_pitch[0]), 4),
+                         round(float(locked_set_pitch[1]), 4)]
+    if pitch_source:
+        meta["pitch_source"] = str(pitch_source)
+
+
 def build_sheet_zip_bytes(frames: list[dict[str, Any]], *, scale: int = 1,
                           atlas_palette_mode: str = "shared",
                           target_hex: list[str] | None = None,
                           pid: str = "gridlock",
                           lock_grid: bool = False,
                           locked_pitch: tuple[float, float] | None = None,
-                          locked_phase: tuple[float, float] | None = None) -> bytes:
+                          locked_phase: tuple[float, float] | None = None,
+                          pitch_locked: bool = False,
+                          locked_set_pitch: tuple[float, float] | None = None,
+                          pitch_source: str | None = None) -> bytes:
     """Build the Sheet ZIP bytes from per-frame index grids + palettes.
 
     ``frames`` = [{"filename": str, "idx": uint8 (rows, cols), "palette_hex": [...]}]
@@ -881,6 +898,7 @@ def build_sheet_zip_bytes(frames: list[dict[str, Any]], *, scale: int = 1,
         js["meta"]["atlas_palette_mode"] = "shared"
         js["meta"]["sheet_color_mode"] = "P"
         js["meta"]["unique_colors"] = int(used_nz.size)
+        _add_set_pitch_meta(js["meta"], pitch_locked, locked_set_pitch, pitch_source)
         if lock_grid:
             js["meta"]["grid_locked"] = True
             if locked_pitch is not None:
@@ -977,6 +995,7 @@ def build_sheet_zip_bytes(frames: list[dict[str, Any]], *, scale: int = 1,
         meta["sheet_color_mode"] = color_mode
         meta["unique_colors"] = len(union)
         meta["frame0_slots"] = len(base)
+        _add_set_pitch_meta(meta, pitch_locked, locked_set_pitch, pitch_source)
         members: list[tuple[str, bytes]] = [("sheet.png", png)]
         palette_paths: list[str] = []
         for i, f in enumerate(frames):
@@ -1078,6 +1097,7 @@ def build_sheet_zip_bytes(frames: list[dict[str, Any]], *, scale: int = 1,
     meta["atlas_palette_mode"] = "per_frame"
     meta["sheet_color_mode"] = color_mode
     meta["unique_colors"] = len(union)
+    _add_set_pitch_meta(meta, pitch_locked, locked_set_pitch, pitch_source)
     if lock_grid:
         meta["grid_locked"] = True
         if locked_pitch is not None:
