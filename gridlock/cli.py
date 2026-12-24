@@ -474,6 +474,18 @@ def cmd_sheet(args) -> int:
         return _fail(args, "E_NO_FRAMES", "no input images", EXIT_INPUT)
 
     lock_grid = bool(args.lock_grid)
+    sheet_pitch: tuple[float, float] | None = None
+    if getattr(args, "pitch", None):
+        try:
+            sheet_pitch = _parse_pitch(args.pitch)
+        except ValueError as e:
+            return _fail(args, "E_BAD_GRID_OVERRIDE", e, EXIT_INPUT,
+                         input=str(args.input[0]) if args.input else None)
+    pitch_lock_sheet = bool(getattr(args, "pitch_lock", False))
+    if (sheet_pitch is not None or pitch_lock_sheet) and lock_grid:
+        return _fail(args, "E_BAD_SHEET_OPTION",
+                     "--lock-grid (pitch+phase) and --pitch / --pitch-lock cannot be combined",
+                     EXIT_INPUT, input=str(args.input[0]) if args.input else None)
     palette_lock = None
     palette_warnings: list[str] = []
     if getattr(args, "palette_file", None):
@@ -493,9 +505,16 @@ def cmd_sheet(args) -> int:
         if lock_grid and grid0 is not None:
             res = run_stage_a(rgba, palette_size=args.palette_size,
                               palette_lock=palette_lock, grid_override=grid0)
+        elif sheet_pitch is not None:
+            # explicit --pitch, or the first frame's pitch for the rest of the set
+            # (phase is still scanned per frame)
+            res = run_stage_a(rgba, palette_size=args.palette_size,
+                              palette_lock=palette_lock, manual_pitch=sheet_pitch)
         else:
             res = run_stage_a(rgba, palette_size=args.palette_size,
                               palette_lock=palette_lock)
+        if pitch_lock_sheet and sheet_pitch is None:
+            sheet_pitch = (float(res.grid.pitch_x), float(res.grid.pitch_y))
         if lock_grid and grid0 is None:
             grid0 = {"pitch_x": float(res.grid.pitch_x), "pitch_y": float(res.grid.pitch_y),
                      "phase_x": float(res.grid.phase_x), "phase_y": float(res.grid.phase_y),
@@ -528,7 +547,11 @@ def cmd_sheet(args) -> int:
     data = build_sheet_zip_bytes(frames, scale=scale, atlas_palette_mode=mode,
                                  target_hex=target_hex, pid=args.pid or "gridlock",
                                  lock_grid=lock_grid, locked_pitch=locked_pitch,
-                                 locked_phase=locked_phase)
+                                 locked_phase=locked_phase,
+                                 pitch_locked=bool(pitch_lock_sheet or sheet_pitch is not None),
+                                 locked_set_pitch=sheet_pitch,
+                                 pitch_source=("explicit" if getattr(args, "pitch", None)
+                                               else ("first_frame" if pitch_lock_sheet else None)))
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)
     err = _write_bytes(str(out), data)
@@ -536,6 +559,10 @@ def cmd_sheet(args) -> int:
         return _fail(args, "E_OUTPUT_WRITE", err, EXIT_OUTPUT)
     summary = {"output": str(out), "frames": len(frames), "scale": scale,
                "atlas_palette_mode": mode, "lock_grid": lock_grid}
+    if pitch_lock_sheet or sheet_pitch is not None:
+        summary["pitch_lock"] = bool(pitch_lock_sheet)
+        summary["pitch"] = [round(float(sheet_pitch[0]), 6), round(float(sheet_pitch[1]), 6)] if sheet_pitch else None
+        summary["pitch_source"] = "explicit" if getattr(args, "pitch", None) else "first_frame"
     if palette_lock is not None:
         summary["palette_source"] = "file"
         summary["palette_file"] = str(args.palette_file)
@@ -679,6 +706,11 @@ def build_parser() -> argparse.ArgumentParser:
                          "shared_order (frame 0 order fixed, new colours appended)")
     sh.add_argument("--lock-grid", dest="lock_grid", action="store_true",
                     help="lock every frame to frame 0's pitch/phase (no 1px jitter)")
+    sh.add_argument("--pitch-lock", dest="pitch_lock", action="store_true",
+                    help="one pitch for the whole set: the first frame's pitch (v2.5; "
+                         "phase is still scanned per frame)")
+    sh.add_argument("--pitch", metavar="K[KX,KY]", default=None,
+                    help="one explicit pitch for the whole set (v2.5; phase per frame)")
     sh.add_argument("--palette-size", type=int)
     sh.add_argument("--palette-file",
                     help="lock every frame to the colours of a .gpl/.hex/.pal "

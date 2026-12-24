@@ -176,6 +176,7 @@ exit_code: 3`（批量附带 `outcome: "partial_failure"`），而不是传输�
 - **Pixelize — 高分辨率直达路径** — 对大插画完全跳过繁重的 Snap 搜索。长边取 `min(target_size, 原始长边)`，短边保持原始宽高比（16:9 → 64×36，不会被压成正方形），并保证 pitch ≥ 1.0。对于超过 1024px 的图片，若 Snap 搜索超出 6 秒预算，会显示专门提示与一键 **Pixelize** 重试按钮。
 - **手动网格输入** — `gridlock snap --pitch K|KX,KY` 或 `--grid WxH`（含工作台的 W×H / pitch 输入表单）跳过候选搜索，只执行相位扫描；网格不确定时显示 `ambiguous` 横幅。工作台的 `自动恢复` 返回自动网格并同步输入框。
 - **固定调色板匹配** — `gridlock snap --palette-file P`（`pixelize`、`sheet` 与 MCP 的 `convert`/`sheet` 工具同样支持）只使用 `.gpl` / Lospec `.hex` / `.pal` 调色板文件中的颜色转换：所有不透明像素都是该文件的颜色，输出调色板也与文件一致，`--json` 中带 `palette_source: "file"` 和 `palette`。文件不存在或为空时退出码 2（`E_PALETTE_FILE`）。
+- **整套统一 pitch** — `gridlock sheet --pitch K[KX,KY]`（显式指定）或 `--pitch-lock`（取第一帧的 pitch）让所有帧用同一 pitch 采样，相位仍逐帧扫描；`sheet.json` 记录 `pitch_locked`、`pitch`、`pitch_source`。不能与 `--lock-grid`（pitch+相位）同时使用（退出码 2 `E_BAD_SHEET_OPTION`）。
 - **保护蒙版** — 在工作台涂抹要保护的单元格，拓扑整理（clean_topology）不会改动这些单元格。
 - **游戏用导出** — Indexed PNG（`IHDR` 颜色类型 3 + `tRNS`，mode `P`，index 0 透明）、GIMP/Aseprite `.gpl`、Aseprite JSON，或三者打包的 `.zip`。工作台导出支持 1× / 4× / 8× 放大（NEAREST）；默认 1× 即原样 Indexed PNG。
 
