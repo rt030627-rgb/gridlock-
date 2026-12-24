@@ -488,3 +488,8 @@ calibration 272·270 변동 0(구제 0, 역행 0). 골든 5/168 변동(모두 �
 - `--pitch K[KX,KY]` 직접 지정, `--pitch-lock` 첫 프레임의 pitch를 모든 프레임에 사용(위상은 프레임별 탐색). A1은 `manual_pitch` 경로로 건너뛴다.
 - `sheet.json` meta: `pitch_locked`, `pitch`, `pitch_source`("explicit"|"first_frame"). `--json`에도 `pitch_lock`, `pitch`, `pitch_source`.
 - `--lock-grid`(pitch+phase)와 조합 불가 → exit 2 `E_BAD_SHEET_OPTION`.
+
+### 3. 프레임 발 기준선 정렬 (`gridlock sheet --align-baseline`)
+- 각 프레임의 가장 아래 불투명 행 + 1(발 위치)을 구해 세트 최대값을 `baseline`으로 잡고, 프레임을 아래로 `baseline - ground`만큼 이동. 캔버스 높이는 이동 후 프레임을 담도록 통일.
+- `sheet.json` meta: `baseline_aligned`, `baseline`(scale 반영), `baseline_shifts`(프레임별, scale 반영). `--json`에도 `baseline_aligned`, `baseline`, `baseline_shifts`, frames_detail의 `baseline_shift`·`height`.
+- 기본은 꺼짐 — 기존 시트 바이트 불변.

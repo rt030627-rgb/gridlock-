@@ -537,6 +537,15 @@ def cmd_sheet(args) -> int:
             "warnings": list(res.report.warnings),
             "mixel_warning": res.report.mixel_warning,
         })
+    baseline = None
+    baseline_shifts = None
+    if getattr(args, "align_baseline", False):
+        from .server.sheet import align_frames_baseline
+
+        frames, baseline_shifts, baseline = align_frames_baseline(frames)
+        for i, (fd, f) in enumerate(zip(frames_detail, frames)):
+            fd["height"] = int(f["idx"].shape[0])
+            fd["baseline_shift"] = int(baseline_shifts[i])
     target_hex = frames[0]["palette_hex"] if mode in ("shared", "shared_order") else None
     locked_pitch = locked_phase = None
     if lock_grid:
@@ -551,7 +560,8 @@ def cmd_sheet(args) -> int:
                                  pitch_locked=bool(pitch_lock_sheet or sheet_pitch is not None),
                                  locked_set_pitch=sheet_pitch,
                                  pitch_source=("explicit" if getattr(args, "pitch", None)
-                                               else ("first_frame" if pitch_lock_sheet else None)))
+                                               else ("first_frame" if pitch_lock_sheet else None)),
+                                 baseline=baseline, baseline_shifts=baseline_shifts)
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)
     err = _write_bytes(str(out), data)
@@ -563,6 +573,10 @@ def cmd_sheet(args) -> int:
         summary["pitch_lock"] = bool(pitch_lock_sheet)
         summary["pitch"] = [round(float(sheet_pitch[0]), 6), round(float(sheet_pitch[1]), 6)] if sheet_pitch else None
         summary["pitch_source"] = "explicit" if getattr(args, "pitch", None) else "first_frame"
+    if baseline is not None:
+        summary["baseline_aligned"] = True
+        summary["baseline"] = int(baseline)
+        summary["baseline_shifts"] = list(baseline_shifts or [])
     if palette_lock is not None:
         summary["palette_source"] = "file"
         summary["palette_file"] = str(args.palette_file)
@@ -711,6 +725,8 @@ def build_parser() -> argparse.ArgumentParser:
                          "phase is still scanned per frame)")
     sh.add_argument("--pitch", metavar="K[KX,KY]", default=None,
                     help="one explicit pitch for the whole set (v2.5; phase per frame)")
+    sh.add_argument("--align-baseline", dest="align_baseline", action="store_true",
+                    help="align every frame's feet on one ground line (v2.5)")
     sh.add_argument("--palette-size", type=int)
     sh.add_argument("--palette-file",
                     help="lock every frame to the colours of a .gpl/.hex/.pal "
