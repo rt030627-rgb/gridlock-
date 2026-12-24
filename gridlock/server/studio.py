@@ -211,7 +211,8 @@ def get_a0_suggestions(store, pid: str, fid: str, rgba: np.ndarray,
     if p.exists():
         try:
             d = json.loads(p.read_text(encoding="utf-8"))
-            if d.get("source_hash") == sh and d.get("w") == w and d.get("h") == h:
+            if (d.get("source_hash") == sh and d.get("w") == w and d.get("h") == h
+                    and d.get("scope_v") == WM_SCOPE_VERSION):
                 out = []
                 for it in d.get("items", []):
                     bits = np.unpackbits(np.frombuffer(base64.b64decode(it["mask_b64"]),
@@ -229,6 +230,7 @@ def get_a0_suggestions(store, pid: str, fid: str, rgba: np.ndarray,
         # a mask is applied: detect on the source-level (unmasked) foreground
         a0 = _a0_base(store, pid, fid, rgba)
     raw = detect_a0_suggestions(a0.rgba, a0)
+    _attach_wm_scopes(raw, a0.fg)
     items = []
     for it in raw:
         m = it.get("mask")
@@ -237,15 +239,55 @@ def get_a0_suggestions(store, pid: str, fid: str, rgba: np.ndarray,
         items.append(entry)
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps({"source_hash": sh, "w": w, "h": h, "items": items},
+        p.write_text(json.dumps({"source_hash": sh, "w": w, "h": h, "scope_v": WM_SCOPE_VERSION,
+                                 "items": items},
                                 ensure_ascii=False), encoding="utf-8")
     except Exception:
         pass
     return raw
 
 
-def apply_a0_suggestion(store, pid: str, fid: str, kind: str) -> dict[str, Any] | None:
-    """Push one suggestion mask on the frame's undo stack (no preview here)."""
+# --- v0.6.5: corner-watermark apply scope -------------------------------------
+# The corner mark sits on a soft halo: applying only the core leaves fringe
+# pixels that show up as a ghost outline in the 1x grid, while growing the mask
+# can eat into the sprite if the mark touches the subject.  The user picks the
+# scope (0 = core only, 2/4/6 px growth inside the corner zone) and sees the
+# exact pixel count that will be deleted BEFORE pressing Apply.
+WM_SCOPES = (0, 2, 4, 6)
+WM_SCOPE_VERSION = 1
+
+
+def _attach_wm_scopes(raw: list[dict[str, Any]], fg: np.ndarray) -> None:
+    """Add ``scope_options`` [{scope, pixels, ratio, added}] to a corner_watermark item."""
+    from ..preprocess import dilate_corner_watermark
+
+    total = float(fg.sum()) if fg is not None else 0.0
+    for it in raw or []:
+        if it.get("kind") != "corner_watermark" or it.get("mask") is None:
+            continue
+        core = it["mask"]
+        core_px = int(core.sum())
+        base = {"kind": "corner_watermark", "pixels": core_px, "mask": core}
+        opts = [{"scope": 0, "pixels": core_px, "added": 0,
+                 "ratio": round(core_px / max(1.0, total), 4)}]
+        for r in WM_SCOPES[1:]:
+            try:
+                d = dilate_corner_watermark(fg, base, int(r))
+            except Exception:
+                break
+            px = int(d.get("pixels", core_px))
+            opts.append({"scope": int(r), "pixels": px, "added": max(0, px - core_px),
+                         "ratio": round(px / max(1.0, total), 4)})
+        it["scope_options"] = opts
+
+
+def apply_a0_suggestion(store, pid: str, fid: str, kind: str,
+                        scope: int = 0) -> dict[str, Any] | None:
+    """Push one suggestion mask on the frame's undo stack (no preview here).
+
+    ``scope`` (v0.6.5, corner_watermark only) grows the mask by that many px
+    inside the corner zone before applying; 0 keeps the detected core.
+    """
     from . import frames as frames_mod
     from . import hitl as hitl_mod
 
@@ -260,9 +302,25 @@ def apply_a0_suggestion(store, pid: str, fid: str, kind: str) -> dict[str, Any] 
     h, w = rgba.shape[:2]
     base_a0 = _a0_base(store, pid, fid, rgba)
     raw = get_a0_suggestions(store, pid, fid, base_a0.rgba, base_a0)
+    scope = int(scope or 0)
+    if scope < 0 or scope > 16:
+        raise InputError("E_BAD_REQUEST", "scope out of range")
     for s in raw:
         if s.get("kind") == kind and s.get("mask") is not None:
-            return hitl_mod.push_applied(store, pid, fid, kind, s["mask"], s)
+            mask = s["mask"]
+            info = dict(s)
+            if kind == "corner_watermark" and scope > 0:
+                from ..preprocess import dilate_corner_watermark
+
+                det = dilate_corner_watermark(base_a0.fg, {"kind": kind,
+                                                          "pixels": int(mask.sum()),
+                                                          "mask": mask}, scope)
+                mask = det["mask"]
+                info["pixels"] = int(mask.sum())
+                info["ratio"] = round(float(mask.sum()) / max(1.0, float(base_a0.fg.sum())), 4)
+                info["bbox"] = det.get("bbox", s.get("bbox"))
+            info["scope"] = scope
+            return hitl_mod.push_applied(store, pid, fid, kind, mask, info)
     return None
 
 

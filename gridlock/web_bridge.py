@@ -395,8 +395,15 @@ class WebBridge:
                 if kind not in hitl_mod.KINDS:
                     raise _err(400, "E_BAD_REQUEST")
 
+                try:
+                    scope = int(self._json_body(body).get("scope", 0) or 0)
+                except (TypeError, ValueError):
+                    scope = 0
+                if scope < 0 or scope > 16:
+                    raise _err(400, "E_BAD_REQUEST")
+
                 def _do(ev):
-                    entry = studio.apply_a0_suggestion(self.store, pid, fid, kind)
+                    entry = studio.apply_a0_suggestion(self.store, pid, fid, kind, scope=scope)
                     if entry is None:
                         raise _err(404, "E_NOT_FOUND")
                     return studio.render_after_hitl(self.store, pid, fid, ev)

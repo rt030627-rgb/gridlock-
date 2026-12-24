@@ -364,7 +364,7 @@ def test_e2e_round3_spinner_brush_undo_line_reset(tmp_path):
             assert pg.is_disabled("#parts-undo")
             assert pg.is_disabled("#parts-redo")
 
-            # 2) boundary brush: the map changes at pointerdown (live), server confirms
+            # 2) boundary brush: drag = preview only, release commits
             pg.click("#parts-brush")
             pos = pg.evaluate("""() => {
               const s = window.__gl; const pm = s.partsPartMap; const g = s.result.grid;
@@ -380,9 +380,18 @@ def test_e2e_round3_spinner_brush_undo_line_reset(tmp_path):
             assert pos is not None
             before = pg.evaluate("Array.from(window.__gl.partsPartMap).join('')")
             pg.mouse.move(pos["x"], pos["y"]); pg.mouse.down()
-            live = pg.evaluate("Array.from(window.__gl.partsPartMap).join('')")
+            # while dragging: preview canvas exists and has painted pixels, map untouched
+            prev = pg.evaluate("""() => {
+              const cv = window.__gl.partsStrokeCanvas;
+              if (!cv) return null;
+              const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+              let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n++;
+              return {painted: n, map: Array.from(window.__gl.partsPartMap).join('')};
+            }""")
+            assert prev is not None, "brush preview canvas was not created on pointerdown"
+            assert prev["painted"] > 0, "brush preview drew nothing while dragging"
+            assert prev["map"] == before, "part map changed before release (preview only expected)"
             pg.mouse.up()
-            assert live != before, "brush did not update the part map at pointerdown"
             pg.wait_for_function("b => Array.from(window.__gl.partsPartMap).join('') !== b",
                                  arg=before, timeout=20000)
             pg.wait_for_function("window.__gl.parts.undo === 1", timeout=20000)
@@ -406,7 +415,16 @@ def test_e2e_round3_spinner_brush_undo_line_reset(tmp_path):
                       y1: vp.top + s.panY + (g.phase_y + (s.rows - 1.5) * g.pitch_y) * s.zoom};
             }""")
             pg.mouse.move(p2["x"], p2["y0"]); pg.mouse.down()
-            pg.mouse.move(p2["x"], p2["y1"], steps=10); pg.mouse.up()
+            pg.mouse.move(p2["x"], p2["y1"], steps=10)
+            lp = pg.evaluate("""() => {
+              const cv = window.__gl.partsLineCanvas;
+              if (!cv) return null;
+              const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+              let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n++;
+              return n;
+            }""")
+            assert lp is not None and lp > 0, "line preview drew nothing while dragging"
+            pg.mouse.up()
             pg.wait_for_function(f"window.__gl.parts.count > {k0}", timeout=20000)
             assert pg.evaluate("window.__gl.parts.count") > k0
 

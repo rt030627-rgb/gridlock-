@@ -541,8 +541,17 @@ def create_app(project_root: str | Path, security: Security | None = None,
 
         from . import compute as compute_mod
 
+        scope_raw = (body or {}).get("scope", 0)
+        try:
+            scope = int(scope_raw or 0)
+        except (TypeError, ValueError):
+            scope = 0
+        if scope < 0 or scope > 16:
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_REQUEST",
+                                                          "message": "scope out of range"})
+
         def _do(ev):
-            entry = studio_mod.apply_a0_suggestion(store, pid, fid, kind)
+            entry = studio_mod.apply_a0_suggestion(store, pid, fid, kind, scope=scope)
             if entry is None:
                 raise HTTPException(status_code=404)
             return _render_after_hitl(store, pid, fid, ev)
@@ -863,10 +872,11 @@ def create_app(project_root: str | Path, security: Security | None = None,
             pass
 
     # --- static shell ---------------------------------------------------------
+    _NO_STORE = {"Cache-Control": "no-store, max-age=0"}
     if static_path is not None and static_path.exists():
         @app.get("/")
         async def index():
-            return FileResponse(static_path / "index.html")
+            return FileResponse(static_path / "index.html", headers=_NO_STORE)
 
         @app.get("/{rel_path:path}")
         async def static(rel_path: str):
@@ -877,7 +887,10 @@ def create_app(project_root: str | Path, security: Security | None = None,
                 return Response(status_code=404)
             media = "text/html" if rel_path.endswith(".html") else \
                     "text/css" if rel_path.endswith(".css") else "application/javascript"
-            return FileResponse(f, media_type=media)
+            # v0.6.5: the shell is updated in place between builds — never let a
+            # webview reuse a cached app.js/i18n.js from the previous version
+            # (an old dictionary with a new app.js shows raw i18n keys).
+            return FileResponse(f, media_type=media, headers=_NO_STORE)
 
     return app
 

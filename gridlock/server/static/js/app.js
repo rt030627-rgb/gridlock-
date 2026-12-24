@@ -34,6 +34,7 @@
     partsBrushSize: 2,
     partsOverlay: null,     // cached overlay canvas
     partsStroke: null,
+    partsHoverCell: null,    // v0.6.5: cell under the brush cursor (hover probe)
     partsStrokeCanvas: null, // v0.6.5: live preview of the brush stroke
     partsLineOn: false,      // v0.6.5: draw-a-line split tool
     partsLinePts: null,      // [[c,r], ...] while dragging
@@ -592,10 +593,38 @@
         ratio: Math.round((s.ratio || 0) * 100)});
       const acts = document.createElement("span");
       acts.className = "hitl-actions";
+      // v0.6.5: corner-watermark scope — how far the mask grows before apply.
+      // Each choice shows the exact pixel count that will be removed.
+      let scopeSel = null;
+      if (s.kind === "corner_watermark" && Array.isArray(s.scope_options) && s.scope_options.length > 1) {
+        scopeSel = document.createElement("select");
+        scopeSel.className = "mini hitl-scope";
+        scopeSel.title = t("hitl.scopeTitle");
+        s.scope_options.forEach(function (o) {
+          const opt = document.createElement("option");
+          opt.value = String(o.scope);
+          opt.textContent = t("hitl.scopeOpt", {scope: o.scope, pixels: o.pixels});
+          scopeSel.appendChild(opt);
+        });
+        // default to the first growth step that covers the halo (scope 4 if present)
+        const def = s.scope_options.find(function (o) { return o.scope === 4; });
+        scopeSel.value = String(def ? def.scope : s.scope_options[0].scope);
+        scopeSel.addEventListener("change", function () {
+          const o = s.scope_options.find(function (x) { return String(x.scope) === scopeSel.value; });
+          if (o) meta.textContent = t("hitl.detailFmt", {pixels: o.pixels,
+            ratio: Math.round((o.ratio || 0) * 100)});
+        });
+        const o0 = s.scope_options.find(function (x) { return String(x.scope) === scopeSel.value; });
+        if (o0) meta.textContent = t("hitl.detailFmt", {pixels: o0.pixels,
+          ratio: Math.round((o0.ratio || 0) * 100)});
+        acts.appendChild(scopeSel);
+      }
       const bA = document.createElement("button");
       bA.className = "mini primary hitl-apply";
       bA.textContent = t("hitl.apply");
-      bA.addEventListener("click", function () { applyHitl(s.kind); });
+      bA.addEventListener("click", function () {
+        applyHitl(s.kind, scopeSel ? parseInt(scopeSel.value, 10) || 0 : 0);
+      });
       const bI = document.createElement("button");
       bI.className = "mini hitl-ignore";
       bI.textContent = t("hitl.ignore");
@@ -611,13 +640,15 @@
       "/a0-suggestions/" + verb;
   }
 
-  async function applyHitl(kind) {
+  async function applyHitl(kind, scope) {
     if (!state.pid || !state.result) return;
     try {
+      const payload = { kind: kind };
+      if (scope) payload.scope = scope;
       const r = await api(hitlUrl("apply"), {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ kind: kind }),
+        body: JSON.stringify(payload),
       });
       const j = await r.json().catch(function () { return {}; });
       if (!r.ok) { toast(t("hitl.failed", {msg: errText(j, r.status)}), true); return; }
@@ -2100,6 +2131,18 @@
     vp.addEventListener("pointermove", function (e) {
       if (state.partsStroke) { partsBrushMove(e); return; }
       if (state.partsLinePts) { partsLineMove(e); return; }
+      if (state.partsBrushOn && state.partsPartMap) {
+        // v0.6.5: hover probe — outline the cell that would be painted
+        const hc = partsCellAt(e);
+        const prev = state.partsHoverCell;
+        const same = hc && prev && hc.r === prev.r && hc.c === prev.c;
+        if (!same) {
+          state.partsHoverCell = hc;
+          partsStrokeCanvas();
+          paintStrokePreview();
+          draw();
+        }
+      }
       if (state.draggingSplit) {
         const r = vp.getBoundingClientRect();
         const x = (e.clientX - r.left - state.panX) / (state.imgW * state.zoom);
@@ -2666,14 +2709,37 @@
     }
     return state.partsStrokeCanvas;
   }
+  function clearPartsPreviewCanvas(cv) {
+    if (!cv) return;
+    const c2 = cv.getContext("2d");
+    c2.clearRect(0, 0, cv.width, cv.height);
+  }
+  function strokeTargetColor() {
+    return state.partsNewTarget ? "hsl(140,70%,55%)" : partColor(state.partsActive);
+  }
   function paintStrokePreview() {
     const cv = state.partsStrokeCanvas;
     if (!cv) return;
     const c2 = cv.getContext("2d");
     c2.clearRect(0, 0, cv.width, cv.height);
     const st = state.partsStroke;
-    if (!st) return;
-    const col = state.partsNewTarget ? "hsl(140,70%,55%)" : partColor(state.partsActive);
+    const col = strokeTargetColor();
+    if (!st) {
+      // v0.6.5: hover probe — a small outline shows whether the cell under the
+      // cursor can be painted (opaque, and not already in the target part).
+      const hc = state.partsHoverCell;
+      if (hc && state.partsBrushOn && state.partsPartMap) {
+        const k = hc.r * state.cols + hc.c;
+        const ok = state.partsPartMap[k] && (state.partsNewTarget || state.partsPartMap[k] !== state.partsActive);
+        const rc = partsCellRect(hc.r, hc.c);
+        c2.globalAlpha = ok ? 0.95 : 0.45;
+        c2.strokeStyle = ok ? col : "#d9635b";
+        c2.lineWidth = Math.max(1, Math.round(Math.min(rc[2], rc[3]) / 8));
+        c2.strokeRect(rc[0] + 0.5, rc[1] + 0.5, Math.max(1, rc[2] - 1), Math.max(1, rc[3] - 1));
+        c2.globalAlpha = 1;
+      }
+      return;
+    }
     c2.globalAlpha = 0.55;
     c2.fillStyle = col;
     st.coords.forEach(function (xy) {
@@ -2695,13 +2761,12 @@
         const k = r * state.cols + c;
         if (!pm[k]) continue;              // transparent pixels stay 0
         if (st.seen.has(k)) continue;
-        // already in the target part: nothing to move, but still show it
+        // already in the target part: nothing to move
         if (!state.partsNewTarget && pm[k] === state.partsActive) continue;
         st.seen.add(k);
-        // v0.6.5: move the pixel NOW (optimistic) so the canvas repaints on
-        // the spot; the server request confirms on pointer-up.
+        // v0.6.5: preview only — the part map is NOT touched while dragging.
+        // The move is committed on pointer-up (see partsBrushUp).
         st.prev[k] = pm[k];
-        pm[k] = st.target;
         out.push([c, r]);
       }
     }
@@ -2713,9 +2778,9 @@
     const pm = state.partsPartMap;
     const target = state.partsNewTarget ? (Math.max.apply(null, Array.from(new Set(pm))) + 1) : state.partsActive;
     state.partsStroke = { coords: [], seen: new Set(), prev: {}, target: target };
+    partsStrokeCanvas();                  // create the preview layer if missing
     const add = partsBrushStroke(cell);
     add.forEach(function (xy) { state.partsStroke.coords.push(xy); });
-    invalidatePartsOverlay();
     paintStrokePreview();
     draw();
   }
@@ -2725,27 +2790,32 @@
     if (!cell) return;
     const before = state.partsStroke.coords.length;
     partsBrushStroke(cell).forEach(function (xy) { state.partsStroke.coords.push(xy); });
-    if (state.partsStroke.coords.length !== before) { invalidatePartsOverlay(); paintStrokePreview(); draw(); }
+    if (state.partsStroke.coords.length !== before) { paintStrokePreview(); draw(); }
   }
   function partsBrushUp() {
     if (!state.partsStroke) return;
     const st = state.partsStroke;
     const coords = st.coords;
     state.partsStroke = null;
-    if (state.partsStrokeCanvas) {
-      const c2 = state.partsStrokeCanvas.getContext("2d");
-      c2.clearRect(0, 0, state.partsStrokeCanvas.width, state.partsStrokeCanvas.height);
-    }
-    if (!coords.length) { draw(); return; }
-    // the part map was already updated live; the server confirms (or we roll back)
+    clearPartsPreviewCanvas(state.partsStrokeCanvas);
+    if (!coords.length) { paintStrokePreview(); draw(); return; }
+    // v0.6.5: commit now — move the cells optimistically so the canvas shows
+    // the result at once, then confirm with the server (roll back on failure).
+    const pm = state.partsPartMap;
+    coords.forEach(function (xy) {
+      const k = xy[1] * state.cols + xy[0];
+      if (pm[k]) pm[k] = st.target;
+    });
+    invalidatePartsOverlay();
+    draw();
     const req = state.partsNewTarget
       ? partsEdit("reassign", { coords: coords, create_new: true }, true)
       : partsEdit("reassign", { coords: coords, target_part_id: st.target }, true);
     req.then(function (ok) {
       if (ok) return;
-      const pm = state.partsPartMap;
-      if (pm) {
-        Object.keys(st.prev).forEach(function (k) { pm[k] = st.prev[k]; });
+      const pm2 = state.partsPartMap;
+      if (pm2) {
+        Object.keys(st.prev).forEach(function (k) { pm2[k] = st.prev[k]; });
         invalidatePartsOverlay(); draw();
       }
     });
@@ -2760,6 +2830,10 @@
       renderWandToggle();
     }
     const b = $("parts-brush"); if (b) b.classList.toggle("primary", state.partsBrushOn);
+    if (!state.partsBrushOn) {
+      state.partsHoverCell = null;
+      if (!state.partsStroke) { clearPartsPreviewCanvas(state.partsStrokeCanvas); draw(); }
+    }
     if ($("viewport")) $("viewport").style.cursor = (state.partsBrushOn || state.partsLineOn) ? "crosshair" : "";
   }
   // v0.6.5: manual line split — drag from one end to the other and the line
@@ -2799,6 +2873,7 @@
   function partsLineDown(e) {
     const cell = partsCellAt(e);
     if (!cell) return;
+    partsLineCanvas();                    // create the preview layer if missing
     state.partsLinePts = [[cell.c, cell.r]];
     paintLinePreview();
     draw();
@@ -2829,9 +2904,7 @@
     const pts = state.partsLinePts;
     state.partsLinePts = null;
     if (!pts || pts.length < 2) {
-      if (state.partsLineCanvas) {
-        state.partsLineCanvas.getContext("2d").clearRect(0, 0, state.partsLineCanvas.width, state.partsLineCanvas.height);
-      }
+      clearPartsPreviewCanvas(state.partsLineCanvas);
       draw();
       return;
     }
@@ -2839,10 +2912,11 @@
     const thin = [pts[0]];
     for (let i = 1; i < pts.length; i += 3) thin.push(pts[i]);
     thin.push(pts[pts.length - 1]);
+    // v0.6.5: the preview stays on screen until the server answers, then the
+    // split result replaces it.  A failed cut shows the reason as a toast
+    // (partsEdit already surfaces errText for E_LINE_NO_SPLIT / E_EMPTY_LINE).
     partsEdit("line", { points: thin }, true).then(function (ok) {
-      if (state.partsLineCanvas) {
-        state.partsLineCanvas.getContext("2d").clearRect(0, 0, state.partsLineCanvas.width, state.partsLineCanvas.height);
-      }
+      clearPartsPreviewCanvas(state.partsLineCanvas);
       draw();
       if (ok) toast(t("toast.partsLineSplit"));
     });

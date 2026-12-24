@@ -96,7 +96,7 @@ def push_applied(store, pid: str, fid: str, kind: str, mask: np.ndarray,
     entry = {"id": eid, "kind": kind, "w": int(w), "h": int(h),
              "pixels": int(mask.sum())}
     if info:
-        for k in ("bbox", "ratio", "color", "symmetry", "contrast_ratio"):
+        for k in ("bbox", "ratio", "color", "symmetry", "contrast_ratio", "scope", "scope_options"):
             if k in info:
                 entry[k] = info[k]
     entry["at"] = time.time()
