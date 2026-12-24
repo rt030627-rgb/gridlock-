@@ -1289,20 +1289,69 @@ def raster_line(points: Iterable[Sequence[float]], shape: tuple[int, int]) -> np
     return out
 
 
+def _extend_stroke(pts: Sequence[tuple[float, float]], part: np.ndarray,
+                   shape: tuple[int, int]) -> np.ndarray:
+    """v0.6.5: the drawn stroke as a barrier, run out to the part's edge.
+
+    The stroke's own cells are the cut.  A user drags across a shape and lifts
+    the pen inside it, so each open end is continued straight along its last
+    segment until it leaves the part.  Only the stroke is extended — nothing is
+    chosen from connected components.
+    """
+    h, w = shape
+    barrier = raster_line(pts, (h, w)) & part
+    if len(pts) < 2:
+        return barrier
+    def _dir(end_i: int, step: int) -> tuple[float, float] | None:
+        """Direction out of the stroke at one end; skips repeated points."""
+        x0, y0 = pts[end_i]
+        j = end_i + step
+        while 0 <= j < len(pts):
+            x1, y1 = pts[j]
+            dx, dy = x0 - x1, y0 - y1
+            n = max(abs(dx), abs(dy))
+            if n >= 1e-9:
+                return dx / n, dy / n
+            j += step
+        return None
+
+    ends = ((0, 1), (len(pts) - 1, -1))
+    for end_i, step in ends:
+        d = _dir(end_i, step)
+        if d is None:
+            continue
+        ux, uy = d
+        x, y = pts[end_i]
+        for _ in range(h + w + 4):
+            x += ux
+            y += uy
+            cx, cy = int(round(x)), int(round(y))
+            if cx < 0 or cy < 0 or cx >= w or cy >= h:
+                break
+            if not part[cy, cx]:
+                break
+            barrier[cy, cx] = True
+    return barrier
+
+
 def split_by_line(part_map: np.ndarray, idx: np.ndarray,
                   points: Iterable[Sequence[float]],
                   min_fragment: int = 8) -> np.ndarray:
     """v0.6.5: cut parts along a user-drawn line from end to end.
 
-    The line is a divider, not a sieve: every part the line crosses is split
-    into exactly two pieces — the pixels on one side of the drawn line and the
-    pixels on the other — so one cut through a one-part sprite always gives
-    exactly two parts (no crumbs, no empty parts, no per-island explosion).
-    Parts the line does not touch keep their ids.  The larger half keeps the
-    original id, the other half becomes a new part.
+    The stroke's own cells are the cut — pixel for pixel.  They are removed
+    from the part (each open end run out along the stroke's own direction to
+    the part's edge, see ``_extend_stroke``) and the pixels left over are
+    labelled by 4-connectivity, so the split follows the stroke's real shape: a
+    curve cuts along the curve, not along a straight chord between its
+    endpoints, and no side is decided by guessing from a chord or a polygon.
 
-    A half smaller than ``min_fragment`` px means the line only nicked the
-    part; that part is left alone.  The line's own cells are given to the
+    Only the islands the stroke actually crosses are divided: the largest piece
+    keeps the original id and the other pieces (>= ``min_fragment`` px) become
+    new parts.  Islands the stroke did not touch stay in the original part; a
+    piece below ``min_fragment`` px is a crumb of the cut and stays with the
+    largest piece.  A stroke that does not divide a part leaves it whole
+    (``E_LINE_NO_SPLIT``).  The stroke's own cells are then given to the
     nearest piece so the partition invariant (every opaque pixel belongs to
     exactly one part) holds.
     """
@@ -1312,47 +1361,47 @@ def split_by_line(part_map: np.ndarray, idx: np.ndarray,
     line = raster_line(points, (h, w)) & (pm > 0)
     if not line.any():
         raise ValueError("E_EMPTY_LINE")
-    body = (pm > 0) & ~line
-    if not body.any():
+    if not ((pm > 0) & ~line).any():
         raise ValueError("E_EMPTY_LINE")
-
     pts = [(float(p[0]), float(p[1])) for p in points if len(p) >= 2]
-    x0, y0 = pts[0]
-    x1, y1 = pts[-1]
-    dx, dy = x1 - x0, y1 - y0
-    if abs(dx) < 1e-9 and abs(dy) < 1e-9:
+    if len(pts) < 2:
         raise ValueError("E_EMPTY_LINE")
-    ys, xs = np.mgrid[0:h, 0:w]
-    side = (xs - x0) * (-dy) + (ys - y0) * dx     # >0 = left of the chord
 
     touched = sorted({int(v) for v in np.unique(pm[line]) if v > 0})
     out = pm.copy()
     next_id = int(pm.max())
     split_any = False
     for orig in touched:
-        part = (pm == orig) & body
-        if not part.any():
-            continue
-        a = part & (side > 0)
-        b = part & (side < 0)
-        na, nb = int(a.sum()), int(b.sum())
-        if na == 0 or nb == 0:
-            continue
-        if min(na, nb) < min_fragment:
-            continue                    # the line only nicked this part
-        if na >= nb:
-            keep, new = a, b
-        else:
-            keep, new = b, a
-        out[keep] = orig
-        next_id += 1
-        out[new] = next_id
-        split_any = True
+        part = pm == orig
+        barrier = _extend_stroke(pts, part, (h, w))
+        lab0, n0 = label_components(part, conn8=False)
+        lab1, n1 = label_components(part & ~barrier, conn8=False)
+        if n1 < 2:
+            continue                    # the stroke only nicked this part
+        sizes = {c: int((lab1 == c).sum()) for c in range(1, n1 + 1)}
+        # every pixel starts in the original part, so untouched islands stay put
+        for c in range(1, n1 + 1):
+            out[lab1 == c] = orig
+        by_island: dict[int, list[int]] = {}
+        for c in range(1, n1 + 1):
+            vals = lab0[lab1 == c]
+            island = int(np.bincount(vals).argmax()) if vals.size else 0
+            by_island.setdefault(island, []).append(c)
+        for _island, comps in by_island.items():
+            if len(comps) < 2:
+                continue                # this island was not cut by the stroke
+            comps.sort(key=lambda c: -sizes[c])
+            rest = [c for c in comps[1:] if sizes[c] >= min_fragment]
+            if not rest:
+                continue                # only crumbs: leave the island whole
+            next_id += 1
+            for c in rest:
+                out[lab1 == c] = next_id
+            split_any = True
     if not split_any:
         raise ValueError("E_LINE_NO_SPLIT")
 
-    # pixels sitting exactly on the chord, and the line cells themselves,
-    # go to the nearest piece
+    # the stroke's own cells go to the nearest piece
     out = np.where(pm > 0, out, 0).astype(np.int32)
     unassigned = (pm > 0) & (out == 0)
     if unassigned.any():
