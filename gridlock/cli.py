@@ -326,6 +326,12 @@ def cmd_batch(args) -> int:
         return _fail(args, "E_INPUT_NOT_FOUND", inp, EXIT_NOT_FOUND, input=str(inp))
     if not inp.is_dir():
         return _fail(args, "E_INPUT_NOT_DIR", inp, EXIT_INPUT, input=str(inp))
+    pitch: tuple[float, float] | None = None
+    if args.pitch is not None:
+        try:
+            pitch = _parse_pitch(args.pitch)
+        except ValueError as e:
+            return _fail(args, "E_BAD_GRID_OVERRIDE", e, EXIT_INPUT, input=str(inp))
     try:
         report = run_batch(
             inp, args.output, recursive=bool(args.recursive),
@@ -334,6 +340,7 @@ def cmd_batch(args) -> int:
             palette_file=args.palette_file, scale=int(args.scale),
             strict=bool(args.strict), palette_size=args.palette_size,
             orphan_max_delta_e=float(args.orphan_max_delta_e),
+            pitch_lock=bool(args.pitch_lock), pitch=pitch,
         )
     except ValueError as e:
         return _fail(args, "E_BAD_BATCH_OPTION", e, EXIT_INPUT, input=str(inp))
@@ -343,16 +350,40 @@ def cmd_batch(args) -> int:
         write_report(report, None)
     counts = {k: report[k] for k in
               ("total", "processed", "ok", "skipped", "ambiguous", "failed")}
+    succeeded = report["ok"] + report["ambiguous"]
+    if report["failed"] and succeeded:
+        outcome = "partial_failure"
+    elif report["failed"]:
+        outcome = "failed"
+    elif report["ambiguous"]:
+        outcome = "ambiguous"
+    else:
+        outcome = "ok"
     rc = EXIT_GRID if (report["failed"] or report["ambiguous"]) else EXIT_OK
     if _wants_json(args):
         _json_out({
             "ok": rc == EXIT_OK,
             "command": "batch",
             "exit_code": rc,
+            "outcome": outcome,
             "input": str(inp),
             "output": str(args.output),
             "outputs": [str(args.output)],
             "counts": counts,
+            "summary": {
+                "total": report["total"], "processed": report["processed"],
+                "succeeded": succeeded, "ok": report["ok"],
+                "skipped": report["skipped"], "ambiguous": report["ambiguous"],
+                "failed": report["failed"],
+                "partial_failure": bool(report["partial_failure"]),
+                "all_failed": bool(report["all_failed"]),
+                "stopped_early": bool(report["stopped_early"]),
+            },
+            "files": report["files"],
+            "pitch_lock": bool(report["pitch_lock"]),
+            "pitch": report["pitch"],
+            "pitch_source": report["pitch_source"],
+            "palette_lock": bool(report["palette_lock"]),
             "warnings": [],
             "report": str(args.report) if args.report else None,
         })
@@ -536,6 +567,10 @@ def build_parser() -> argparse.ArgumentParser:
     bt.add_argument("--palette-lock", action="store_true",
                     help="lock the first good frame's palette for the rest")
     bt.add_argument("--palette-file", help="lock to an existing .gpl/.hex/.pal palette")
+    bt.add_argument("--pitch-lock", dest="pitch_lock", action="store_true",
+                    help="lock the first good frame's pitch for every frame (v0.6.6 A3)")
+    bt.add_argument("--pitch", metavar="K[KX,KY]", default=None,
+                    help="use this pitch for every frame (single value or KX,KY)")
     bt.add_argument("--scale", type=int, choices=[1, 4, 8], default=1)
     bt.add_argument("--palette-size", type=int)
     bt.add_argument("--orphan-max-delta-e", type=float, default=0.15)

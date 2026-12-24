@@ -164,7 +164,7 @@ numpy 和 Pillow，ComfyUI 环境已自带。文件夹名保持 `gridlock-`（�
 
 - **工作台 4 种语言（EN / KO / JA / ZH）** — 顶栏语言选择器即时切换（无需刷新）并保存；首次访问依据 `navigator.language` 自动判断。
 - **剪贴板往返** — `Ctrl+C` 复制结果 PNG（Indexed，所选倍率）；`Ctrl+V` 将图片直接粘贴到工作台（多帧图集中添加为帧）。
-- **`gridlock batch` CLI** — 文件夹批量：逐张流式处理，`--recursive` 保留相对子路径，默认跳过已有输出（`--overwrite` 覆盖），支持 `--palette-lock` / `--palette-file`、`--scale 1|4|8`，并输出 JSON 报告。
+- **`gridlock batch` CLI** — 文件夹批量：逐张流式处理，`--recursive` 保留相对子路径，默认跳过已有输出（`--overwrite` 覆盖），支持 `--palette-lock` / `--palette-file`、`--pitch-lock` / `--pitch K[KX,KY]`（整个文件夹统一间距：第一张成功帧或指定值）、`--scale 1|4|8`。单个文件失败时继续处理其余文件，并记录失败原因（`error_code`、`error_message`），输出 JSON 报告。`--json` 增加 `outcome`（`ok` / `ambiguous` / `partial_failure` / `failed`）、`summary` 和逐文件的 `files` 列表。
 - **仅本地桌面工作台** — 仅监听 `127.0.0.1` 的三栏原生 JS 工作台，一次性 `#token` 片段会话交换、`If-Match` 修订、Origin 白名单。
 - **零 copyleft 依赖** — 核心依赖只有 Pillow 与 numpy（仅 MIT/BSD/Apache），`check_licenses.py` 审计完整依赖闭包。
 
@@ -238,7 +238,7 @@ numpy 和 Pillow，ComfyUI 环境已自带。文件夹名保持 `gridlock-`（�
 | `0` | 成功 |
 | `1` | 仅 `serve` / `app`：应用窗口或本地服务器未能启动 |
 | `2` | 参数/选项错误（`E_BAD_GRID_OVERRIDE`、`E_INPUT_FORMAT`、`E_INPUT_NOT_DIR`、`E_BAD_SCALE` …） |
-| `3` | 网格不确定（`snap`）／批量中有失败或不确定的帧 |
+| `3` | 网格不确定（`snap`）／批量中有失败或不确定的帧（批量 `--json` 用 `outcome` 区分 `ok`、`ambiguous`、`partial_failure`、`failed`） |
 | `4` | 预留给门禁检查（当前不发出） |
 | `5` | 意外的内部错误（`E_INTERNAL`） |
 | `6` | 输入文件或文件夹不存在（`E_INPUT_NOT_FOUND`） |
@@ -260,7 +260,7 @@ numpy 和 Pillow，ComfyUI 环境已自带。文件夹名保持 `gridlock-`（�
 | `gridlock/server/static/` | 工作台外壳（`index.html`, `styles.css`）、`js/app.js`、`js/i18n.js`（EN/KO/JA/ZH 词典） |
 | `packaging/` | 桌面应用入口、PyInstaller 规格、图标生成器、发布约束文件 |
 | `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `sheet` / `serve` / `app`，`--json`，退出码 0/1/2/3/4/5/6/7/8 |
-| `gridlock/batch.py` | 文件夹批量：保留相对路径、skip/overwrite、调色板锁定、按文件隔离错误 |
+| `gridlock/batch.py` | 文件夹批量：保留相对路径、skip/overwrite、调色板锁定、间距锁定（`--pitch-lock` / `--pitch`）、按文件隔离错误并记录原因代码 |
 | `gridlock/server/sheet.py` | 多帧图集：帧索引、原子调色板锁定任务、倍率同步图集 ZIP 导出 |
 | `scripts/eval_real.py` | Gate A3 观测工具（`split=real`，仅观测） |
 | `gridlock/filename_safety.py` | 文件名安全化：Windows 保留设备名、末尾点/空格、路径成分清理 |

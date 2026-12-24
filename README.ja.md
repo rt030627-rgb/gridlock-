@@ -173,7 +173,7 @@ ComfyUI を再起動すると **GridLock** カテゴリ（`GridLock Normalize`�
 
 - **スタジオ4言語（EN / KO / JA / ZH）** — ヘッダーの言語セレクターで即時（リロードなし）に切り替わり保存されます。初回は `navigator.language` で自動判定します。
 - **クリップボード往復** — `Ctrl+C` は結果 PNG（Indexed、選択した倍率）をコピーし、`Ctrl+V` は画像をスタジオに貼り付けます（マルチフレームシートではフレーム追加）。
-- **`gridlock batch` CLI** — フォルダ一括処理：1枚ずつストリーミング、`--recursive` で相対サブパスを保持、既存の出力は既定でスキップ（`--overwrite` で上書き）、`--palette-lock` / `--palette-file`、`--scale 1|4|8`、JSON レポート。
+- **`gridlock batch` CLI** — フォルダ一括処理：1枚ずつストリーミング、`--recursive` で相対サブパスを保持、既存の出力は既定でスキップ（`--overwrite` で上書き）、`--palette-lock` / `--palette-file`、`--pitch-lock` / `--pitch K[KX,KY]`（フォルダ全体でピッチを統一：最初の成功フレームまたは指定値）、`--scale 1|4|8`。1ファイルが失敗しても残りを続け、失敗理由（`error_code`、`error_message`）を記録し、JSON レポートを書きます。`--json` には `outcome`（`ok` / `ambiguous` / `partial_failure` / `failed`）、`summary`、ファイル別の `files` リストが加わります。
 - **ローカル専用デスクトップスタジオ** — `127.0.0.1` でのみ公開される3ペインのバニラ JS スタジオ。使い捨て `#token` フラグメントのセッション交換、`If-Match` リビジョン、Origin 許可リスト。
 - **コピーレフト依存ゼロ** — コア依存は Pillow・numpy のみ（MIT/BSD/Apache のみ）。`check_licenses.py` が全依存クロージャを監査します。
 
@@ -248,7 +248,7 @@ v0.5.7 からダウンロードヘッダは RFC 5987（`filename` ASCII フォ�
 | `0` | 成功 |
 | `1` | `serve` / `app` 専用：アプリウィンドウまたはローカルサーバーが起動できず |
 | `2` | 引数・オプションの誤り（`E_BAD_GRID_OVERRIDE`、`E_INPUT_FORMAT`、`E_INPUT_NOT_DIR`、`E_BAD_SCALE` …） |
-| `3` | グリッドが曖昧（`snap`）／バッチに失敗・曖昧なフレームあり |
+| `3` | グリッドが曖昧（`snap`）／バッチに失敗・曖昧なフレームあり（バッチの `--json` は `outcome` で `ok`・`ambiguous`・`partial_failure`・`failed` を区別） |
 | `4` | ゲート検査用に予約（現在は未使用） |
 | `5` | 予期しない内部エラー（`E_INTERNAL`） |
 | `6` | 入力ファイル・フォルダが無い（`E_INPUT_NOT_FOUND`） |
@@ -270,7 +270,7 @@ v0.5.7 からダウンロードヘッダは RFC 5987（`filename` ASCII フォ�
 | `gridlock/server/static/` | スタジオシェル（`index.html`, `styles.css`）、`js/app.js`、`js/i18n.js`（EN/KO/JA/ZH 辞書） |
 | `packaging/` | デスクトップアプリのエントリポイント、PyInstaller スペック、アイコン生成器、リリース制約ファイル |
 | `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `sheet` / `serve` / `app`、`--json`、終了コード 0/1/2/3/4/5/6/7/8 |
-| `gridlock/batch.py` | フォルダ一括：相対パス保持、skip/overwrite、パレットロック、ファイル別エラー分離 |
+| `gridlock/batch.py` | フォルダ一括：相対パス保持、skip/overwrite、パレットロック、ピッチロック（`--pitch-lock` / `--pitch`）、ファイル別エラー分離と理由コード |
 | `gridlock/server/sheet.py` | マルチフレームシート：フレームインデックス、原子的パレットロックジョブ、倍率同期シート ZIP |
 | `scripts/eval_real.py` | Gate A3 観測ハーネス（`split=real`、観測専用） |
 | `gridlock/filename_safety.py` | ファイル名安全化：Windows 予約デバイス名・末尾の点/空白・パス要素の除去 |

@@ -192,7 +192,7 @@ with the release notes.
 
 - **Studio in 4 languages (EN / KO / JA / ZH)** — header language selector, applied instantly without reload and saved; auto-detected from `navigator.language` on first visit.
 - **Clipboard round-trip** — `Ctrl+C` copies the result PNG (Indexed, at the selected scale); `Ctrl+V` pastes an image straight into the studio (adds a frame in a multi-frame sheet).
-- **`gridlock batch` CLI** — folder batch: streams one image at a time, preserves relative sub-paths with `--recursive`, skips existing outputs unless `--overwrite`, supports `--palette-lock` / `--palette-file` and `--scale 1|4|8`, and writes a JSON report.
+- **`gridlock batch` CLI** — folder batch: streams one image at a time, preserves relative sub-paths with `--recursive`, skips existing outputs unless `--overwrite`, supports `--palette-lock` / `--palette-file`, `--pitch-lock` / `--pitch K[KX,KY]` (one pitch for the whole folder: first good frame or an explicit value) and `--scale 1|4|8`, keeps going after a per-file failure and records its reason (`error_code`, `error_message`), and writes a JSON report. `--json` adds `outcome` (`ok` / `ambiguous` / `partial_failure` / `failed`), `summary` and a per-file `files` list.
 - **Local-only desktop studio** — a 3-pane vanilla-JS studio served on `127.0.0.1` with a one-time `#token` fragment exchanged for a session cookie, `If-Match` revisions and an Origin allow-list.
 - **No copyleft dependencies** — only Pillow and numpy in the core closure (MIT/BSD/Apache only); `check_licenses.py` audits the full closure.
 
@@ -267,7 +267,7 @@ code says *why* a run failed:
 | `0` | success |
 | `1` | `serve` / `app` only: the app window or local server failed to start |
 | `2` | bad arguments/options (`E_BAD_GRID_OVERRIDE`, `E_INPUT_FORMAT`, `E_INPUT_NOT_DIR`, `E_BAD_SCALE`, …) |
-| `3` | grid is ambiguous (`snap`) / batch had failed or ambiguous frames |
+| `3` | grid is ambiguous (`snap`) / batch had failed or ambiguous frames (batch `--json` separates the cases with `outcome`: `ok`, `ambiguous`, `partial_failure`, `failed`) |
 | `4` | reserved for a gate check (not emitted today) |
 | `5` | unexpected internal error (`E_INTERNAL`) |
 | `6` | input file or folder not found (`E_INPUT_NOT_FOUND`) |
@@ -289,7 +289,7 @@ code says *why* a run failed:
 | `gridlock/server/static/` | Studio shell (`index.html`, `styles.css`), `js/app.js`, `js/i18n.js` (EN/KO/JA/ZH dictionaries) |
 | `packaging/` | Desktop app entry point, PyInstaller spec, icon generator, release constraints |
 | `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `sheet` / `serve` / `app`, `--json`, exit codes 0/1/2/3/4/5/6/7/8 |
-| `gridlock/batch.py` | Folder batch: relpath-preserving, skip/overwrite, palette lock, per-file error isolation |
+| `gridlock/batch.py` | Folder batch: relpath-preserving, skip/overwrite, palette lock, pitch lock (`--pitch-lock` / `--pitch`), per-file error isolation with reason codes |
 | `gridlock/server/sheet.py` | Multi-frame sheet: frame index, atomic palette-lock job, scaled sheet ZIP export |
 | `scripts/eval_real.py` | Gate A3 observation harness (`split=real`, observation only) |
 | `gridlock/filename_safety.py` | Filename sanitising: Windows reserved devices, trailing dots/spaces, path parts |

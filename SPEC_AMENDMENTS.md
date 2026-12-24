@@ -427,3 +427,27 @@ calibration 272·270 변동 0(구제 0, 역행 0). 골든 5/168 변동(모두 �
 - `batch.py`: `except (InputError, Exception)` → `except Exception`(같은 의미, InputError는 Exception의 하위).
 - `cli.py`: `__import__("numpy")` 2곳 → `import numpy as np`, 불필요한 `getattr(args, ...)` 제거(파서가 정의한 속성은 직접 접근).
 - 검증: `tests/test_v065_round11.py` 19건 신규.
+
+## 미출시 · `test/a3-batch` — 폴더 배치 A3 (피치 락 · 파일별 실패 이유 · 배치 JSON 요약)
+
+**요청(2026-12-24):** ① 폴더 하나로 안의 이미지 전부 변환(하위 폴더 포함 옵션) ② 파일 하나 실패해도 나머지 계속, 실패 이유 기록 ③ `--json`에 파일별 결과 목록 + 요약(성공/실패 수), exit code는 A2 표 그대로, 부분 실패 구분 ④ 같은 pitch/팔레트 고정 옵션(첫 이미지 기준 또는 지정값). `main`·태그·버전 불변(0.6.5), golden 168/0 · copyleft 0 · build_web · pytest 산수 · 4개국어 i18n 패리티.
+
+### 1. 피치 락 — `gridlock/batch.py`, `gridlock/cli.py`
+- `run_batch(..., pitch_lock=False, pitch=None)`; CLI `batch --pitch-lock` / `--pitch K[KX,KY]`.
+- `--pitch-lock`: 첫 **성공** 프레임의 `(pitch_x, pitch_y)`를 잠그고 나머지 프레임은 `run_stage_a(..., manual_pitch=locked_pitch)`로 A1을 건너뛰고 위상만 스캔한다(프레임 크기가 달라도 셀 크기는 같고 정렬은 자기 이미지 기준).
+- `--pitch K`: 지정값을 모든 프레임에 사용. 값 검증은 `snap --pitch`와 같은 `_parse_pitch`(유한·≥1.0), 오류는 `E_BAD_GRID_OVERRIDE`/exit 2. 둘 다 주면 지정값이 이긴다.
+- 기존 `--palette-lock` / `--palette-file`과 함께 쓸 수 있다(팔레트·피치 둘 다 통일).
+- 리포트에 `pitch_lock`, `pitch`(잠긴 값 또는 지정값, 없으면 null), `pitch_source`(`first_frame` | `explicit` | null) 추가.
+
+### 2. 파일별 실패 이유
+- 실패 엔트리에 `error_code`(InputError.code 또는 예외 클래스 이름)와 `error_message`(원문 최대 300자)를 기록한다. 기존 `error`(코드 문자열)는 유지.
+- 한 파일이 실패해도 `--strict`가 아닌 한 나머지 프레임을 계속 처리한다(기존 동작).
+
+### 3. 배치 `--json` 결과
+- 기존 필드(`counts`, `outputs`, `report`) 유지 + `outcome`: `ok` | `ambiguous` | `partial_failure`(성공 있음+실패 있음) | `failed`(성공 0·스킵 0+실패 있음), `summary`(`total`, `processed`, `succeeded`, `ok`, `skipped`, `ambiguous`, `failed`, `partial_failure`, `all_failed`, `stopped_early`), `files`(파일별 엔트리 전체), `pitch_lock`, `pitch`, `pitch_source`, `palette_lock`.
+- exit code는 A2 표 그대로: 성공 0, 실패·불확실 프레임이 하나라도 있으면 3. 부분 실패와 전체 실패의 구분은 `outcome`/`summary.partial_failure`·`all_failed`로 한다.
+- 리포트 JSON(파일/`--report`)에도 `pitch_lock`, `pitch`, `pitch_source`, `partial_failure`, `all_failed`를 기록.
+
+### 4. 문서·테스트
+- README 4개국어: `gridlock batch` 항목에 `--pitch-lock`/`--pitch`, 실패 이유, `outcome`/`summary`/`files` 설명 추가; exit code 3 행에 `outcome` 구분 문구; 모듈 표 `batch.py` 행 갱신.
+- 신규 `tests/test_v066_round12.py` 12건(재귀 포함 변환, 부분/전체 실패 구분, 이유 기록, 리포트 파일, 피치 락·지정값·첫 프레임 실패 폴백·락 없음 비교, 팔레트+피치 동시, 파서 옵션, A2 계약 유지).

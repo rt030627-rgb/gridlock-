@@ -2,7 +2,11 @@
 
 Streams one image at a time (O(1) memory), preserves relative sub-paths under
 ``--recursive``, skips existing outputs unless ``--overwrite``, and supports
-``--palette-lock`` / ``--palette-file``.
+``--palette-lock`` / ``--palette-file`` plus the v0.6.6 A3 locks: ``--pitch-lock``
+(the first good frame's pitch for every frame) / ``--pitch K[KX,KY]`` (an
+explicit pitch for every frame). Per-file failures are isolated and recorded
+with ``error_code`` + ``error_message``; the summary says whether a run was a
+partial failure.
 
 v0.3.5 hardening (hole audit):
 * an output folder nested inside the input folder is never re-discovered as
@@ -103,6 +107,8 @@ def run_batch(
     strict: bool = False,
     palette_size: int | None = None,
     orphan_max_delta_e: float = 0.15,
+    pitch_lock: bool = False,
+    pitch: tuple[float, float] | None = None,
 ) -> dict[str, Any]:
     """Process a folder of images; returns the JSON-serialisable report dict."""
     from .palette import parse_palette_file
@@ -122,6 +128,12 @@ def run_batch(
             raise ValueError("empty_palette_file")
         locked = colors
         palette_lock = True
+
+    # v0.6.6 A3: one pitch for the whole batch — explicit (--pitch) or the first
+    # good frame's pitch (--pitch-lock). The phase is still scanned per image, so
+    # sprites of different sizes keep their own alignment while sharing cell size.
+    locked_pitch: tuple[float, float] | None = pitch
+    use_manual_pitch = pitch is not None or pitch_lock
 
     files = discover_images(in_dir, recursive, exclude_dir=out_dir)
     entries: list[dict[str, Any]] = []
@@ -166,12 +178,15 @@ def run_batch(
             res = run_stage_a(
                 rgba, palette_size=palette_size, palette_lock=locked,
                 orphan_max_delta_e=orphan_max_delta_e,
+                manual_pitch=locked_pitch if use_manual_pitch else None,
             )
             idx = res.idx
             pal_rgb = [(int(r), int(g), int(b)) for r, g, b in res.palette.rgb]
             _write_png(out_path, idx, pal_rgb, scale)
             if palette_lock and locked is None:
                 locked = list(pal_rgb)
+            if pitch_lock and locked_pitch is None:
+                locked_pitch = (float(res.grid.pitch_x), float(res.grid.pitch_y))
             status = "ambiguous" if res.grid.ambiguous else "ok"
             entry.update({
                 "status": status,
@@ -186,7 +201,10 @@ def run_batch(
         except Exception as e:  # noqa: BLE001 - isolate per-file failures (InputError included)
             code = getattr(e, "code", "") or type(e).__name__
             entry.update({"status": "error", "error": str(code)[:200],
-                          "warnings": extra_warn, "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1)})
+                          "error_code": str(code)[:200],
+                          "error_message": str(e)[:300],
+                          "warnings": extra_warn,
+                          "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1)})
             entries.append(entry)
             counts["failed"] += 1
             maybe_malloc_trim()
@@ -200,6 +218,9 @@ def run_batch(
             stopped = True
             break
 
+    succeeded = counts["ok"] + counts["ambiguous"]
+    partial = counts["failed"] > 0 and succeeded > 0
+    all_failed = counts["failed"] > 0 and succeeded == 0 and counts["skipped"] == 0
     report = {
         "input": str(in_dir), "output": str(out_dir), "recursive": bool(recursive),
         "overwrite": bool(overwrite), "scale": int(scale),
@@ -207,6 +228,11 @@ def run_batch(
         "ok": counts["ok"], "skipped": counts["skipped"],
         "ambiguous": counts["ambiguous"], "failed": counts["failed"],
         "strict": bool(strict), "stopped_early": bool(stopped),
+        "palette_lock": bool(palette_lock), "pitch_lock": bool(pitch_lock),
+        "pitch": ([float(locked_pitch[0]), float(locked_pitch[1])]
+                  if locked_pitch else None),
+        "pitch_source": ("explicit" if pitch else ("first_frame" if pitch_lock else None)),
+        "partial_failure": bool(partial), "all_failed": bool(all_failed),
         "files": entries,
     }
     return report

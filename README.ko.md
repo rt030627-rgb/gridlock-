@@ -172,7 +172,7 @@ ComfyUI를 재시작하면 **GridLock** 카테고리(`GridLock Normalize`, `Grid
 
 - **스튜디오 4개 국어 (EN / KO / JA / ZH)** — 헤더의 언어 선택기로 즉시(새로고침 없이) 바뀌고 저장되며, 첫 방문에는 `navigator.language`로 자동 감지합니다.
 - **클립보드 왕복** — `Ctrl+C`는 결과 PNG(Indexed, 선택한 배율)를 복사하고, `Ctrl+V`는 이미지를 스튜디오로 붙여넣습니다(다중 프레임 시트에서는 프레임 추가).
-- **`gridlock batch` CLI** — 폴더 배치: 한 장씩 스트리밍, `--recursive`로 상대 하위 경로 보존, 기존 출력은 기본 건너뜀(`--overwrite` 시 덮어쓰기), `--palette-lock` / `--palette-file`, `--scale 1|4|8`, JSON 리포트.
+- **`gridlock batch` CLI** — 폴더 배치: 한 장씩 스트리밍, `--recursive`로 상대 하위 경로 보존, 기존 출력은 기본 건너뜀(`--overwrite` 시 덮어쓰기), `--palette-lock` / `--palette-file`, `--pitch-lock` / `--pitch K[KX,KY]`(폴더 전체의 피치 통일: 첫 성공 프레임 또는 지정값), `--scale 1|4|8`. 파일 하나가 실패해도 나머지를 계속하고 실패 이유(`error_code`, `error_message`)를 남기며 JSON 리포트를 씁니다. `--json`에는 `outcome`(`ok` / `ambiguous` / `partial_failure` / `failed`), `summary`, 파일별 `files` 목록이 추가됩니다.
 - **로컬 전용 데스크톱 스튜디오** — `127.0.0.1`에만 열리는 3단 바닐라 JS 스튜디오. 일회용 `#token` 프래그먼트를 세션 쿠키로 교환, `If-Match` 리비전, Origin 허용목록.
 - **카피레프트 의존성 0개** — 코어 의존성은 Pillow·numpy뿐(MIT/BSD/Apache만), `check_licenses.py`가 전체 의존성 클로저를 감사합니다.
 
@@ -247,7 +247,7 @@ v0.5.7부터 다운로드 헤더가 RFC 5987(`filename` ASCII 폴백 + UTF-8 `fi
 | `0` | 성공 |
 | `1` | `serve` / `app` 전용: 앱 창 또는 로컬 서버가 뜨지 못함 |
 | `2` | 인자·옵션 오류 (`E_BAD_GRID_OVERRIDE`, `E_INPUT_FORMAT`, `E_INPUT_NOT_DIR`, `E_BAD_SCALE` …) |
-| `3` | 격자가 불확실함(`snap`) / 배치에 실패·불확실 프레임 있음 |
+| `3` | 격자가 불확실함(`snap`) / 배치에 실패·불확실 프레임 있음 (배치 `--json`은 `outcome`으로 `ok`·`ambiguous`·`partial_failure`·`failed`를 구분) |
 | `4` | 게이트 검사용 예약 (현재 발행 안 함) |
 | `5` | 예상치 못한 내부 오류 (`E_INTERNAL`) |
 | `6` | 입력 파일·폴더가 없음 (`E_INPUT_NOT_FOUND`) |
@@ -269,7 +269,7 @@ v0.5.7부터 다운로드 헤더가 RFC 5987(`filename` ASCII 폴백 + UTF-8 `fi
 | `gridlock/server/static/` | 스튜디오 셸(`index.html`, `styles.css`), `js/app.js`, `js/i18n.js` (EN/KO/JA/ZH 사전) |
 | `packaging/` | 데스크톱 앱 진입점, PyInstaller 스펙, 아이콘 생성기, 릴리스 제약 파일 |
 | `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `sheet` / `serve` / `app`, `--json`, 종료 코드 0/1/2/3/4/5/6/7/8 |
-| `gridlock/batch.py` | 폴더 배치: 상대 경로 보존, skip/overwrite, 팔레트 락, 파일별 오류 격리 |
+| `gridlock/batch.py` | 폴더 배치: 상대 경로 보존, skip/overwrite, 팔레트 락, 피치 락(`--pitch-lock` / `--pitch`), 파일별 오류 격리와 이유 코드 |
 | `gridlock/server/sheet.py` | 다중 프레임 시트: 프레임 인덱스, 원자적 팔레트 락 잡, 배율 동기화 시트 ZIP |
 | `scripts/eval_real.py` | Gate A3 관측 하네스 (`split=real`, 관측 전용) |
 | `gridlock/filename_safety.py` | 파일명 안전 정제: Windows 예약 장치명·끝 점/공백·경로 성분 제거 |
