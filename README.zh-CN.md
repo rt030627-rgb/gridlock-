@@ -152,6 +152,14 @@ numpy 和 Pillow，ComfyUI 环境已自带。文件夹名保持 `gridlock-`（�
 
 **`per_frame` 调色板的 Sheet ZIP** — 天国、食物、武器、龙四帧在同一张图集中各自保留颜色。
 
+### 部件分割（测试版）— 一张精灵图拆成命名图层
+
+- **部件分割面板**（右侧面板 → `部件分割（测试版）`，默认折叠）— 从 1× 精灵图提议部件、修正边界后导出；原图不会被修改。
+- **部件提议** — 尺度自适应 watershed 提议（目标部件数 / 最大部件 / 最小像素），`重置`重新提议，`撤销`/`重做` 40 步。
+- **用线分割 · 边界画笔 · 新建部件** — 在部件上画线分割（所画线的像素本身即切线，开口端沿部件内最短路径延伸到边界）、把边界像素移到另一部件、新建部件。
+- **合并所选 · 删除所选 · 隐藏 · 重命名** — 勾选部件后合并或删除（被删部件的像素并入共享边界最长的相邻部件，最后一个部件不可删除，可撤销）、眼睛图标隐藏单个部件、点击名称改名。删除的编号不再复用，只有重新提议/重置才从 1 开始。
+- **导出** — `.aseprite`（每个部件一个图层，UTF-8 图层名）与 **部件 ZIP**（每部件 1× Indexed PNG + `palette.gpl` + `parts.json`）。所有编辑都保持分区不变式（每个不透明像素恰好属于一个部件）。
+
 ### 便捷功能
 
 - **工作台 4 种语言（EN / KO / JA / ZH）** — 顶栏语言选择器即时切换（无需刷新）并保存；首次访问依据 `navigator.language` 自动判断。
@@ -207,11 +215,17 @@ numpy 和 Pillow，ComfyUI 环境已自带。文件夹名保持 `gridlock-`（�
 | phase_preview p95 | **29.43 ms**（预算 50 ms） |
 | Stage A 1024px | **942.2 ms**（预算 2000 ms） |
 | 黄金摘要 | **168 cases (0 diff)** |
-| 测试 | **437 passed, 10 skipped**（0 failed; `python3 -m pytest tests -q`） |
+| 测试 | **584 passed**（无 Playwright 时 576 passed · 20 skipped）— `python3 -m pytest tests -q` |
 | 依赖许可证审计 | **0 copyleft** |
 | 打包应用冒烟测试 | `--smoke-test`（静态 → 会话交换 → Stage A → PNG 导出） |
 
 遗留短板（未对评测集调参，如实记录）：bicubic 25.0%、scale_odd 37.5%、bilinear 62.5%。两类噪声（gaussian_noise 87.5%、salt_pepper 100%）在 v0.2.5 的条件式 A0 3×3 中值后有所改善。
+
+**已知限制 (v0.6.5):**
+
+- macOS arm64 包仅由 CI 构建（`macos-15` 运行器，`continue-on-error`），未经手动验证；已验证平台为 Windows x64。
+- ComfyUI 自定义节点为手动 `git clone` 安装，**尚未进入 ComfyUI Registry**。
+- 示例工作流以默认控件值发布并指向 ComfyUI 的示例图片；若是 RGBA 抠图，请设 `mode=snap`、`manual_pitch=3.0`、`bg_model=gradient`、打开清理开关、`alpha_cutoff=200`，并连接 `LoadImage.MASK → GridLockNormalize.mask`。
 
 ## 结构
 
@@ -262,6 +276,7 @@ dist/GridLock/GridLock --smoke-test smoke.json    # 无头检查
 
 ## 路线图与支持
 
+- **v0.6.5 — 部件分割(测试版) · mixel 诊断 · 图集 `lock_grid` · `shared_order` 调色板模式 · 折叠面板** — 从 1× 精灵图提议部件、用线分割（线自身像素即切线，端部走最短路径）、边界画笔、合并 / 删除（像素并入最长边界邻居，可撤销）/ 隐藏 / 重命名、.aseprite + 部件 ZIP 导出；删除的编号不复用。`mixel_warning` 标出两色混合格（仅诊断，golden 0 diff，Pixelize 中关闭），`--lock-grid` 让图集所有帧按第 0 帧网格采样，`shared_order` 锁定第 0 帧调色板槽位并把新颜色追加到末尾，右侧面板为折叠式。测试 437 → 584。包版本 `0.6.5`。
 - **v0.5.9 — MotW 对话框本地化 · 浏览器演示（GitHub Pages + Pyodide）** — Windows 的 `Python.Runtime.dll` Mark-of-the-Web 启动错误对话框现在遵循 OS UI 区域设置（默认英语，仅 `ko` 时为韩语）。零服务器 Web 演示用 Pyodide（固定 314.0.8，Python 3.14 + NumPy + Pillow WASM）在浏览器中运行同一工作台：相同 API 的内存 `WebBridge`（上传、Snap/Pixelize、A0 HITL、橡皮、蒙版、调色板、帧 + Sheet ZIP、调色板锁定、PNG/.gpl/ZIP 导出、4 种语言）、首次加载约 25–40MB 且仅本地处理的提示、Web 模式横幅与细间距提示（链接到桌面 Releases）、无 SharedArrayBuffer 的单 Web Worker `postMessage`、`scripts/build_web.py` 与 GitHub Pages 工作流。核心：为 wasm32 numpy 将 `topology.py` 游程长度转为 `np.intp`（金标准 168 例 0 diff）。测试 301 → 314。
 - **v0.5.8 — 点击结果像素 → 高亮调色板色块** — 当 `保护蒙版`、`背景橡皮` 关闭时，在 Split（右半 After）/After/Grid 视图中**纯点击（位移 ≤ 4px）**结果像素，会在离屏画布上即时采样该 1× 像素（无服务器往返）：`alpha=0` 高亮 `#0`（透明），否则高亮 RGB 一致的调色板索引（没有则取最近色）的 `.picked` 色块，并在调色板下方显示 `已选: #7 · #8A2B1F`。拖动/平移、分割手柄、Before 侧点击均忽略；`Esc`、新上传、切换帧、调色板撤销/重做时清除。i18n 4 种语言 165 键。
 - **v0.5.7 — CJK 文件名 · 背景移除开关 · 背景橡皮 · 封闭孔洞提示** — 下载头统一为 RFC 5987（ASCII `filename` 回退＋ UTF-8 `filename*`），导出名沿用源文件主名，ZIP 明确 UTF-8 标志(0x800)，CLI·批量 stdout 重设为 UTF-8(`errors="replace"`) 以免 Windows cp949 控制台崩溃。`移除背景` 开关(`bg_remove: auto | off`)按帧保存并进入缓存键，off 时整图保持不透明。`背景橡皮`（魔法棒，`POST /frames/{fid}/a0-wand`）从点击的源坐标擦除 ΔE ≤ 0.08 的四连通区域，进入同一撤销栈（一次撤销还原）。A0 HITL 第 4 项提示 `enclosed_bg_holes`（被轮廓封闭的纯色背景孔，前景的 0.2%〜15%）只检测，提供应用·忽略·撤销。i18n 4 种语言 163 键。
@@ -277,6 +292,6 @@ dist/GridLock/GridLock --smoke-test smoke.json    # 无头检查
 - **未采用（v0.3.0 Stretch）：** 二阶导数边界辅助信号 — `bilinear` 从 0.5 升至 0.75，但 `bicubic` 从 0.375 降至 0.25，依“其他类别不得下降”规则被否决（仅用于校准集的实验）。
 - **v0.6.0 — ComfyUI 自定义节点 · Sheet ZIP 图集调色板模式 · 比特一致的提速** — 手动安装的 ComfyUI 节点（`GridLock Normalize`、`GridLock Save Assets`；默认 `alpha_cutoff=200`，示例工作流已连接 `LoadImage.MASK → mask`）、Sheet ZIP `shared` / `per_frame` 图集调色板模式 + `gridlock sheet` CLI、比特一致的 1.9×–4.2× 桌面 / 2.1×–2.6× WASM 提速。包版本 `0.6.0`。
 
-完整里程碑（v0.1.0 → v0.6.0）：[`CHANGELOG.md`](CHANGELOG.md)。
+完整里程碑（v0.1.0 → v0.6.5）：[`CHANGELOG.md`](CHANGELOG.md)。
 
 *觉得不错就点 Star 或 sponsor 支持一下吧。*

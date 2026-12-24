@@ -9,6 +9,43 @@ byte-stable since v0.1.0 and every release keeps the golden corpus at 0 diff.
 
 ---
 
+## [v0.6.5] — 2026-12-24
+
+**Parts Split (Beta) · mixel diagnostic · sheet `lock_grid` · `shared_order` palette mode · accordion Studio panel.**
+
+- **Parts Split (Beta)** — split the 1× sprite into named layers without touching the original:
+  `Propose parts` (scale-adaptive watershed proposal), **Split with line** (the drawn stroke's own
+  cells are the cut; an open end runs out along the shortest path inside the part), **boundary brush**
+  (reassign pixels), **new part**, **rename** (click the name), **merge selected**, **delete selected**
+  (the deleted part's pixels join the neighbour that shares the longest border — undoable; the last
+  remaining part cannot be deleted), **hide/show** one part, **Undo/Redo** (40 steps), **Reset**.
+  Part numbers are never reused after a delete — a fresh proposal / reset starts again at 1.
+  Exports: **.aseprite** (one layer per part, UTF-8 layer names) and **Parts ZIP** (per-part 1×
+  Indexed PNGs + `palette.gpl` + `parts.json`). Every edit keeps the partition invariant
+  (every opaque pixel belongs to exactly one part) and is covered by `check_partition`.
+- **`mixel_warning`** — diagnostic only: flags cells that span two source colours (Snap). The Stage A
+  pixel output is unchanged (golden 168 cases, 0 diff). Suppressed in Pixelize mode (a re-sampled
+  grid mixes colours by design).
+- **`lock_grid`** — sheet export / `gridlock sheet --lock-grid`: every frame is sampled on frame 0's
+  exact pitch + phase, so a multi-frame animation has no 1 px jitter.
+- **`shared_order` atlas palette mode** — a third mode next to `shared` / `per_frame`: frame 0's slot
+  order (1..K0) is locked and new colours are appended at the end.
+- **Studio right panel is an accordion** — sections start collapsed, the open/closed state is
+  remembered; the parts panel scrolls as one panel with its bottom action row pinned, and every
+  label follows the language selector (4 languages).
+- Tests: 437 → **584 passed** locally (576 without Playwright; 20 skipped when Playwright is not
+  installed) · `check_golden.py --check` 168 cases, 0 diff · `check_licenses.py` 0 copyleft ·
+  `build_web.py` 41 files · i18n 4-language key parity.
+- **Known limits, honestly:** the macOS arm64 bundle is built by CI only (`continue-on-error`,
+  not manually verified); the ComfyUI node is still a manual `git clone` install (**not in the
+  ComfyUI Registry**); the example workflow ships with default widget values and points at
+  ComfyUI's sample image — for an RGBA cutout set `mode=snap`, `manual_pitch=3.0`,
+  `bg_model=gradient`, cleanup toggles on, `alpha_cutoff=200`, and wire
+  `LoadImage.MASK → GridLockNormalize.mask`.
+- Version: package version `0.6.5`; tag `v0.6.5` (Latest).
+
+---
+
 ## [v0.6.0] — 2026-12-23
 
 **ComfyUI custom node · Sheet ZIP atlas palette mode · bit-identical speedups.**

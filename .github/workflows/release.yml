@@ -218,31 +218,37 @@ jobs:
             exchange → sample upload / Stage A → PNG export).
 
             - **CI smoke test:** passed
-            - **Real-machine verification (Windows x64):** verified by the owner —
-              dragon test image 3501 ms, 72% transparent; Web demo 3887 ms;
-              ComfyUI node `alpha_cutoff=200` with `LoadImage.MASK → mask` wired, clean output.
-              The macOS arm64 bundle is a best-effort build and not manually verified.
-            - **Verification:** `pytest -q` (437 passed, 10 skipped) ·
-              `check_golden.py --check` (168 cases, 0 diff) · `check_licenses.py` (0 copyleft) ·
-              `check_version.py`
+            - **Real-machine verification (Windows x64):** owner-verified on 0.6.5 —
+              parts panel (propose, line split, boundary brush, merge / delete / hide,
+              part numbering, export) on real images; the macOS arm64 bundle is a
+              best-effort CI build and not manually verified.
+            - **Verification:** `pytest -q` (584 passed locally; 576 passed · 20 skipped
+              without Playwright) · `check_golden.py --check` (168 cases, 0 diff) ·
+              `check_licenses.py` (0 copyleft) · `check_version.py` · `build_web.py` (41 files)
             - **Checksums:** see `SHA256SUMS.txt`
-            - **Speed (v0.6.0):** bit-identical 1.9×–4.2× desktop / 2.1×–2.6× WASM
-            - **Sheet ZIP atlas palette mode:** `shared` (default) / `per_frame` — each frame keeps its own colours
-
-            ![Sheet ZIP with per_frame atlas palette mode](https://raw.githubusercontent.com/rt030627-rgb/gridlock-/${{ github.ref_name }}/docs/assets/07_sheet_per_frame.png)
-            - **Accuracy (v0.5.0):** Gate A1 `clean_nearest` 100% · Gate A2
-              `grid_exact` mean 0.8828 (16 corruption categories, ≥ 80% pass)
-            - **Platforms:** Windows x64 zip is attached. The macOS arm64 zip
-              is built on GitHub's `macos-15` (Apple Silicon) runner as a
-              best-effort job (`continue-on-error`).
+            - **v0.6.5 — Parts Split (Beta):** propose parts from the 1× sprite, split with a
+              drawn line (its own cells are the cut; open ends take the shortest path inside
+              the part), boundary brush, merge / delete selected (pixels join the neighbour
+              sharing the longest border, undoable; the last part cannot be deleted), hide a
+              part, rename, Undo/Redo, Reset; `.aseprite` (one layer per part) and Parts ZIP
+              export. Part numbers are never reused after a delete.
+            - **v0.6.5 — also:** `mixel_warning` diagnostic (mixed-colour cells, golden 0 diff,
+              off in Pixelize) · sheet `lock_grid` (`--lock-grid`, every frame on frame 0's
+              grid) · `shared_order` atlas palette mode · Studio right panel accordion ·
+              4-language labels (EN / KO / JA / ZH).
+            - **Accuracy:** Gate A1 `clean_nearest` 100% · Gate A2 `grid_exact` mean 0.8828
+              (16 corruption categories, ≥ 80% pass)
+            - **Platforms:** Windows x64 zip is attached. The macOS arm64 zip is built on
+              GitHub's `macos-15` (Apple Silicon) runner as a best-effort job
+              (`continue-on-error`).
             - **ComfyUI custom node:** manual install — `git clone` this repo into
-              `ComfyUI/custom_nodes/gridlock-` and restart ComfyUI; see README.
+              `ComfyUI/custom_nodes/gridlock-` and restart ComfyUI; not in the ComfyUI
+              Registry yet. The example workflow ships with default widget values — for an
+              RGBA cutout set `mode=snap`, `manual_pitch=3.0`, `bg_model=gradient`, cleanup
+              toggles on, `alpha_cutoff=200`, and wire `LoadImage.MASK → GridLockNormalize.mask`.
             - **Windows first run (Mark-of-the-Web):** if the download shows
               "Windows protected your PC" → **More info** → **Run anyway**. If
               `Python.Runtime.dll` is still blocked, tick **Unblock** in the ZIP
               properties before extracting, or run
               `Get-ChildItem -Path "<extracted folder>" -Recurse | Unblock-File`
               in PowerShell.
-            - **Export scale:** the Studio export dropdown adds 1× / 4× / 8×
-              (NEAREST); the default 1× Indexed PNG is unchanged.
-

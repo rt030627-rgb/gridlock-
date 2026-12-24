@@ -180,6 +180,14 @@ with the release notes.
 
 **Sheet ZIP with `per_frame` palettes** — four frames (heaven, food, weapons, dragon) each keep their own colours in one sheet.
 
+### Parts Split (Beta) — one sprite → named layers
+
+- **Parts Split panel** (right panel → `Parts Split (Beta)`, collapsed by default) — propose parts from the 1× sprite, fix boundaries, then export; the original sprite is never modified.
+- **Propose parts** — scale-adaptive watershed proposal (target parts / max parts / min px), `Reset` re-proposes, `Undo`/`Redo` keep 40 steps.
+- **Split with line · boundary brush · new part** — draw a line across a part to divide it (the drawn stroke's own cells are the cut; an open end runs out along the shortest path inside the part), paint boundary pixels to move them to another part, or create a new part.
+- **Merge / delete / hide / rename** — check parts to **merge selected** or **delete selected** (the deleted part's pixels join the neighbour sharing the longest border; the last remaining part cannot be deleted; Undo restores it), hide one part with its eye button, click a name to rename. Part numbers are never reused after a delete — only a fresh proposal / reset starts again at 1.
+- **Exports** — `.aseprite` (one layer per part, UTF-8 layer names) and **Parts ZIP** (per-part 1× Indexed PNGs + `palette.gpl` + `parts.json`). Every edit keeps the partition invariant.
+
 ### Convenience
 
 - **Studio in 4 languages (EN / KO / JA / ZH)** — header language selector, applied instantly without reload and saved; auto-detected from `navigator.language` on first visit.
@@ -235,11 +243,17 @@ Since v0.5.7 export headers use RFC 5987 (`filename` ASCII fallback + UTF-8 `fil
 | phase_preview p95 | **29.43 ms** (budget 50 ms) |
 | Stage A 1024 px | **942.2 ms** (budget 2000 ms) |
 | Golden digests | **168 cases (0 diff)** |
-| Tests | **437 passed, 10 skipped** (0 failed; `python3 -m pytest tests -q`) |
+| Tests | **584 passed** locally (576 without Playwright; 20 skipped when Playwright is absent) — `python3 -m pytest tests -q` |
 | Dependency licence audit | **0 copyleft** |
 | Packaged app smoke test | `--smoke-test` (static → exchange → Stage A → PNG export) |
 
 Remaining weak spots (documented, not tuned on the evaluation set): bicubic 25.0%, scale_odd 37.5%, bilinear 62.5%. The two noise categories (gaussian_noise 87.5%, salt_pepper 100%) improved with v0.2.5's conditional A0 3×3 median.
+
+**Known limits (v0.6.5):**
+
+- The macOS arm64 bundle is built by CI only (GitHub's `macos-15` runner, `continue-on-error`) and is not manually verified; Windows x64 is the verified platform.
+- The ComfyUI custom node is a manual `git clone` install — it is **not in the ComfyUI Registry** yet.
+- The example workflow ships with default widget values and points at ComfyUI's sample image; for an RGBA cutout set `mode=snap`, `manual_pitch=3.0`, `bg_model=gradient`, cleanup toggles on, `alpha_cutoff=200`, and wire `LoadImage.MASK → GridLockNormalize.mask`.
 
 ## How It Works
 
@@ -293,6 +307,7 @@ GitHub's `macos-15` (Apple Silicon) runner as a best-effort job.
 
 ## Roadmap & Support
 
+- **v0.6.5 — Parts Split (Beta) · mixel diagnostic · sheet `lock_grid` · `shared_order` palette mode · accordion panel** — propose parts from the 1× sprite, split with a drawn line (its own cells are the cut, ends take the shortest path), boundary brush, merge / delete (pixels join the longest-border neighbour, undoable) / hide / rename, .aseprite + Parts ZIP export; part numbers are never reused after a delete. `mixel_warning` flags mixed-colour cells (diagnostic only, golden 0 diff; off in Pixelize), `--lock-grid` samples every sheet frame on frame 0's grid, `shared_order` locks frame 0's palette slots and appends new colours, the right panel is an accordion. Tests 437 → 584. Package version `0.6.5`.
 - **v0.5.9 — English MotW dialog · browser demo (GitHub Pages + Pyodide)** — the Windows `Python.Runtime.dll` Mark-of-the-Web startup dialog is now locale-aware (English by default with the Unblock steps, Korean only when the OS UI locale is `ko`). A zero-server web demo runs the same Studio in the browser via Pyodide (pinned 314.0.8, Python 3.14 + NumPy + Pillow WASM): in-memory `WebBridge` with the same API (upload, Snap/Pixelize, A0 HITL, wand, mask, palette, frames + Sheet ZIP, palette lock, PNG/.gpl/ZIP exports, 4 languages), an honest first-load overlay (~25–40 MB, local-only), a Web-mode banner + slow-pitch toast linking to the desktop Releases, plain `postMessage` to one Web Worker (no SharedArrayBuffer/COOP-COEP), `scripts/build_web.py` and a GitHub Pages workflow. Core: `topology.py` run lengths cast to `np.intp` for wasm32 numpy (golden 168 cases 0 diff). Tests 301 → 319.
 - **v0.5.8 — click a result dot → highlight its palette swatch** — with Mask and Background eraser off, a pure click (≤ 4 px move) on a result dot in the After side of Split / After / Grid samples that 1× pixel offscreen (no server round-trip) and highlights the matching palette swatch (`.picked`): index 0 for a transparent cell, otherwise the exact RGB or nearest palette entry, with `Selected: #7 · #8A2B1F` shown under the palette. Drags/pans, the split handle and Before-side clicks are ignored; Esc, a new upload, a frame switch and palette undo/redo clear the pick. i18n: 165 keys × 4 languages.
 - **v0.5.7 — CJK filenames · background toggle · background eraser · enclosed-hole hint** — RFC 5987 download headers (ASCII `filename` fallback + UTF-8 `filename*`) on every export, exports named after the source file stem, UTF-8 ZIP flag (0x800), and UTF-8-reconfigured CLI/batch stdout so a Windows cp949 console never crashes on Korean/Japanese/Chinese paths. The `Remove background` toggle (`bg_remove: auto | off`) is stored per frame, part of the cache key, and keeps the image fully opaque when off. The `Background eraser` magic wand (`POST /frames/{fid}/a0-wand`) erases the 4-connected region around the clicked source pixel (ΔE ≤ 0.08) on the same undo stack (one Undo restores it). A fourth A0 HITL hint `enclosed_bg_holes` detects flat background pockets trapped inside the outline (0.2%–15% of foreground) — detection only, with apply / ignore / undo. i18n: 163 keys × 4 languages.
@@ -308,6 +323,6 @@ GitHub's `macos-15` (Apple Silicon) runner as a best-effort job.
 - **Not adopted (v0.3.0 Stretch):** second-derivative boundary signal — improved `bilinear` (0.5→0.75 at w2=0.2) but regressed `bicubic` (0.375→0.25), so it was rejected per the "no category regression" rule (calibration split only).
 - **v0.6.0 — ComfyUI custom node · Sheet ZIP atlas palette mode · bit-identical speedups** — manual-install ComfyUI nodes (`GridLock Normalize`, `GridLock Save Assets`; `alpha_cutoff=200` default, `LoadImage.MASK → mask` wired in the example workflow), Sheet ZIP `shared` / `per_frame` atlas palette mode + `gridlock sheet` CLI, and bit-identical 1.9×–4.2× desktop / 2.1×–2.6× WASM speedups. Package version `0.6.0`.
 
-Full milestone history (v0.1.0 → v0.6.0): [`CHANGELOG.md`](CHANGELOG.md).
+Full milestone history (v0.1.0 → v0.6.5): [`CHANGELOG.md`](CHANGELOG.md).
 
 *Want updates? Star or sponsor the project.*
