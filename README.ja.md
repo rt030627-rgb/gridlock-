@@ -189,6 +189,7 @@ MCP クライアントの設定（例: Claude Desktop の `claude_desktop_config
 - **固定パレットマッチング** — `gridlock snap --palette-file P`（`pixelize`、`sheet`、MCP の `convert`/`sheet` ツールも同様）で `.gpl` / Lospec `.hex` / `.pal` パレットファイルの色だけに変換します。不透明ピクセルはすべてそのファイルの色になり、出力パレットもファイルと同一で、`--json` に `palette_source: "file"` と `palette` が入ります。ファイルが無い・空なら exit 2（`E_PALETTE_FILE`）。
 - **セット全体でピッチを統一** — `gridlock sheet --pitch K[KX,KY]`（指定値）または `--pitch-lock`（最初のフレームのピッチ）で全フレームを同じピッチでサンプリングし、位相はフレームごとに別途探索します。`sheet.json` に `pitch_locked`・`pitch`・`pitch_source` が記録されます。`--lock-grid`（ピッチ＋位相）とは併用できません（exit 2 `E_BAD_SHEET_OPTION`）。
 - **足のベースライン揃え** — `gridlock sheet --align-baseline` で全フレームの最下段の不透明行（足）を1本の接地ラインに揃えます。キャンバス高さを揃え、`sheet.json` に `baseline_aligned`・`baseline`・フレーム別 `baseline_shifts` が記録されます（`--json` にも）。
+- **タイル継ぎ目チェック** — `gridlock seam tile.png ...`（ファイルまたはフォルダ）でタイルを巻き、左/右・上/下の端を比較します。端の組ごとに `compared`・`mismatch`・`mismatch_ratio`・`max_delta_e`・最大64件の `positions` と `seamless` を報告します。継ぎ目が無ければ exit 0、あれば exit 4（`EXIT_GATE`）。`--tol` で OKLab 色距離を許容、`--report` で JSON を保存。
 - **保護マスク** — スタジオで保護したいセルを塗ると、トポロジー整理（clean_topology）がそのセルに手を触れません。
 - **ゲーム用エクスポート** — Indexed PNG（`IHDR` カラータイプ 3 + `tRNS`、mode `P`、index 0 透明）、GIMP/Aseprite `.gpl`、Aseprite JSON、または3つをまとめた `.zip`。スタジオのエクスポートは 1× / 4× / 8× 拡大（NEAREST）に対応します（既定の 1× は Indexed PNG そのまま）。
 
@@ -288,7 +289,7 @@ v0.5.7 からダウンロードヘッダは RFC 5987（`filename` ASCII フォ�
 
 ## CLI の終了コード
 
-すべてのサブコマンド（`snap` / `pixelize` / `bench` / `batch` / `sheet` / `serve` / `app`）が
+すべてのサブコマンド（`snap` / `pixelize` / `bench` / `batch` / `sheet` / `seam` / `serve` / `app`）が
 `--json` を受け付けます：stdout に JSON オブジェクト 1 つ（`ok`、`command`、`exit_code`、`input`、
 `outputs`、`pitch`、`palette_count`、`warnings`、`mixel_warning`、失敗時は `error`）を出します。
 終了コードは失敗の*理由*を表します：
@@ -299,7 +300,7 @@ v0.5.7 からダウンロードヘッダは RFC 5987（`filename` ASCII フォ�
 | `1` | `serve` / `app` 専用：アプリウィンドウまたはローカルサーバーが起動できず（`mcp`：サーバー起動失敗） |
 | `2` | 引数・オプションの誤り（`E_BAD_GRID_OVERRIDE`、`E_INPUT_FORMAT`、`E_INPUT_NOT_DIR`、`E_BAD_SCALE` …） |
 | `3` | グリッドが曖昧（`snap`）／バッチに失敗・曖昧なフレームあり（バッチの `--json` は `outcome` で `ok`・`ambiguous`・`partial_failure`・`failed` を区別） |
-| `4` | ゲート検査用に予約（現在は未使用） |
+| `4` | ゲート検査の失敗 — `seam` がタイルの継ぎ目を検出（`EXIT_GATE`） |
 | `5` | 予期しない内部エラー（`E_INTERNAL`） |
 | `6` | 入力ファイル・フォルダが無い（`E_INPUT_NOT_FOUND`） |
 | `7` | 変換失敗（`E_SNAP_BUDGET`、Stage A エラー） |
@@ -319,7 +320,7 @@ v0.5.7 からダウンロードヘッダは RFC 5987（`filename` ASCII フォ�
 | `gridlock/server/` | FastAPI ローカルスタジオ：アップロード、ライブプレビュー、エクスポート、セキュリティ（許可リスト・`#token` 交換・If-Match・Origin）、ネイティブ保存ブリッジ（`bridge.py`）、パッケージスモークテスト（`smoke.py`） |
 | `gridlock/server/static/` | スタジオシェル（`index.html`, `styles.css`）、`js/app.js`、`js/i18n.js`（EN/KO/JA/ZH 辞書） |
 | `packaging/` | デスクトップアプリのエントリポイント、PyInstaller スペック、アイコン生成器、リリース制約ファイル |
-| `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `sheet` / `serve` / `app` / `mcp`、`--json`、終了コード 0/1/2/3/4/5/6/7/8 |
+| `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `sheet` / `seam` / `serve` / `app` / `mcp`、`--json`、終了コード 0/1/2/3/4/5/6/7/8 |
 | `gridlock/mcp_server.py` | MCP サーバー（任意 extra `.[mcp]`）: ツール 4 つ `convert` / `batch` / `sheet` / `parts`、`--json` と同じ JSON 契約 |
 | `gridlock/mcp_tools.py` | SDK なしでも呼べる MCP ツール本体: CLI `--json` 経路の実行 + `parts` 提案/書き出し（zip · aseprite） |
 | `gridlock/parts_export.py` | Parts ZIP / `.aseprite` の共通ビルダー（スタジオと MCP が同じバイトを生成） |

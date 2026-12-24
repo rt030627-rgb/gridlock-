@@ -208,6 +208,7 @@ with the release notes.
 - **Fixed palette matching** — `gridlock snap --palette-file P` (also `pixelize`, `sheet` and the MCP `convert`/`sheet` tools) locks the result to the colours of a `.gpl` / Lospec `.hex` / `.pal` palette file: every opaque pixel is one of those colours, the output palette is exactly the file's, and `--json` reports `palette_source: "file"` and `palette`. A missing or empty palette file exits 2 (`E_PALETTE_FILE`).
 - **One pitch for the whole set** — `gridlock sheet --pitch K[KX,KY]` (explicit) or `--pitch-lock` (the first frame's pitch) samples every frame on that pitch while still scanning each frame's phase; `sheet.json` records `pitch_locked`, `pitch` and `pitch_source`. `--lock-grid` (pitch + phase) cannot be combined with these (exit 2 `E_BAD_SHEET_OPTION`).
 - **Feet baseline alignment** — `gridlock sheet --align-baseline` shifts every frame so its lowest opaque row (feet) stands on one ground line; the canvas is padded to a common height, and `sheet.json` records `baseline_aligned`, `baseline` and per-frame `baseline_shifts` (also in `--json`).
+- **Tile seam check** — `gridlock seam tile.png ...` (files or folders) wraps each tile and compares its left/right and top/bottom edges: per edge pair it reports `compared`, `mismatch`, `mismatch_ratio`, `max_delta_e` and up to 64 `positions`, plus `seamless`. Exit 0 when every tile wraps cleanly, exit 4 (`EXIT_GATE`) when a seam is found; `--tol` allows a small OKLab colour distance, `--report` writes the JSON.
 - **Protection mask** — paint protected cells in the studio so the topology cleanup leaves them untouched.
 - **Game-ready exports** — Indexed PNG (`IHDR` colour type 3 + `tRNS`, mode `P`, index 0 transparent), GIMP/Aseprite `.gpl`, Aseprite JSON, or a `.zip` bundle of all three. Studio export offers 1× / 4× / 8× nearest upscaling (the default 1× is the exact Indexed PNG).
 
@@ -307,7 +308,7 @@ Remaining weak spots (documented, not tuned on the evaluation set): bicubic 25.0
 
 ## CLI exit codes
 
-Every subcommand (`snap` / `pixelize` / `bench` / `batch` / `sheet` / `serve` / `app`) accepts
+Every subcommand (`snap` / `pixelize` / `bench` / `batch` / `sheet` / `seam` / `serve` / `app`) accepts
 `--json`: one JSON object on stdout with `ok`, `command`, `exit_code`, `input`, `outputs`,
 `pitch`, `palette_count`, `warnings` and `mixel_warning` (plus `error` on failure). The exit
 code says *why* a run failed:
@@ -318,7 +319,7 @@ code says *why* a run failed:
 | `1` | `serve` / `app` only: the app window or local server failed to start (`mcp`: the server failed to start) |
 | `2` | bad arguments/options (`E_BAD_GRID_OVERRIDE`, `E_INPUT_FORMAT`, `E_INPUT_NOT_DIR`, `E_BAD_SCALE`, …) |
 | `3` | grid is ambiguous (`snap`) / batch had failed or ambiguous frames (batch `--json` separates the cases with `outcome`: `ok`, `ambiguous`, `partial_failure`, `failed`) |
-| `4` | reserved for a gate check (not emitted today) |
+| `4` | a gate check failed — `seam` found a tile seam (`EXIT_GATE`) |
 | `5` | unexpected internal error (`E_INTERNAL`) |
 | `6` | input file or folder not found (`E_INPUT_NOT_FOUND`) |
 | `7` | conversion failed (`E_SNAP_BUDGET`, Stage A error) |
@@ -338,7 +339,7 @@ code says *why* a run failed:
 | `gridlock/server/` | FastAPI local studio: upload, live preview, exports, security (allow-list · `#token` exchange · If-Match · Origin), native save bridge (`bridge.py`), packaged smoke test (`smoke.py`) |
 | `gridlock/server/static/` | Studio shell (`index.html`, `styles.css`), `js/app.js`, `js/i18n.js` (EN/KO/JA/ZH dictionaries) |
 | `packaging/` | Desktop app entry point, PyInstaller spec, icon generator, release constraints |
-| `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `sheet` / `serve` / `app` / `mcp`, `--json`, exit codes 0/1/2/3/4/5/6/7/8 |
+| `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `sheet` / `seam` / `serve` / `app` / `mcp`, `--json`, exit codes 0/1/2/3/4/5/6/7/8 |
 | `gridlock/mcp_server.py` | MCP server (optional extra `.[mcp]`): 4 tools `convert` / `batch` / `sheet` / `parts`, same JSON contract as `--json` |
 | `gridlock/mcp_tools.py` | MCP tool bodies without the SDK: run the CLI `--json` path, plus `parts` propose/export (zip · aseprite) |
 | `gridlock/parts_export.py` | Shared Parts ZIP / `.aseprite` builders (Studio and MCP produce identical bytes) |

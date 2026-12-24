@@ -493,3 +493,7 @@ calibration 272·270 변동 0(구제 0, 역행 0). 골든 5/168 변동(모두 �
 - 각 프레임의 가장 아래 불투명 행 + 1(발 위치)을 구해 세트 최대값을 `baseline`으로 잡고, 프레임을 아래로 `baseline - ground`만큼 이동. 캔버스 높이는 이동 후 프레임을 담도록 통일.
 - `sheet.json` meta: `baseline_aligned`, `baseline`(scale 반영), `baseline_shifts`(프레임별, scale 반영). `--json`에도 `baseline_aligned`, `baseline`, `baseline_shifts`, frames_detail의 `baseline_shift`·`height`.
 - 기본은 꺼짐 — 기존 시트 바이트 불변.
+
+### 4. 타일 이음새 검사 (`gridlock seam`)
+- `gridlock/seam.py`: 타일을 감아(left↔right, top↔bottom) 가장자리 쌍마다 `compared`, `mismatch`, `mismatch_ratio`, `max_delta_e`, `positions`(최대 64)를 계산, `seamless` 판정. 투명↔투명 쌍은 ΔE 0. `--tol`로 OKLab 색 거리 허용(기본 0 = RGBA 정확 일치).
+- CLI `gridlock seam <files|folder> [--tol] [--recursive] [--report] [--json]`: 검사·보고만(수정 없음). 이음새 없으면 exit 0, 있으면 exit 4 `EXIT_GATE`(이전 "예약" 코드가 실제로 쓰임). `--json`에 `total`·`seamless_count`·`seam_count`·`seamless`·`tiles`, `warnings`에 `tile_seam`.

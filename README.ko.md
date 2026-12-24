@@ -188,6 +188,7 @@ MCP 클라이언트 설정(예: Claude Desktop `claude_desktop_config.json`)에 
 - **고정 팔레트 매칭** — `gridlock snap --palette-file P`(`pixelize`, `sheet`, MCP `convert`/`sheet` 도구도 동일)로 `.gpl` / Lospec `.hex` / `.pal` 팔레트 파일의 색으로만 변환합니다. 불투명 픽셀은 모두 그 파일의 색이고 출력 팔레트도 파일과 같으며, `--json`에 `palette_source: "file"`과 `palette`가 실립니다. 파일이 없거나 비어 있으면 exit 2(`E_PALETTE_FILE`).
 - **세트 전체 pitch 통일** — `gridlock sheet --pitch K[KX,KY]`(직접 지정) 또는 `--pitch-lock`(첫 프레임의 pitch)으로 모든 프레임을 같은 pitch로 샘플링하고 위상은 프레임마다 따로 탐색합니다. `sheet.json`에 `pitch_locked`·`pitch`·`pitch_source`가 기록됩니다. `--lock-grid`(pitch+phase)와는 함께 쓸 수 없습니다(exit 2 `E_BAD_SHEET_OPTION`).
 - **발 기준선 정렬** — `gridlock sheet --align-baseline`로 모든 프레임의 가장 아래 불투명 줄(발)을 하나의 지면 선에 맞춥니다. 캔버스 높이를 맞추고 `sheet.json`에 `baseline_aligned`·`baseline`·프레임별 `baseline_shifts`가 기록됩니다(`--json`에도).
+- **타일 이음새 검사** — `gridlock seam tile.png ...`(파일 또는 폴더)로 타일을 감아 좌/우, 위/아래 가장자리를 비교합니다. 가장자리 쌍마다 `compared`·`mismatch`·`mismatch_ratio`·`max_delta_e`·최대 64개 `positions`와 `seamless`를 보고합니다. 이음새가 없으면 exit 0, 있으면 exit 4(`EXIT_GATE`), `--tol`로 OKLab 색 거리 허용, `--report`로 JSON 저장.
 - **보호 마스크** — 스튜디오에서 보호할 셀을 칠하면 위상 정리(clean_topology)가 그 셀을 건드리지 않습니다.
 - **게임용 내보내기** — Indexed PNG(`IHDR` 컬러 타입 3 + `tRNS`, mode `P`, index 0 투명), GIMP/Aseprite `.gpl`, Aseprite JSON, 또는 셋을 묶은 `.zip`. 스튜디오 내보내기는 1× / 4× / 8× 확대(NEAREST)를 지원합니다(기본 1×는 Indexed PNG 그대로).
 
@@ -287,7 +288,7 @@ v0.5.7부터 다운로드 헤더가 RFC 5987(`filename` ASCII 폴백 + UTF-8 `fi
 
 ## CLI 종료 코드
 
-모든 하위 명령(`snap` / `pixelize` / `bench` / `batch` / `sheet` / `serve` / `app`)이 `--json`을
+모든 하위 명령(`snap` / `pixelize` / `bench` / `batch` / `sheet` / `seam` / `serve` / `app`)이 `--json`을
 받습니다: stdout에 JSON 객체 하나(`ok`, `command`, `exit_code`, `input`, `outputs`, `pitch`,
 `palette_count`, `warnings`, `mixel_warning`, 실패 시 `error`)를 내보냅니다. 종료 코드는
 실패한 *이유*를 말합니다:
@@ -298,7 +299,7 @@ v0.5.7부터 다운로드 헤더가 RFC 5987(`filename` ASCII 폴백 + UTF-8 `fi
 | `1` | `serve` / `app` 전용: 앱 창 또는 로컬 서버가 뜨지 못함 (`mcp`: 서버 시작 실패) |
 | `2` | 인자·옵션 오류 (`E_BAD_GRID_OVERRIDE`, `E_INPUT_FORMAT`, `E_INPUT_NOT_DIR`, `E_BAD_SCALE` …) |
 | `3` | 격자가 불확실함(`snap`) / 배치에 실패·불확실 프레임 있음 (배치 `--json`은 `outcome`으로 `ok`·`ambiguous`·`partial_failure`·`failed`를 구분) |
-| `4` | 게이트 검사용 예약 (현재 발행 안 함) |
+| `4` | 게이트 검사 실패 — `seam`이 타일 이음새를 찾음 (`EXIT_GATE`) |
 | `5` | 예상치 못한 내부 오류 (`E_INTERNAL`) |
 | `6` | 입력 파일·폴더가 없음 (`E_INPUT_NOT_FOUND`) |
 | `7` | 변환 실패 (`E_SNAP_BUDGET`, Stage A 오류) |
@@ -318,7 +319,7 @@ v0.5.7부터 다운로드 헤더가 RFC 5987(`filename` ASCII 폴백 + UTF-8 `fi
 | `gridlock/server/` | FastAPI 로컬 스튜디오: 업로드, 라이브 프리뷰, 내보내기, 보안(허용목록·`#token` 교환·If-Match·Origin), 네이티브 저장 브리지(`bridge.py`), 패키지 스모크 테스트(`smoke.py`) |
 | `gridlock/server/static/` | 스튜디오 셸(`index.html`, `styles.css`), `js/app.js`, `js/i18n.js` (EN/KO/JA/ZH 사전) |
 | `packaging/` | 데스크톱 앱 진입점, PyInstaller 스펙, 아이콘 생성기, 릴리스 제약 파일 |
-| `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `sheet` / `serve` / `app` / `mcp`, `--json`, 종료 코드 0/1/2/3/4/5/6/7/8 |
+| `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `sheet` / `seam` / `serve` / `app` / `mcp`, `--json`, 종료 코드 0/1/2/3/4/5/6/7/8 |
 | `gridlock/mcp_server.py` | MCP 서버(선택 extra `.[mcp]`): 도구 4개 `convert` / `batch` / `sheet` / `parts`, `--json`과 같은 JSON 계약 |
 | `gridlock/mcp_tools.py` | SDK 없이도 부를 수 있는 MCP 도구 본체: CLI `--json` 경로 실행 + `parts` 제안/내보내기(zip · aseprite) |
 | `gridlock/parts_export.py` | Parts ZIP / `.aseprite` 공용 빌더(스튜디오와 MCP가 같은 바이트를 만듦) |
