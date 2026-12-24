@@ -187,6 +187,7 @@ MCP 클라이언트 설정(예: Claude Desktop `claude_desktop_config.json`)에 
 - **격자 직접 입력** — `gridlock snap --pitch K|KX,KY` 또는 `--grid WxH`(스튜디오의 W×H / pitch 입력 폼 포함)로 후보 탐색을 건너뛰고 위상 탐색만 실행합니다. 격자가 불확실하면 `ambiguous` 배너가 뜹니다. 스튜디오 `자동 복귀`는 자동 격자로 돌아가며 입력칸을 맞춥니다.
 - **고정 팔레트 매칭** — `gridlock snap --palette-file P`(`pixelize`, `sheet`, MCP `convert`/`sheet` 도구도 동일)로 `.gpl` / Lospec `.hex` / `.pal` 팔레트 파일의 색으로만 변환합니다. 불투명 픽셀은 모두 그 파일의 색이고 출력 팔레트도 파일과 같으며, `--json`에 `palette_source: "file"`과 `palette`가 실립니다. 파일이 없거나 비어 있으면 exit 2(`E_PALETTE_FILE`).
 - **세트 전체 pitch 통일** — `gridlock sheet --pitch K[KX,KY]`(직접 지정) 또는 `--pitch-lock`(첫 프레임의 pitch)으로 모든 프레임을 같은 pitch로 샘플링하고 위상은 프레임마다 따로 탐색합니다. `sheet.json`에 `pitch_locked`·`pitch`·`pitch_source`가 기록됩니다. `--lock-grid`(pitch+phase)와는 함께 쓸 수 없습니다(exit 2 `E_BAD_SHEET_OPTION`).
+- **발 기준선 정렬** — `gridlock sheet --align-baseline`로 모든 프레임의 가장 아래 불투명 줄(발)을 하나의 지면 선에 맞춥니다. 캔버스 높이를 맞추고 `sheet.json`에 `baseline_aligned`·`baseline`·프레임별 `baseline_shifts`가 기록됩니다(`--json`에도).
 - **보호 마스크** — 스튜디오에서 보호할 셀을 칠하면 위상 정리(clean_topology)가 그 셀을 건드리지 않습니다.
 - **게임용 내보내기** — Indexed PNG(`IHDR` 컬러 타입 3 + `tRNS`, mode `P`, index 0 투명), GIMP/Aseprite `.gpl`, Aseprite JSON, 또는 셋을 묶은 `.zip`. 스튜디오 내보내기는 1× / 4× / 8× 확대(NEAREST)를 지원합니다(기본 1×는 Indexed PNG 그대로).
 

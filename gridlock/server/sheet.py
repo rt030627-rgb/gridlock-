@@ -820,6 +820,48 @@ def _pad_frames_uniform(frames: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def _add_baseline_meta(meta: dict[str, Any], baseline: int | None,
+                       shifts: list[int] | None, scale: int) -> None:
+    """v2.5: feet baseline meta (absent when not aligned)."""
+    if baseline is None:
+        return
+    meta["baseline_aligned"] = True
+    meta["baseline"] = int(baseline) * int(scale)
+    if shifts is not None:
+        meta["baseline_shifts"] = [int(s) * int(scale) for s in shifts]
+
+
+def align_frames_baseline(frames: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[int], int]:
+    """v2.5: put every frame's feet (lowest opaque row) on one ground line.
+
+    Returns ``(frames, shifts, baseline)``.  Each frame is padded to the same
+    canvas height and shifted down so its lowest opaque cell ends on the set's
+    lowest ground line (``baseline`` = the bottom row index + 1 of the tallest
+    foot).  Frames that already stand on the line get shift 0.
+    """
+    grounds: list[int] = []
+    for f in frames:
+        a = f["idx"]
+        ys = np.nonzero(a.any(axis=1))[0]
+        grounds.append(int(ys.max() + 1) if ys.size else 0)
+    baseline = max(grounds) if grounds else 0
+    shifts = [((baseline - g) if g > 0 else 0) for g in grounds]
+    # canvas tall enough for the shifted frame (its bottom may extend past the line
+    # when a frame is taller than its ground line)
+    canvas_rows = max([baseline] + [s + int(f["idx"].shape[0])
+                                    for f, s in zip(frames, shifts)])
+    out: list[dict[str, Any]] = []
+    for f, shift in zip(frames, shifts):
+        a = f["idx"]
+        h, w = a.shape
+        pad = np.zeros((canvas_rows, w), dtype=np.uint8)
+        pad[shift:shift + h, :] = a
+        nf = dict(f)
+        nf["idx"] = pad
+        out.append(nf)
+    return out, [int(s) for s in shifts], int(baseline)
+
+
 def _add_set_pitch_meta(meta: dict[str, Any], pitch_locked: bool,
                         locked_set_pitch: tuple[float, float] | None,
                         pitch_source: str | None) -> None:
@@ -843,7 +885,9 @@ def build_sheet_zip_bytes(frames: list[dict[str, Any]], *, scale: int = 1,
                           locked_phase: tuple[float, float] | None = None,
                           pitch_locked: bool = False,
                           locked_set_pitch: tuple[float, float] | None = None,
-                          pitch_source: str | None = None) -> bytes:
+                          pitch_source: str | None = None,
+                          baseline: int | None = None,
+                          baseline_shifts: list[int] | None = None) -> bytes:
     """Build the Sheet ZIP bytes from per-frame index grids + palettes.
 
     ``frames`` = [{"filename": str, "idx": uint8 (rows, cols), "palette_hex": [...]}]
@@ -899,6 +943,7 @@ def build_sheet_zip_bytes(frames: list[dict[str, Any]], *, scale: int = 1,
         js["meta"]["sheet_color_mode"] = "P"
         js["meta"]["unique_colors"] = int(used_nz.size)
         _add_set_pitch_meta(js["meta"], pitch_locked, locked_set_pitch, pitch_source)
+        _add_baseline_meta(js["meta"], baseline, baseline_shifts, scale)
         if lock_grid:
             js["meta"]["grid_locked"] = True
             if locked_pitch is not None:
@@ -996,6 +1041,7 @@ def build_sheet_zip_bytes(frames: list[dict[str, Any]], *, scale: int = 1,
         meta["unique_colors"] = len(union)
         meta["frame0_slots"] = len(base)
         _add_set_pitch_meta(meta, pitch_locked, locked_set_pitch, pitch_source)
+        _add_baseline_meta(meta, baseline, baseline_shifts, scale)
         members: list[tuple[str, bytes]] = [("sheet.png", png)]
         palette_paths: list[str] = []
         for i, f in enumerate(frames):
@@ -1098,6 +1144,7 @@ def build_sheet_zip_bytes(frames: list[dict[str, Any]], *, scale: int = 1,
     meta["sheet_color_mode"] = color_mode
     meta["unique_colors"] = len(union)
     _add_set_pitch_meta(meta, pitch_locked, locked_set_pitch, pitch_source)
+    _add_baseline_meta(meta, baseline, baseline_shifts, scale)
     if lock_grid:
         meta["grid_locked"] = True
         if locked_pitch is not None:

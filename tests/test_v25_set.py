@@ -198,3 +198,58 @@ def test_sheet_pitch_and_lock_grid_conflict(tmp_path, capsys):
     rc, j = _run_json(["sheet", str(src), "-o", str(tmp_path / "s.zip"),
                        "--lock-grid", "--pitch", "4", "--json"], capsys)
     assert rc == 2 and j["error"]["code"] == "E_BAD_SHEET_OPTION"
+
+
+# --- 3) frame baseline alignment --------------------------------------------
+
+def test_sheet_align_baseline_puts_feet_on_one_line(tmp_path, capsys):
+    src = tmp_path / "src"
+    _sprite(src / "a.png")                      # 6 rows tall
+    _sprite(src / "b.png", seed=1, rows=4)  # shorter sprite, feet higher
+    out = tmp_path / "s.zip"
+    rc, j = _run_json(["sheet", str(src), "-o", str(out), "--align-baseline",
+                       "--json"], capsys)
+    assert rc == 0 and j["baseline_aligned"] is True
+    assert len(j["baseline_shifts"]) == 2
+    assert j["baseline_shifts"][0] == 0
+    assert j["baseline_shifts"][1] > 0
+    meta, zf = _sheet_pitches(out)
+    assert meta["baseline_aligned"] is True
+    assert meta["baseline_shifts"] == j["baseline_shifts"]
+    # in the sheet, every frame's lowest opaque row sits on the same ground line
+    js = json.loads(zf.read("sheet.json"))
+    img = Image.open(zf.open("sheet.png")).convert("RGBA")
+    arr = np.asarray(img)
+    local = []
+    for fr in js["frames"]:
+        f = fr["frame"]
+        sub = arr[f["y"]:f["y"] + f["h"], f["x"]:f["x"] + f["w"], 3]
+        ys = np.nonzero(sub.any(axis=1))[0]
+        local.append(int(ys.max() + 1))   # feet row inside the frame
+    assert len(set(local)) == 1, local
+    assert local[0] == meta["baseline"]
+
+
+def test_sheet_align_baseline_absent_by_default(tmp_path, capsys):
+    src = tmp_path / "src"
+    _sprite(src / "a.png")
+    out = tmp_path / "s.zip"
+    rc, j = _run_json(["sheet", str(src), "-o", str(out), "--json"], capsys)
+    assert rc == 0 and "baseline_aligned" not in j
+    meta, _ = _sheet_pitches(out)
+    assert "baseline_aligned" not in meta
+
+
+def test_align_frames_baseline_shifts_only_short_frames():
+    from gridlock.server.sheet import align_frames_baseline
+
+    tall = np.zeros((10, 4), dtype=np.uint8); tall[2:10] = 1
+    short = np.zeros((6, 4), dtype=np.uint8); short[0:4] = 1
+    fr = [{"filename": "a", "idx": tall, "palette_hex": ["#FFFFFF"]},
+          {"filename": "b", "idx": short, "palette_hex": ["#FFFFFF"]}]
+    out, shifts, base = align_frames_baseline(fr)
+    assert base == 10 and shifts == [0, 6]
+    assert out[0]["idx"].shape[0] == out[1]["idx"].shape[0]
+    for f in out:
+        ys = np.nonzero(f["idx"].any(axis=1))[0]
+        assert int(ys.max() + 1) == 10
