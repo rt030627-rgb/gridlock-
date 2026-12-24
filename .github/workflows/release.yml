@@ -22,12 +22,34 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[web,app]" pytest httpx
-      - name: Version single source (pyproject == __init__ == tag)
-        run: python scripts/check_version.py --require-tag
+      - name: Version single source (pyproject == __init__)
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            python scripts/check_version.py --require-tag
+          else
+            python scripts/check_version.py
+          fi
+      - name: Read package version
+        id: ver
+        run: |
+          VER=$(python - <<'PY'
+          import re, pathlib
+          text = pathlib.Path("pyproject.toml").read_text(encoding="utf-8")
+          print(re.search(r'(?m)^version\s*=\s*"([^"]+)"', text).group(1))
+          PY
+          )
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
+          echo "package version: $VER"
       - name: Run tests
         run: python -m pytest -q
       - name: Licence audit (0 copyleft)
         run: python scripts/check_licenses.py
+      - name: Write build version for build jobs
+        run: echo "${{ steps.ver.outputs.ver }}" > build-version.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-version
+          path: build-version.txt
 
   build-windows:
     needs: verify
@@ -38,6 +60,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-version
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -95,15 +120,13 @@ jobs:
       - name: Package (macOS, ditto keeps signature + exec bits)
         if: runner.os == 'macOS'
         run: |
-          VER="${GITHUB_REF_NAME#v}"
-          [ -z "$VER" ] && VER="0.4.5"
+          VER=$(cat build-version.txt)
           ditto -c -k --keepParent dist/GridLock.app "GridLock-v${VER}-macos-arm64.zip"
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $ver = $env:GITHUB_REF_NAME -replace '^v',''
-          if (-not $ver) { $ver = '0.4.5' }
+          $ver = (Get-Content build-version.txt).Trim()
           Compress-Archive -Path dist/GridLock -DestinationPath "GridLock-v$ver-windows-x64.zip"
       - uses: actions/upload-artifact@v4
         with:
@@ -122,6 +145,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-version
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -172,8 +198,7 @@ jobs:
         run: codesign --verify --deep --strict dist/GridLock.app
       - name: Package (macOS, ditto keeps signature + exec bits)
         run: |
-          VER="${GITHUB_REF_NAME#v}"
-          [ -z "$VER" ] && VER="0.4.5"
+          VER=$(cat build-version.txt)
           ditto -c -k --keepParent dist/GridLock.app "GridLock-v${VER}-macos-arm64.zip"
       - uses: actions/upload-artifact@v4
         with:
@@ -192,6 +217,7 @@ jobs:
           exit 1
       - uses: actions/download-artifact@v4
         with:
+          pattern: GridLock-*
           merge-multiple: true
           path: dist-zips
       - name: SHA256SUMS
@@ -218,34 +244,44 @@ jobs:
             exchange → sample upload / Stage A → PNG export).
 
             - **CI smoke test:** passed
-            - **Real-machine verification (Windows x64):** owner-verified on 0.6.5 —
-              parts panel (propose, line split, boundary brush, merge / delete / hide,
-              part numbering, export) on real images; the macOS arm64 bundle is a
-              best-effort CI build and not manually verified.
-            - **Verification:** `pytest -q` (584 passed locally; 576 passed · 20 skipped
-              without Playwright) · `check_golden.py --check` (168 cases, 0 diff) ·
-              `check_licenses.py` (0 copyleft) · `check_version.py` · `build_web.py` (41 files)
+            - **Real-machine verification:** owner-verified on 0.7.0 — MCP server install/use
+              (`pip install -e ".[mcp]"`, `gridlock mcp`) and the desktop app; the macOS arm64
+              bundle is a best-effort CI build and not manually verified.
+            - **Verification:** `pytest -q` (632 passed · 1 skipped locally, with Playwright and
+              the optional MCP extra) · `check_golden.py --check` (168 cases, 0 diff) ·
+              `check_licenses.py` (0 copyleft) · `check_version.py` · `build_web.py` (44 files)
             - **Checksums:** see `SHA256SUMS.txt`
-            - **v0.6.5 — Parts Split (Beta):** propose parts from the 1× sprite, split with a
-              drawn line (its own cells are the cut; open ends take the shortest path inside
-              the part), boundary brush, merge / delete selected (pixels join the neighbour
-              sharing the longest border, undoable; the last part cannot be deleted), hide a
-              part, rename, Undo/Redo, Reset; `.aseprite` (one layer per part) and Parts ZIP
-              export. Part numbers are never reused after a delete.
-            - **v0.6.5 — also:** `mixel_warning` diagnostic (mixed-colour cells, golden 0 diff,
-              off in Pixelize) · sheet `lock_grid` (`--lock-grid`, every frame on frame 0's
-              grid) · `shared_order` atlas palette mode · Studio right panel accordion ·
-              4-language labels (EN / KO / JA / ZH).
+            - **v0.7.0 — CLI automation (JSON + exit codes):** every CLI command accepts `--json`
+              (`ok`, `command`, `exit_code`, `input`, `outputs`, `pitch`, `palette_count`,
+              `warnings`, `mixel_warning`, `error{code,message}`) and exits with a reason-specific
+              code (0 ok, 2 bad input, 3 ambiguous grid / partial batch, 6 not found, 7 conversion
+              failed, 8 output write failed).
+            - **v0.7.0 — folder batch:** `gridlock batch <folder> -o <out>` (`--recursive`
+              includes sub-folders, relative paths preserved); one failing file does not stop the
+              run — its entry records `error_code` / `error_message`; `--json` adds `outcome`
+              (`ok` / `ambiguous` / `partial_failure` / `failed`), `summary` and `files`;
+              `--pitch-lock` locks the first good frame's pitch for the whole folder and `--pitch`
+              sets it explicitly (next to `--palette-lock`).
+            - **v0.7.0 — MCP server (optional extra):** `pip install -e ".[mcp]"` then
+              `gridlock mcp` (stdio) exposes four tools — `convert`, `batch`, `sheet`, `parts` —
+              returning the same `--json` contract. Core dependencies stay numpy + Pillow.
+              GridLock is not on PyPI (the PyPI `gridlock` is another package).
+            - **v0.7.0 — stabilisation:** `mixel_warning` exceptions are recorded as
+              `mixel_warning_failed` instead of being swallowed, tautology tests fixed, legacy code
+              cleanup, README palette-count caption corrected (16 colours + transparent = 17).
+            - **Also in 0.6.5 (first tagged here):** Parts Split (Beta), `mixel_warning`,
+              sheet `lock_grid`, `shared_order` atlas palette mode, accordion Studio panel.
             - **Accuracy:** Gate A1 `clean_nearest` 100% · Gate A2 `grid_exact` mean 0.8828
               (16 corruption categories, ≥ 80% pass)
             - **Platforms:** Windows x64 zip is attached. The macOS arm64 zip is built on
               GitHub's `macos-15` (Apple Silicon) runner as a best-effort job
               (`continue-on-error`).
-            - **ComfyUI custom node:** manual install — `git clone` this repo into
-              `ComfyUI/custom_nodes/gridlock-` and restart ComfyUI; not in the ComfyUI
-              Registry yet. The example workflow ships with default widget values — for an
-              RGBA cutout set `mode=snap`, `manual_pitch=3.0`, `bg_model=gradient`, cleanup
-              toggles on, `alpha_cutoff=200`, and wire `LoadImage.MASK → GridLockNormalize.mask`.
+            - **ComfyUI custom node:** submitted to the ComfyUI Registry and still under review
+              (0.6.5 Pending) — install manually with `git clone` this repo into
+              `ComfyUI/custom_nodes/gridlock-` and restart ComfyUI. The example workflow ships
+              with default widget values — for an RGBA cutout set `mode=snap`,
+              `manual_pitch=3.0`, `bg_model=gradient`, cleanup toggles on, `alpha_cutoff=200`,
+              and wire `LoadImage.MASK → GridLockNormalize.mask`.
             - **Windows first run (Mark-of-the-Web):** if the download shows
               "Windows protected your PC" → **More info** → **Run anyway**. If
               `Python.Runtime.dll` is still blocked, tick **Unblock** in the ZIP

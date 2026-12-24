@@ -259,16 +259,16 @@ exit_code: 3`（批量附带 `outcome: "partial_failure"`），而不是传输�
 | phase_preview p95 | **29.43 ms**（预算 50 ms） |
 | Stage A 1024px | **942.2 ms**（预算 2000 ms） |
 | 黄金摘要 | **168 cases (0 diff)** |
-| 测试 | **584 passed**（无 Playwright 时 576 passed · 20 skipped）— `python3 -m pytest tests -q` |
+| 测试 | 本地 **632 passed · 1 skipped**（含 Playwright 与可选 MCP extra；缺失的一方跳过）— `python3 -m pytest tests -q` |
 | 依赖许可证审计 | **0 copyleft** |
 | 打包应用冒烟测试 | `--smoke-test`（静态 → 会话交换 → Stage A → PNG 导出） |
 
 遗留短板（未对评测集调参，如实记录）：bicubic 25.0%、scale_odd 37.5%、bilinear 62.5%。两类噪声（gaussian_noise 87.5%、salt_pepper 100%）在 v0.2.5 的条件式 A0 3×3 中值后有所改善。
 
-**已知限制 (v0.6.5):**
+**已知限制 (v0.7.0):**
 
 - macOS arm64 包仅由 CI 构建（`macos-15` 运行器，`continue-on-error`），未经手动验证；已验证平台为 Windows x64。
-- ComfyUI 自定义节点为手动 `git clone` 安装，**尚未进入 ComfyUI Registry**。
+- ComfyUI 自定义节点为手动 `git clone` 安装，已提交 ComfyUI Registry **审核中**（0.6.5 版本 Pending）—— 目前还不能通过 ComfyUI Manager 安装。
 - 示例工作流以默认控件值发布并指向 ComfyUI 的示例图片；若是 RGBA 抠图，请设 `mode=snap`、`manual_pitch=3.0`、`bg_model=gradient`、打开清理开关、`alpha_cutoff=200`，并连接 `LoadImage.MASK → GridLockNormalize.mask`。
 
 ## CLI 退出码
@@ -341,6 +341,7 @@ dist/GridLock/GridLock --smoke-test smoke.json    # 无头检查
 
 ## 路线图与支持
 
+- **v0.7.0 — CLI 自动化（JSON + 退出码）· 文件夹批量 · MCP 服务器** — 所有 CLI 命令都支持 `--json`（一个对象：`ok`、`command`、`exit_code`、`input`、`outputs`、`pitch`、`palette_count`、`warnings`、`mixel_warning`、`error{code,message}`），并以原因区分的退出码结束（0 成功、2 输入错误、3 网格不确定·批量部分失败、6 文件不存在、7 转换失败、8 输出写入失败）。`gridlock batch` 转换整个文件夹（可选 `--recursive`），单个文件失败时继续并记录每个失败的 `error_code` / `error_message`，新增锁定整个文件夹间距的 `--pitch-lock` / `--pitch`（与 `--palette-lock` 并列），以及 `--json` 的 `outcome`（`ok` / `ambiguous` / `partial_failure` / `failed`）·`summary`·`files`。可选安装的 **MCP 服务器**（`gridlock mcp`，extra `.[mcp]`）以相同的 JSON 契约提供 4 个工具 — `convert`、`batch`、`sheet`、`parts`。旧代码清理、`mixel_warning_failed` 不再静默吞掉而是记录、修正 tautology 测试。测试 584 → 632。包版本 `0.7.0`。
 - **v0.6.5 — 部件分割(测试版) · mixel 诊断 · 图集 `lock_grid` · `shared_order` 调色板模式 · 折叠面板** — 从 1× 精灵图提议部件、用线分割（线自身像素即切线，端部走最短路径）、边界画笔、合并 / 删除（像素并入最长边界邻居，可撤销）/ 隐藏 / 重命名、.aseprite + 部件 ZIP 导出；删除的编号不复用。`mixel_warning` 标出两色混合格（仅诊断，golden 0 diff，Pixelize 中关闭），`--lock-grid` 让图集所有帧按第 0 帧网格采样，`shared_order` 锁定第 0 帧调色板槽位并把新颜色追加到末尾，右侧面板为折叠式。测试 437 → 584。包版本 `0.6.5`。
 - **v0.5.9 — MotW 对话框本地化 · 浏览器演示（GitHub Pages + Pyodide）** — Windows 的 `Python.Runtime.dll` Mark-of-the-Web 启动错误对话框现在遵循 OS UI 区域设置（默认英语，仅 `ko` 时为韩语）。零服务器 Web 演示用 Pyodide（固定 314.0.8，Python 3.14 + NumPy + Pillow WASM）在浏览器中运行同一工作台：相同 API 的内存 `WebBridge`（上传、Snap/Pixelize、A0 HITL、橡皮、蒙版、调色板、帧 + Sheet ZIP、调色板锁定、PNG/.gpl/ZIP 导出、4 种语言）、首次加载约 25–40MB 且仅本地处理的提示、Web 模式横幅与细间距提示（链接到桌面 Releases）、无 SharedArrayBuffer 的单 Web Worker `postMessage`、`scripts/build_web.py` 与 GitHub Pages 工作流。核心：为 wasm32 numpy 将 `topology.py` 游程长度转为 `np.intp`（金标准 168 例 0 diff）。测试 301 → 314。
 - **v0.5.8 — 点击结果像素 → 高亮调色板色块** — 当 `保护蒙版`、`背景橡皮` 关闭时，在 Split（右半 After）/After/Grid 视图中**纯点击（位移 ≤ 4px）**结果像素，会在离屏画布上即时采样该 1× 像素（无服务器往返）：`alpha=0` 高亮 `#0`（透明），否则高亮 RGB 一致的调色板索引（没有则取最近色）的 `.picked` 色块，并在调色板下方显示 `已选: #7 · #8A2B1F`。拖动/平移、分割手柄、Before 侧点击均忽略；`Esc`、新上传、切换帧、调色板撤销/重做时清除。i18n 4 种语言 165 键。
@@ -357,6 +358,6 @@ dist/GridLock/GridLock --smoke-test smoke.json    # 无头检查
 - **未采用（v0.3.0 Stretch）：** 二阶导数边界辅助信号 — `bilinear` 从 0.5 升至 0.75，但 `bicubic` 从 0.375 降至 0.25，依“其他类别不得下降”规则被否决（仅用于校准集的实验）。
 - **v0.6.0 — ComfyUI 自定义节点 · Sheet ZIP 图集调色板模式 · 比特一致的提速** — 手动安装的 ComfyUI 节点（`GridLock Normalize`、`GridLock Save Assets`；默认 `alpha_cutoff=200`，示例工作流已连接 `LoadImage.MASK → mask`）、Sheet ZIP `shared` / `per_frame` 图集调色板模式 + `gridlock sheet` CLI、比特一致的 1.9×–4.2× 桌面 / 2.1×–2.6× WASM 提速。包版本 `0.6.0`。
 
-完整里程碑（v0.1.0 → v0.6.5）：[`CHANGELOG.md`](CHANGELOG.md)。
+完整里程碑（v0.1.0 → v0.7.0）：[`CHANGELOG.md`](CHANGELOG.md)。
 
 *觉得不错就点 Star 或 sponsor 支持一下吧。*

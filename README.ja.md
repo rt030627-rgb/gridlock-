@@ -270,16 +270,17 @@ v0.5.7 からダウンロードヘッダは RFC 5987（`filename` ASCII フォ�
 | phase_preview p95 | **29.43 ms**（予算 50 ms） |
 | Stage A 1024px | **942.2 ms**（予算 2000 ms） |
 | ゴールデンダイジェスト | **168 cases (0 diff)** |
-| テスト | **584 passed**（Playwright なしなら 576 passed・20 skipped）— `python3 -m pytest tests -q` |
+| テスト | ローカル **632 passed・1 skipped**（Playwright と任意の MCP extra を含む。ない方は skip）— `python3 -m pytest tests -q` |
 | 依存ライセンス監査 | **0 copyleft** |
 | パッケージアプリのスモークテスト | `--smoke-test`（静的 → セッション交換 → Stage A → PNG エクスポート） |
 
 残る弱点（評価セットのチューニングなしで記録）：bicubic 25.0%、scale_odd 37.5%、bilinear 62.5%。ノイズ2種（gaussian_noise 87.5%、salt_pepper 100%）は v0.2.5 の A0 条件付き 3×3 メディアンで改善しました。
 
-**既知の制限 (v0.6.5):**
+**既知の制限 (v0.7.0):**
 
 - macOS arm64 バンドルは CI のみでビルド（`macos-15` ランナー、`continue-on-error`）され、手動検証はしていません。検証済みプラットフォームは Windows x64 です。
-- ComfyUI カスタムノードは手動 `git clone` インストールで、**ComfyUI Registry にはまだ登録されていません**。
+- ComfyUI カスタムノードは手動 `git clone` インストールで、ComfyUI Registry に申請して**審査中**です（0.6.5 版 Pending）— まだ ComfyUI Manager からはインストールできません。
+- MCP サーバーは任意 extra（`pip install -e ".[mcp]"`）が必要です — GridLock は PyPI に公開されていません（PyPI の `gridlock` は別パッケージ）。
 - サンプルワークフローは既定のウィジェット値で配布され、ComfyUI のサンプル画像を指しています。RGBA カットアウトなら `mode=snap`、`manual_pitch=3.0`、`bg_model=gradient`、クリーンアップのトグルをオン、`alpha_cutoff=200` にして `LoadImage.MASK → GridLockNormalize.mask` を配線してください。
 
 ## CLI の終了コード
@@ -353,6 +354,7 @@ dist/GridLock/GridLock --smoke-test smoke.json    # ヘッドレス確認
 
 ## ロードマップとサポート
 
+- **v0.7.0 — CLI 自動化（JSON + 終了コード）· フォルダ一括 · MCP サーバー** — すべての CLI コマンドが `--json` を受け付け（1 オブジェクト: `ok`、`command`、`exit_code`、`input`、`outputs`、`pitch`、`palette_count`、`warnings`、`mixel_warning`、`error{code,message}`）、理由別の終了コードで終わります（0 成功、2 入力エラー、3 グリッド曖昧・バッチ部分失敗、6 ファイルなし、7 変換失敗、8 出力書き込み失敗）。`gridlock batch` はフォルダを変換し（任意 `--recursive`）、1 ファイルが失敗しても続けて失敗ごとに `error_code` / `error_message` を記録、フォルダ全体のピッチを固定する `--pitch-lock` / `--pitch`（`--palette-lock` の隣）と `--json` の `outcome`（`ok` / `ambiguous` / `partial_failure` / `failed`）·`summary`·`files` を追加しました。任意インストールの **MCP サーバー**（`gridlock mcp`、extra `.[mcp]`）はツール 4 つ — `convert`、`batch`、`sheet`、`parts` — を同じ JSON 契約で公開します。レガシー整理、`mixel_warning_failed` を黙って飲み込まず記録、tautology テスト修正。テスト 584 → 632。パッケージ版 `0.7.0`。
 - **v0.6.5 — パーツ分割(ベータ) · mixel 診断 · シート `lock_grid` · `shared_order` パレットモード · 折りたたみパネル** — 1× スプライトからパーツ提案、線で分割（線のセルが切断線、端は最短経路）、境界ブラシ、結合 / 削除（ピクセルは最長境界の隣へ吸収、元に戻す可）/ 非表示 / 名前変更、.aseprite + パーツ ZIP 書き出し。削除した番号は再利用しない。`mixel_warning` は 2 色が混じったセルを表示（診断専用、golden 0 diff、Pixelize ではオフ）、`--lock-grid` はシート全フレームをフレーム 0 のグリッドでサンプリング、`shared_order` はフレーム 0 のパレット枠を固定して新しい色を末尾に追加、右パネルは折りたたみ式。テスト 437 → 584。パッケージ版 `0.6.5`。
 - **v0.5.9 — MotW ダイアログのロケール対応 · ブラウザデモ（GitHub Pages + Pyodide）** — Windows の `Python.Runtime.dll` Mark-of-the-Web 起動エラーダイアログが OS の UI ロケールに従います（既定は英語、`ko` のときのみ韓国語）。ゼロサーバーの Web デモが同じスタジオを Pyodide（314.0.8 固定、Python 3.14 + NumPy + Pillow WASM）でブラウザ内で動かします：同じ API のインメモリ `WebBridge`（アップロード、Snap/Pixelize、A0 HITL、消しゴム、マスク、パレット、フレーム + Sheet ZIP、パレットロック、PNG/.gpl/ZIP 書き出し、4 言語）、初回ロードの ~25–40MB ダウンロードとローカル処理のみの案内、Web モードのバナーと細ピッチのトースト（デスクトップ Releases へのリンク）、SharedArrayBuffer なしで単一 Web Worker に `postMessage`、`scripts/build_web.py` と GitHub Pages ワークフロー。コア：wasm32 numpy 向けに `topology.py` のラン長を `np.intp` へキャスト（ゴールデン 168 件 0 diff）。テスト 301 → 314。
 - **v0.5.8 — 結果ドットのクリックでパレットのスワッチをハイライト** — `保護マスク`・`背景消しゴム` がオフのとき、Split（右側の After）／After／Grid ビューの結果ドットを **4px 以下の純粋なクリック**で押すと、オフスクリーンキャンバスからその 1× ピクセルを即座にサンプリングし（サーバー往復なし）、`alpha=0` なら `#0`（透明）、それ以外は RGB が一致するパレットのインデックス（なければ最短距離）のスワッチに `.picked` の枠を付け、パレット下に `選択: #7 · #8A2B1F` のように表示する。ドラッグ・パン・分割ハンドル・Before 側のクリックは無視し、`Esc`・新規アップロード・フレーム切替・パレットの Undo/Redo で解除される。i18n 4 言語 165 キー。
@@ -369,6 +371,6 @@ dist/GridLock/GridLock --smoke-test smoke.json    # ヘッドレス確認
 - **不採用（v0.3.0 Stretch）：** 2次微分境界補助信号 — `bilinear` は 0.5→0.75 に上がったが `bicubic` が 0.375→0.25 に下がったため「他カテゴリの低下なし」の規則により却下（キャリブレーション専用の実験）。
 - **v0.6.0 — ComfyUI カスタムノード · Sheet ZIP アトラスパレットモード · ビット同一の高速化** — 手動インストールの ComfyUI ノード（`GridLock Normalize`、`GridLock Save Assets`；`alpha_cutoff=200` 既定、サンプルワークフローに `LoadImage.MASK → mask` を配線）、Sheet ZIP の `shared` / `per_frame` アトラスパレットモード + `gridlock sheet` CLI、ビット同一の 1.9×–4.2× デスクトップ / 2.1×–2.6× WASM 高速化。パッケージ版 `0.6.0`。
 
-全マイルストーン（v0.1.0 → v0.6.5）：[`CHANGELOG.md`](CHANGELOG.md)。
+全マイルストーン（v0.1.0 → v0.7.0）：[`CHANGELOG.md`](CHANGELOG.md)。
 
 *気になったら Star か sponsor を押してください。*

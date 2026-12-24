@@ -289,16 +289,17 @@ Since v0.5.7 export headers use RFC 5987 (`filename` ASCII fallback + UTF-8 `fil
 | phase_preview p95 | **29.43 ms** (budget 50 ms) |
 | Stage A 1024 px | **942.2 ms** (budget 2000 ms) |
 | Golden digests | **168 cases (0 diff)** |
-| Tests | **584 passed** locally (576 without Playwright; 20 skipped when Playwright is absent) — `python3 -m pytest tests -q` |
+| Tests | **632 passed, 1 skipped** locally (with Playwright and the optional MCP extra; tests skip when either is absent) — `python3 -m pytest tests -q` |
 | Dependency licence audit | **0 copyleft** |
 | Packaged app smoke test | `--smoke-test` (static → exchange → Stage A → PNG export) |
 
 Remaining weak spots (documented, not tuned on the evaluation set): bicubic 25.0%, scale_odd 37.5%, bilinear 62.5%. The two noise categories (gaussian_noise 87.5%, salt_pepper 100%) improved with v0.2.5's conditional A0 3×3 median.
 
-**Known limits (v0.6.5):**
+**Known limits (v0.7.0):**
 
 - The macOS arm64 bundle is built by CI only (GitHub's `macos-15` runner, `continue-on-error`) and is not manually verified; Windows x64 is the verified platform.
-- The ComfyUI custom node is a manual `git clone` install — it is **not in the ComfyUI Registry** yet.
+- The ComfyUI custom node is a manual `git clone` install — it is submitted to the ComfyUI Registry and **still under review** (version 0.6.5 Pending), so ComfyUI Manager cannot install it yet.
+- The MCP server needs the optional extra (`pip install -e ".[mcp]"`) — GridLock is not published on PyPI (the PyPI `gridlock` is a different package).
 - The example workflow ships with default widget values and points at ComfyUI's sample image; for an RGBA cutout set `mode=snap`, `manual_pitch=3.0`, `bg_model=gradient`, cleanup toggles on, `alpha_cutoff=200`, and wire `LoadImage.MASK → GridLockNormalize.mask`.
 
 ## CLI exit codes
@@ -375,6 +376,7 @@ GitHub's `macos-15` (Apple Silicon) runner as a best-effort job.
 
 ## Roadmap & Support
 
+- **v0.7.0 — CLI automation (JSON + exit codes) · folder batch · MCP server** — every CLI command accepts `--json` (one object: `ok`, `command`, `exit_code`, `input`, `outputs`, `pitch`, `palette_count`, `warnings`, `mixel_warning`, `error{code,message}`) and exits with a reason-specific code (0 ok, 2 bad input, 3 ambiguous grid / partial batch, 6 not found, 7 conversion failed, 8 output write failed); `gridlock batch` converts a folder (optional `--recursive`), keeps going when one file fails and records each failure's `error_code` / `error_message`, and adds `--pitch-lock` / `--pitch` to lock one pitch across the folder (next to `--palette-lock`), with `outcome` (`ok` / `ambiguous` / `partial_failure` / `failed`), `summary` and `files` in `--json`; the optional **MCP server** (`gridlock mcp`, extra `.[mcp]`) exposes four tools — `convert`, `batch`, `sheet`, `parts` — returning the same JSON contract; legacy code cleanup, `mixel_warning_failed` recorded instead of silently swallowed, tautology tests fixed. Tests 584 → 632. Package version `0.7.0`.
 - **v0.6.5 — Parts Split (Beta) · mixel diagnostic · sheet `lock_grid` · `shared_order` palette mode · accordion panel** — propose parts from the 1× sprite, split with a drawn line (its own cells are the cut, ends take the shortest path), boundary brush, merge / delete (pixels join the longest-border neighbour, undoable) / hide / rename, .aseprite + Parts ZIP export; part numbers are never reused after a delete. `mixel_warning` flags mixed-colour cells (diagnostic only, golden 0 diff; off in Pixelize), `--lock-grid` samples every sheet frame on frame 0's grid, `shared_order` locks frame 0's palette slots and appends new colours, the right panel is an accordion. Tests 437 → 584. Package version `0.6.5`.
 - **v0.5.9 — English MotW dialog · browser demo (GitHub Pages + Pyodide)** — the Windows `Python.Runtime.dll` Mark-of-the-Web startup dialog is now locale-aware (English by default with the Unblock steps, Korean only when the OS UI locale is `ko`). A zero-server web demo runs the same Studio in the browser via Pyodide (pinned 314.0.8, Python 3.14 + NumPy + Pillow WASM): in-memory `WebBridge` with the same API (upload, Snap/Pixelize, A0 HITL, wand, mask, palette, frames + Sheet ZIP, palette lock, PNG/.gpl/ZIP exports, 4 languages), an honest first-load overlay (~25–40 MB, local-only), a Web-mode banner + slow-pitch toast linking to the desktop Releases, plain `postMessage` to one Web Worker (no SharedArrayBuffer/COOP-COEP), `scripts/build_web.py` and a GitHub Pages workflow. Core: `topology.py` run lengths cast to `np.intp` for wasm32 numpy (golden 168 cases 0 diff). Tests 301 → 319.
 - **v0.5.8 — click a result dot → highlight its palette swatch** — with Mask and Background eraser off, a pure click (≤ 4 px move) on a result dot in the After side of Split / After / Grid samples that 1× pixel offscreen (no server round-trip) and highlights the matching palette swatch (`.picked`): index 0 for a transparent cell, otherwise the exact RGB or nearest palette entry, with `Selected: #7 · #8A2B1F` shown under the palette. Drags/pans, the split handle and Before-side clicks are ignored; Esc, a new upload, a frame switch and palette undo/redo clear the pick. i18n: 165 keys × 4 languages.
@@ -391,6 +393,6 @@ GitHub's `macos-15` (Apple Silicon) runner as a best-effort job.
 - **Not adopted (v0.3.0 Stretch):** second-derivative boundary signal — improved `bilinear` (0.5→0.75 at w2=0.2) but regressed `bicubic` (0.375→0.25), so it was rejected per the "no category regression" rule (calibration split only).
 - **v0.6.0 — ComfyUI custom node · Sheet ZIP atlas palette mode · bit-identical speedups** — manual-install ComfyUI nodes (`GridLock Normalize`, `GridLock Save Assets`; `alpha_cutoff=200` default, `LoadImage.MASK → mask` wired in the example workflow), Sheet ZIP `shared` / `per_frame` atlas palette mode + `gridlock sheet` CLI, and bit-identical 1.9×–4.2× desktop / 2.1×–2.6× WASM speedups. Package version `0.6.0`.
 
-Full milestone history (v0.1.0 → v0.6.5): [`CHANGELOG.md`](CHANGELOG.md).
+Full milestone history (v0.1.0 → v0.7.0): [`CHANGELOG.md`](CHANGELOG.md).
 
 *Want updates? Star or sponsor the project.*

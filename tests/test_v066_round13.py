@@ -47,7 +47,7 @@ def test_pyproject_mcp_extra_is_optional_and_core_deps_unchanged():
     extras = data["project"]["optional-dependencies"]
     assert "mcp" in extras and len(extras["mcp"]) == 1
     assert extras["mcp"][0].startswith("mcp>=1.0") and "<2" in extras["mcp"][0]
-    assert data["project"]["version"] == "0.6.5"
+    assert data["project"]["version"] == "0.7.0"
 
 
 def test_core_modules_import_without_mcp_sdk():

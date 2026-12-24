@@ -9,6 +9,48 @@ byte-stable since v0.1.0 and every release keeps the golden corpus at 0 diff.
 
 ---
 
+## [v0.7.0] — 2026-12-24
+
+**CLI automation (JSON + exit codes) · folder batch · MCP server · stabilisation.**
+
+- **`--json` on every CLI command** — one JSON object on stdout: `ok`, `command`, `exit_code`,
+  `input`, `outputs`, `pitch`, `palette_count`, `warnings`, `mixel_warning`, and `error{code,message}`
+  on failure. Usage errors with `--json` still print JSON.
+- **Reason-specific exit codes** (documented as a table in all four READMEs): `0` success,
+  `1` `serve` / `app` (and `mcp`) failed to start, `2` bad input/options, `3` ambiguous grid or
+  a batch with failed/ambiguous frames, `4` reserved, `5` internal error, `6` input not found,
+  `7` conversion failed, `8` output write failed.
+- **Folder batch A3** — `gridlock batch <folder> -o <out>` converts every image in the folder
+  (`--recursive` includes sub-folders, relative paths preserved). One failing file does not stop
+  the run: its entry keeps `error` plus `error_code` and `error_message`. `--json` adds `outcome`
+  (`ok` / `ambiguous` / `partial_failure` / `failed`), `summary` (counts) and `files` (per-file
+  results). `--pitch-lock` locks the first good frame's pitch for the whole folder and `--pitch
+  K[KX,KY]` sets it explicitly (next to `--palette-lock` / `--palette-file`); `pitch_source` says
+  which was used.
+- **MCP server A4** — optional extra: `pip install -e ".[mcp]"` then `gridlock mcp` (stdio). Four
+  tools — `convert`, `batch`, `sheet`, `parts` — returning the same `--json` contract (same reason
+  codes and exit codes; an ambiguous grid or a partial batch failure is `ok: false, exit_code: 3`,
+  not a transport error). Core dependencies stay numpy + Pillow; without the extra `gridlock mcp`
+  exits 2 with `E_MCP_MISSING` and names the install command. README documents the client config
+  (`mcpServers`). GridLock is not on PyPI — the PyPI `gridlock` is a different package.
+- **Stabilisation** — a `mixel_warning` exception is recorded as `mixel_warning_failed` in
+  `warnings` instead of being swallowed; four tautology tests fixed; README 64×36 caption states
+  the palette count honestly (16 colours + transparent index = 17 entries); unused imports and
+  dead legacy code removed (no behaviour change).
+- Tests: 584 → **632 passed** locally (+1 skipped; with Playwright and the optional MCP extra) ·
+  `check_golden.py --check` 168 cases, 0 diff · `check_licenses.py` 0 copyleft · `build_web.py`
+  44 files · i18n 4-language key parity.
+- **Known limits, honestly:** the macOS arm64 bundle is built by CI only (`continue-on-error`,
+  not manually verified); the ComfyUI node is submitted to the ComfyUI Registry and still under
+  review (0.6.5 Pending) — install by `git clone` for now; the example workflow ships with
+  default widget values and points at ComfyUI's sample image — for an RGBA cutout set
+  `mode=snap`, `manual_pitch=3.0`, `bg_model=gradient`, cleanup toggles on, `alpha_cutoff=200`,
+  and wire `LoadImage.MASK → GridLockNormalize.mask`.
+- Version: package version `0.7.0`; tag `v0.7.0` is created only after the owner's desktop-app
+  real-machine check.
+
+---
+
 ## [v0.6.5] — 2026-12-24
 
 **Parts Split (Beta) · mixel diagnostic · sheet `lock_grid` · `shared_order` palette mode · accordion Studio panel.**
