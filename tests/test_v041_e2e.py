@@ -33,6 +33,18 @@ def _png(cols, rows, k, seed):
     return buf.getvalue()
 
 
+def _open_all_sections(pg):
+    """v0.6.5: right panel sections start collapsed; open them for the test."""
+    pg.evaluate("""() => {
+      document.querySelectorAll('#right-panel .acc').forEach(s => {
+        if (!s.classList.contains('open')) {
+          const h = s.querySelector('.acc-head'); if (h) h.click();
+        }
+      });
+    }""")
+    pg.wait_for_timeout(80)
+
+
 def _serve(tmp_path):
     import uvicorn
     from gridlock.server.app import create_app
@@ -78,6 +90,7 @@ def test_e2e_frame_isolation_and_append(tmp_path):
             pg.on("pageerror", lambda e: errs.append(str(e)))
             pg.goto(f"http://127.0.0.1:{port}/#token={sec.boot_token}")
             pg.wait_for_selector("#btn-open")
+            _open_all_sections(pg)
             # upload 2 files -> multi-frame project (0 + one added frame)
             pg.set_input_files("#file-input", [str(f[0]), str(f[1])])
             pg.wait_for_function("document.querySelectorAll('#filmstrip .fchip').length === 2", timeout=120000)

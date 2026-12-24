@@ -14,24 +14,6 @@
       <button id="btn-open" class="primary" data-i18n="app.open">파일 열기</button>
       <input id="file-input" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
     </div>
-    <div class="tb-group seg-group" id="mode-group">
-      <button class="seg active" data-mode="snap">Snap</button>
-      <button class="seg" data-mode="pixelize">Pixelize</button>
-    </div>
-    <label class="tb-field"><span data-i18n="app.palette">팔레트</span>
-      <select id="palette-size">
-        <option value="auto" selected>Auto</option>
-        <option value="8">8</option>
-        <option value="16">16</option>
-        <option value="32">32</option>
-      </select>
-    </label>
-    <label class="tb-field"><span data-i18n="app.outline">아웃라인</span>
-      <select id="outline">
-        <option value="none" selected>None</option>
-        <option value="auto">Auto</option>
-      </select>
-    </label>
     <div id="status-badge" class="badge muted" data-i18n="badge.idle">이미지를 열어주세요</div>
     <div class="tb-spacer"></div>
     <label class="tb-field lang-field" title="Language / 언어 / 言語 / 语言">
@@ -43,30 +25,6 @@
         <option value="zh">简体中文</option>
       </select>
     </label>
-    <label class="tb-field" title="공유·미리보기용 확대 (1×는 게임 엔진용 Indexed PNG 그대로)" data-i18n-title="app.scaleTitle">
-      <span data-i18n="app.scale">배율</span>
-      <select id="export-scale">
-        <option value="1" selected>1×</option>
-        <option value="4">4×</option>
-        <option value="8">8×</option>
-      </select>
-    </label>
-    <div class="tb-group">
-      <button id="btn-export-png" class="export" disabled>PNG</button>
-      <button id="btn-export-gpl" class="export" disabled>.gpl</button>
-      <button id="btn-export-zip" class="export" disabled>ZIP</button>
-      <button id="btn-copy-png" class="export" disabled title="현재 결과를 클립보드로 복사 (Ctrl+C)" data-i18n="app.copy" data-i18n-title="app.copyTitle">복사</button>
-      <button id="btn-sheet-zip" class="export" disabled title="모든 프레임을 한 장의 스프라이트시트로 내보내기" data-i18n="app.sheetZip" data-i18n-title="app.sheetZipTitle">Sheet ZIP</button>
-      <label class="tb-field" title="시트 ZIP 팔레트 방식" data-i18n-title="atlas.title">
-        <span class="sr-only" data-i18n="atlas.label">Atlas palette</span>
-        <select id="atlas-palette-mode" data-i18n-title="atlas.title">
-          <option value="shared" selected data-i18n="atlas.shared">Shared (default)</option>
-          <option value="per_frame" data-i18n="atlas.perFrame">Per-frame colors</option>
-          <option value="shared_order" data-i18n="atlas.sharedOrder">Frame 0 order + new colors</option>
-        </select>
-      </label>
-      <span id="atlas-hint" class="hint atlas-hint" hidden data-i18n="atlas.hint"></span>
-    </div>
   </header>
 
   <aside class="panel left" id="left-panel">
@@ -186,32 +144,62 @@
   </main>
 
   <aside class="panel right" id="right-panel">
-    <section>
-      <h2><span data-i18n="app.palette">팔레트</span> <span id="pal-count" class="muted"></span></h2>
-      <div id="palette" class="palette"></div>
-      <p id="palette-selected" class="palette-selected" hidden></p>
-      <p class="hint" data-i18n="palette.hint">스와치를 클릭하면 색을 바꿀 수 있어요 (0번은 투명)</p>
-      <button id="sheet-lock" class="mini" disabled title="현재 팔레트를 모든 프레임에 적용" data-i18n="palette.lock" data-i18n-title="palette.lockTitle">팔레트 락 (전 프레임 적용)</button>
-      <div id="lock-progress" class="lock-progress" hidden>
-        <div class="lock-bar"><div id="lock-bar-fill" class="lock-bar-fill"></div></div>
-        <div class="lock-row">
-          <span id="lock-label" data-i18n="palette.lockProgress">적용 중 0 / 0</span>
-          <button id="lock-cancel" class="mini danger" data-i18n="load.cancel">취소</button>
+    <section class="acc" id="acc-convert">
+      <button class="acc-head" type="button" aria-expanded="false" data-acc="convert"><span class="acc-caret">▸</span><span data-i18n="acc.convert">변환</span></button>
+      <div class="acc-body" hidden>
+        <div class="row">
+          <div class="tb-group seg-group" id="mode-group">
+            <button class="seg active" data-mode="snap">Snap</button>
+            <button class="seg" data-mode="pixelize">Pixelize</button>
+          </div>
+        </div>
+        <div class="row">
+          <label class="tb-field"><span data-i18n="app.palette">팔레트</span>
+            <select id="palette-size">
+              <option value="auto" selected>Auto</option>
+              <option value="8">8</option>
+              <option value="16">16</option>
+              <option value="32">32</option>
+            </select>
+          </label>
+          <label class="tb-field"><span data-i18n="app.outline">아웃라인</span>
+            <select id="outline">
+              <option value="none" selected>None</option>
+              <option value="auto">Auto</option>
+            </select>
+          </label>
+        </div>
+        <h2 class="acc-sub"><span data-i18n="app.palette">팔레트</span> <span id="pal-count" class="muted"></span></h2>
+        <div id="palette" class="palette"></div>
+        <p id="palette-selected" class="palette-selected" hidden></p>
+        <p class="hint" data-i18n="palette.hint">스와치를 클릭하면 색을 바꿀 수 있어요 (0번은 투명)</p>
+        <div class="row">
+          <button id="undo-btn" class="mini" data-i18n="tools.undo">Undo</button>
+          <button id="redo-btn" class="mini" data-i18n="tools.redo">Redo</button>
+        </div>
+        <button id="sheet-lock" class="mini" disabled title="현재 팔레트를 모든 프레임에 적용" data-i18n="palette.lock" data-i18n-title="palette.lockTitle">팔레트 락 (전 프레임 적용)</button>
+        <div id="lock-progress" class="lock-progress" hidden>
+          <div class="lock-bar"><div id="lock-bar-fill" class="lock-bar-fill"></div></div>
+          <div class="lock-row">
+            <span id="lock-label" data-i18n="palette.lockProgress">적용 중 0 / 0</span>
+            <button id="lock-cancel" class="mini danger" data-i18n="load.cancel">취소</button>
+          </div>
         </div>
       </div>
     </section>
-    <section>
-      <h2 data-i18n="tools.title">도구</h2>
-      <div class="row">
-        <button id="mask-toggle" class="mini" data-i18n="tools.mask">보호 마스크</button>
-        <button id="bg-remove-toggle" class="mini" data-i18n="tools.bgRemoveOn">배경 제거: On</button>
-        <button id="wand-toggle" class="mini" data-i18n="tools.wand">배경 지우개</button>
-        <button id="undo-btn" class="mini" data-i18n="tools.undo">Undo</button>
-        <button id="redo-btn" class="mini" data-i18n="tools.redo">Redo</button>
+    <section class="acc" id="acc-bg">
+      <button class="acc-head" type="button" aria-expanded="false" data-acc="bg"><span class="acc-caret">▸</span><span data-i18n="acc.bg">배경</span></button>
+      <div class="acc-body" hidden>
+        <div class="row">
+          <button id="mask-toggle" class="mini" data-i18n="tools.mask">보호 마스크</button>
+          <button id="bg-remove-toggle" class="mini" data-i18n="tools.bgRemoveOn">배경 제거: On</button>
+          <button id="wand-toggle" class="mini" data-i18n="tools.wand">배경 지우개</button>
+        </div>
       </div>
     </section>
-    <section id="parts-section">
-      <h2 data-i18n="parts.title">파츠 분할 (베타)</h2>
+    <section class="acc" id="parts-section">
+      <button class="acc-head" type="button" aria-expanded="false" data-acc="parts"><span class="acc-caret">▸</span><span data-i18n="parts.title">파츠 분할 (베타)</span></button>
+      <div class="acc-body" hidden>
       <p class="hint" data-i18n="parts.hint">1× 스프라이트에서 파츠를 제안받고 경계를 고친 뒤 Aseprite용으로 내보내세요. 원본 스프라이트는 바뀌지 않습니다.</p>
       <div class="row parts-opts">
         <label class="tb-field"><span data-i18n="parts.targetParts">목표 파츠 수</span>
@@ -249,9 +237,43 @@
         <button id="parts-select-all" class="mini" data-i18n="parts.selectAll">전체 선택</button>
         <button id="parts-merge" class="mini" disabled data-i18n="parts.merge">선택 병합</button>
       </div>
-      <div class="row">
-        <button id="parts-export-aseprite" class="export" disabled data-i18n="parts.exportAseprite">.aseprite 내보내기</button>
-        <button id="parts-export-zip" class="export" disabled data-i18n="parts.exportZip">파츠 ZIP 내보내기</button>
+      </div>
+    </section>
+    <section class="acc" id="acc-export">
+      <button class="acc-head" type="button" aria-expanded="false" data-acc="export"><span class="acc-caret">▸</span><span data-i18n="acc.export">내보내기</span></button>
+      <div class="acc-body" hidden>
+        <div class="row">
+          <label class="tb-field" title="공유·미리보기용 확대 (1×는 게임 엔진용 Indexed PNG 그대로)" data-i18n-title="app.scaleTitle">
+            <span data-i18n="app.scale">배율</span>
+            <select id="export-scale">
+              <option value="1" selected>1×</option>
+              <option value="4">4×</option>
+              <option value="8">8×</option>
+            </select>
+          </label>
+        </div>
+        <div class="row">
+          <button id="btn-export-png" class="export" disabled>PNG</button>
+          <button id="btn-export-gpl" class="export" disabled>.gpl</button>
+          <button id="btn-export-zip" class="export" disabled>ZIP</button>
+          <button id="btn-copy-png" class="export" disabled title="현재 결과를 클립보드로 복사 (Ctrl+C)" data-i18n="app.copy" data-i18n-title="app.copyTitle">복사</button>
+          <button id="btn-sheet-zip" class="export" disabled title="모든 프레임을 한 장의 스프라이트시트로 내보내기" data-i18n="app.sheetZip" data-i18n-title="app.sheetZipTitle">Sheet ZIP</button>
+        </div>
+        <div class="row">
+          <label class="tb-field" title="시트 ZIP 팔레트 방식" data-i18n-title="atlas.title">
+            <span class="sr-only" data-i18n="atlas.label">Atlas palette</span>
+            <select id="atlas-palette-mode" data-i18n-title="atlas.title">
+              <option value="shared" selected data-i18n="atlas.shared">Shared (default)</option>
+              <option value="per_frame" data-i18n="atlas.perFrame">Per-frame colors</option>
+              <option value="shared_order" data-i18n="atlas.sharedOrder">Frame 0 order + new colors</option>
+            </select>
+          </label>
+          <span id="atlas-hint" class="hint atlas-hint" hidden data-i18n="atlas.hint"></span>
+        </div>
+        <div class="row">
+          <button id="parts-export-aseprite" class="export" disabled data-i18n="parts.exportAseprite">.aseprite 내보내기</button>
+          <button id="parts-export-zip" class="export" disabled data-i18n="parts.exportZip">파츠 ZIP 내보내기</button>
+        </div>
       </div>
     </section>
     <section>

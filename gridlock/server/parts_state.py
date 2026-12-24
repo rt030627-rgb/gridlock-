@@ -29,7 +29,7 @@ from . import studio as studio_mod
 from .store import _atomic_write
 
 MAX_UNDO = 40
-OPS = ("reassign", "merge", "split", "create", "rename", "undo", "redo", "reset",
+OPS = ("init", "reassign", "merge", "split", "create", "rename", "undo", "redo", "reset",
        "clear", "line")
 
 
@@ -198,14 +198,38 @@ def _commit(store, pid: str, fid: str, doc: dict[str, Any], pm: np.ndarray,
     _save_raw(store, pid, fid, doc)
 
 
+def _base_doc(idx: np.ndarray, pal_len: int) -> dict[str, Any]:
+    """v0.6.5: one-part partition covering every opaque pixel (part 1).
+
+    Lets the boundary brush / line split start without running a proposal.
+    """
+    pm = (idx > 0).astype(np.uint8)
+    return {
+        "shape": [int(pm.shape[0]), int(pm.shape[1])],
+        "part_map_b64": _b64(pm.tobytes()),
+        "names": ["Part 1"],
+        "sources": ["island"],
+        "opts": dict(parts_mod.PROPOSE_DEFAULTS),
+        "undo": [],
+        "redo": [],
+        "palette_len": int(pal_len),
+    }
+
+
 def edit(store, pid: str, fid: str, op: str, body: dict[str, Any]) -> dict[str, Any]:
     """Apply one non-destructive edit to the stored partition."""
     doc = _load_raw(store, pid, fid)
-    if doc is None:
-        raise ValueError("E_NO_PART_PROPOSAL")
     if op not in OPS:
         raise ValueError("E_BAD_PARTS_OP")
     idx, pal_hex, _ = _frame_grid(store, pid, fid)
+    if doc is None:
+        if op in ("init", "line", "reassign", "split", "create"):
+            doc = _base_doc(idx, len(pal_hex))
+            _save_raw(store, pid, fid, doc)
+            if op == "init":
+                return payload(store, pid, fid)
+        else:
+            raise ValueError("E_NO_PART_PROPOSAL")
     pm, names, sources = _unpack(doc)
 
     if op == "undo":
@@ -278,11 +302,11 @@ def edit(store, pid: str, fid: str, op: str, body: dict[str, Any]) -> dict[str, 
 
     if op == "reassign":
         tgt = int(body.get("target_part_id") or 0)
-        if tgt < 1 or tgt > pm.max():
-            raise ValueError("E_BAD_PART_ID")
         coords = body.get("coords") or []
         if not isinstance(coords, list) or not coords or len(coords) > 500000:
             raise ValueError("E_BAD_COORDS")
+        if not body.get("create_new") and (tgt < 1 or tgt > pm.max()):
+            raise ValueError("E_BAD_PART_ID")
         if body.get("create_new"):
             pm2 = parts_mod.create_part(pm, idx, coords)
             k = int(pm2.max())

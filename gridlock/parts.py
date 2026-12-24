@@ -1355,7 +1355,7 @@ def sync_names(names: Sequence[str], count: int, sources: Sequence[str] | None =
     nm = list(names[:count])
     while len(nm) < count:
         nm.append(f"Part {len(nm) + 1}")
-    src = list((old_sources or [])[:count])
+    src = list((sources if sources is not None else old_sources or [])[:count])
     while len(src) < count:
         src.append("island")
     return nm, src

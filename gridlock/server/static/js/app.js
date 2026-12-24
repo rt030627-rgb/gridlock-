@@ -2267,6 +2267,40 @@
     $("sheet-lock").addEventListener("click", startSheetLock);
     $("lock-cancel").addEventListener("click", cancelSheetLock);
 
+    // v0.6.5: right-panel accordion — collapsed by default, open sections remembered
+    (function bindAccordion() {
+      const KEY = "gl_panel_acc";
+      let open = [];
+      try { open = JSON.parse(localStorage.getItem(KEY) || "[]"); } catch (e) { open = []; }
+      if (!Array.isArray(open)) open = [];
+      const secs = Array.prototype.slice.call(document.querySelectorAll("#right-panel .acc"));
+      secs.forEach(function (sec) {
+        const head = sec.querySelector(".acc-head");
+        const body = sec.querySelector(".acc-body");
+        if (!head || !body) return;
+        const key = head.dataset.acc;
+        const isOpen = open.indexOf(key) >= 0;
+        sec.classList.toggle("open", isOpen);
+        head.setAttribute("aria-expanded", isOpen ? "true" : "false");
+        body.hidden = !isOpen;
+        const caret = head.querySelector(".acc-caret");
+        if (caret) caret.textContent = isOpen ? "▾" : "▸";
+        head.addEventListener("click", function () {
+          const now = !sec.classList.contains("open");
+          sec.classList.toggle("open", now);
+          head.setAttribute("aria-expanded", now ? "true" : "false");
+          body.hidden = !now;
+          if (caret) caret.textContent = now ? "▾" : "▸";
+          const cur = [];
+          secs.forEach(function (s2) {
+            const h2 = s2.querySelector(".acc-head");
+            if (s2.classList.contains("open") && h2) cur.push(h2.dataset.acc);
+          });
+          try { localStorage.setItem(KEY, JSON.stringify(cur)); } catch (e) { /* ignore */ }
+        });
+      });
+    })();
+
     // v0.4.5: language selector — applies at once without reload, saved
     const langSel = $("lang-select");
     if (langSel) {
@@ -2820,7 +2854,24 @@
       }
     });
   }
-  function partsToggleBrush() {
+  // v0.6.5: the brush / line tools can start without a proposal — the server
+  // creates a one-part partition covering the whole sprite (op "init").
+  async function partsEnsureInit() {
+    if (state.partsPartMap) return true;
+    if (!state.pid || !state.result) return false;
+    const ok = await partsEdit("init", {}, true);
+    if (!ok) return false;
+    // one part covering everything: painting "into part 1" would be a no-op,
+    // so start with "new part" as the brush target
+    state.partsNewTarget = true;
+    if ($("parts-new-part")) $("parts-new-part").classList.add("primary");
+    renderPartsList();
+    return !!state.partsPartMap;
+  }
+  async function partsToggleBrush() {
+    if (!state.partsBrushOn) {
+      if (!state.partsPartMap && !(await partsEnsureInit())) return;
+    }
     state.partsBrushOn = !state.partsBrushOn;
     if (state.partsBrushOn) {
       state.maskOn = false; state.wandOn = false;
@@ -2838,7 +2889,10 @@
   }
   // v0.6.5: manual line split — drag from one end to the other and the line
   // becomes the cut: every part it crosses is split in two along it.
-  function partsToggleLine() {
+  async function partsToggleLine() {
+    if (!state.partsLineOn) {
+      if (!state.partsPartMap && !(await partsEnsureInit())) return;
+    }
     state.partsLineOn = !state.partsLineOn;
     if (state.partsLineOn) {
       state.maskOn = false; state.wandOn = false; state.partsBrushOn = false;

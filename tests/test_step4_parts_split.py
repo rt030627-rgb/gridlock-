@@ -877,6 +877,8 @@ def test_e2e_parts_panel_checkbox_merge_rename_brush(tmp_path):
             pg.on("pageerror", lambda e: errs.append(str(e)))
             pg.goto(f"http://127.0.0.1:{port}/#token={sec.boot_token}")
             pg.wait_for_selector("#btn-open")
+            pg.evaluate("""() => { document.querySelectorAll('#right-panel .acc').forEach(s => { if (!s.classList.contains('open')) { const h = s.querySelector('.acc-head'); if (h) h.click(); } }); }""")
+            time.sleep(0.1)
             pg.set_input_files("#file-input", [str(src)])
             pg.wait_for_function("window.__gl && window.__gl.result", timeout=120000)
             time.sleep(0.6)

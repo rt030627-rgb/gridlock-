@@ -52,6 +52,18 @@ def _client(tmp_path, pid="v42"):
     return c
 
 
+def _open_all_sections(pg):
+    """v0.6.5: right panel sections start collapsed; open them for the test."""
+    pg.evaluate("""() => {
+      document.querySelectorAll('#right-panel .acc').forEach(s => {
+        if (!s.classList.contains('open')) {
+          const h = s.querySelector('.acc-head'); if (h) h.click();
+        }
+      });
+    }""")
+    pg.wait_for_timeout(80)
+
+
 def _serve(tmp_path):
     import uvicorn
     from gridlock.server.app import create_app
@@ -301,6 +313,7 @@ def test_e2e_frame_candidates_and_auto_sync(tmp_path):
             pg.on("pageerror", lambda e: errs.append(str(e)))
             pg.goto(f"http://127.0.0.1:{port}/#token={sec.boot_token}")
             pg.wait_for_selector("#btn-open")
+            _open_all_sections(pg)
             pg.set_input_files("#file-input", files)
             pg.wait_for_function("document.querySelectorAll('#filmstrip .fchip').length === 3",
                                  timeout=120000)
@@ -398,6 +411,7 @@ def test_e2e_high_res_snap_toast_pixelize_and_file_release(monkeypatch, tmp_path
             pg = br.new_context(locale="ko-KR", viewport={"width": 1400, "height": 900}).new_page()
             pg.goto(f"http://127.0.0.1:{port}/#token={sec.boot_token}")
             pg.wait_for_selector("#btn-open")
+            _open_all_sections(pg)
             pg.set_input_files("#file-input", str(p0))
             pg.wait_for_selector("#toast-action", timeout=60000)
             toast_txt = pg.inner_text("#toast")

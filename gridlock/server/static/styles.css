@@ -68,6 +68,20 @@ button.export { font-size: 11px; padding: 4px 8px; }
 .panel.right { grid-area: right; border-left: 1px solid var(--line); }
 .panel section { padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
 .panel section:last-child { border-bottom: 0; }
+/* v0.6.5: right panel accordion sections (collapsed by default, state remembered) */
+.panel .acc { padding-bottom: 8px; margin-bottom: 8px; }
+.panel .acc > .acc-head {
+  width: 100%; display: flex; align-items: center; gap: 6px;
+  background: transparent; border: 0; padding: 4px 2px; margin: 0;
+  font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--muted); text-align: left; cursor: pointer;
+}
+.panel .acc > .acc-head:hover { color: var(--text); background: transparent; }
+.panel .acc > .acc-head .acc-caret { width: 10px; font-size: 10px; }
+.panel .acc.open > .acc-head { color: var(--text); }
+.panel .acc > .acc-body { padding-top: 4px; }
+.panel .acc > .acc-body > .row { margin-bottom: 6px; }
+.panel .acc .acc-sub { margin-top: 8px; }
 .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 
 /* candidates */
