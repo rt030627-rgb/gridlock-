@@ -13,9 +13,7 @@ parts.json).
 from __future__ import annotations
 
 import base64
-import io
 import json
-import zipfile
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -23,7 +21,6 @@ import numpy as np
 
 from .. import parts as parts_mod
 from ..aseprite_io import build_aseprite
-from ..png_io import encode_indexed_png
 from . import frames as frames_mod
 from . import studio as studio_mod
 from .store import _atomic_write
