@@ -410,53 +410,12 @@ def export_aseprite(store, pid: str, fid: str) -> tuple[bytes, str]:
 
 
 def export_parts_zip(store, pid: str, fid: str) -> tuple[bytes, str]:
+    from ..parts_export import build_parts_zip
+
     doc = _load_raw(store, pid, fid)
     if doc is None:
         raise ValueError("E_NO_PART_PROPOSAL")
     idx, pal_hex, base = _frame_grid(store, pid, fid)
     pm, names, sources = _unpack(doc)
-    parts_mod.check_partition(idx, pm)
-    rows, cols = idx.shape
-    pal_rgb = [studio_mod.hex_to_rgb(h) for h in pal_hex]
-    meta = parts_mod.part_metadata(idx, pm, pal_hex, names, sources)
-
-    members: list[tuple[str, bytes]] = []
-    used: set[str] = set()
-    from ..filename_safety import sanitize_filename
-
-    for p in meta["parts"]:
-        layer = np.zeros_like(idx)
-        m = pm == p["id"]
-        layer[m] = idx[m]
-        png = encode_indexed_png(cols, rows, pal_rgb, layer.tobytes(), deterministic=True)
-        nm = sanitize_filename(f"{p['id']:02d}_{p['name']}.png", f"part_{p['id']:02d}.png")
-        if nm in used:
-            nm = f"{p['id']:02d}_{nm}"
-        used.add(nm)
-        members.append((f"layers/{nm}", png))
-    gpl_hex = ["#000000"] + list(pal_hex)
-    members.append(("palette.gpl", studio_mod._gpl_text(pid, gpl_hex).encode("utf-8")))
-    js = {
-        "format": "gridlock-parts",
-        "version": 1,
-        "canvas": {"w": int(cols), "h": int(rows)},
-        "palette_size": len(pal_hex),
-        "layer_order": [p["name"] for p in meta["parts"]],
-        "parts": [
-            {"id": p["id"], "name": p["name"], "file": f"layers/{i + 1:02d}_{p['name']}.png",
-             "bbox": p["bbox"], "pixel_count": p["pixel_count"],
-             "dominant_color": p["dominant_color"], "source": p["source"]}
-            for i, p in enumerate(meta["parts"])
-        ],
-    }
-    members.append(("parts.json", (json.dumps(js, ensure_ascii=False, indent=1) + "\n").encode("utf-8")))
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for name, content in members:
-            zi = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
-            zi.compress_type = zipfile.ZIP_DEFLATED
-            zi.external_attr = 0o644 << 16
-            if any(ord(c) > 127 for c in name):
-                zi.flag_bits |= 0x800
-            zf.writestr(zi, content)
-    return buf.getvalue(), f"{base}_parts.zip"
+    data = build_parts_zip(idx, pal_hex, pm, names, sources, name=pid)
+    return data, f"{base}_parts.zip"

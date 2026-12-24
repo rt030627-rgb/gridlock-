@@ -127,6 +127,50 @@ ComfyUI を再起動すると **GridLock** カテゴリ（`GridLock Normalize`�
 
 **同じワークフローを単色背景のシーンに**（`bg_remove=off`）。
 
+### MCP サーバー — AI エージェントから GridLock をツールとして呼ぶ
+
+GridLock は **MCP（Model Context Protocol）** サーバーとしても動き、エージェント（Claude
+Desktop、Cursor、Codex などの MCP クライアント）が GridLock をツールとして直接呼べます。
+MCP SDK は任意インストール（extra）なので、コアの依存は numpy + Pillow のままです:
+
+```bash
+pip install "gridlock[mcp]"
+gridlock mcp          # stdio サーバー（stdin/stdout で JSON-RPC）
+```
+
+MCP クライアントの設定（例: Claude Desktop の `claude_desktop_config.json`）に追加:
+
+```json
+{
+  "mcpServers": {
+    "gridlock": {
+      "command": "gridlock",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+`gridlock` が PATH にない場合は `"command": "python", "args": ["-m", "gridlock.cli", "mcp"]`
+（または venv の Python）を使ってください。ツールは **4 つ**です:
+
+- **`convert`** — 画像 1 枚。`mode="snap"` はグリッド復元（`pitch="4"` や `grid="32x24"` で
+  検出を省略）、`mode="pixelize"` は長辺 `size` ピクセルにリサンプル。
+- **`batch`** — フォルダ 1 つ。`recursive`、`overwrite`、`palette_lock` / `palette_file`、
+  `pitch_lock` / `pitch`、`scale`、`strict`、`report`。1 ファイルの失敗で残りは止まりません。
+- **`sheet`** — シート ZIP（アトラス）。`inputs`（ファイル/フォルダ）、`scale`、
+  `atlas_palette_mode`（`shared` / `per_frame` / `shared_order`）、`lock_grid`、`recursive`、`pid`。
+- **`parts`** — パーツ提案 + 書き出し。`format="zip"`（パーツごとの 1× PNG + `palette.gpl` +
+  `parts.json`）または `"aseprite"`（マルチレイヤー）、`pitch` / `grid`、`max_parts`、
+  `min_part_px`、`target_parts`。
+
+すべてのツールは CLI `--json` と同じ JSON 契約（下の「CLI 終了コード」参照）を返します:
+`ok`、`command`、`exit_code`、`input`、`outputs`、`pitch`、`palette_count`、`warnings`、
+`mixel_warning`、失敗時は `error: {code, message}` — 理由コードも終了コードも同じです。グリッドが
+曖昧な場合やバッチの一部失敗は転送エラーではなく `ok: false, exit_code: 3` で返り（バッチは
+`outcome: "partial_failure"` を追加）、extra なしで `gridlock mcp` を呼ぶと `E_MCP_MISSING` と
+終了コード 2 でインストールコマンドを案内します。
+
 ### ダウンロードの検証
 
 各リリースに `SHA256SUMS.txt` が添付されます。`sha256sum -c SHA256SUMS.txt`（Linux/macOS）または PowerShell で `Get-FileHash .\GridLock-*.zip -Algorithm SHA256` を実行して確認してください。
@@ -246,7 +290,7 @@ v0.5.7 からダウンロードヘッダは RFC 5987（`filename` ASCII フォ�
 | コード | 意味 |
 | :--- | :--- |
 | `0` | 成功 |
-| `1` | `serve` / `app` 専用：アプリウィンドウまたはローカルサーバーが起動できず |
+| `1` | `serve` / `app` 専用：アプリウィンドウまたはローカルサーバーが起動できず（`mcp`：サーバー起動失敗） |
 | `2` | 引数・オプションの誤り（`E_BAD_GRID_OVERRIDE`、`E_INPUT_FORMAT`、`E_INPUT_NOT_DIR`、`E_BAD_SCALE` …） |
 | `3` | グリッドが曖昧（`snap`）／バッチに失敗・曖昧なフレームあり（バッチの `--json` は `outcome` で `ok`・`ambiguous`・`partial_failure`・`failed` を区別） |
 | `4` | ゲート検査用に予約（現在は未使用） |
@@ -269,7 +313,10 @@ v0.5.7 からダウンロードヘッダは RFC 5987（`filename` ASCII フォ�
 | `gridlock/server/` | FastAPI ローカルスタジオ：アップロード、ライブプレビュー、エクスポート、セキュリティ（許可リスト・`#token` 交換・If-Match・Origin）、ネイティブ保存ブリッジ（`bridge.py`）、パッケージスモークテスト（`smoke.py`） |
 | `gridlock/server/static/` | スタジオシェル（`index.html`, `styles.css`）、`js/app.js`、`js/i18n.js`（EN/KO/JA/ZH 辞書） |
 | `packaging/` | デスクトップアプリのエントリポイント、PyInstaller スペック、アイコン生成器、リリース制約ファイル |
-| `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `sheet` / `serve` / `app`、`--json`、終了コード 0/1/2/3/4/5/6/7/8 |
+| `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `sheet` / `serve` / `app` / `mcp`、`--json`、終了コード 0/1/2/3/4/5/6/7/8 |
+| `gridlock/mcp_server.py` | MCP サーバー（任意 extra `gridlock[mcp]`）: ツール 4 つ `convert` / `batch` / `sheet` / `parts`、`--json` と同じ JSON 契約 |
+| `gridlock/mcp_tools.py` | SDK なしでも呼べる MCP ツール本体: CLI `--json` 経路の実行 + `parts` 提案/書き出し（zip · aseprite） |
+| `gridlock/parts_export.py` | Parts ZIP / `.aseprite` の共通ビルダー（スタジオと MCP が同じバイトを生成） |
 | `gridlock/batch.py` | フォルダ一括：相対パス保持、skip/overwrite、パレットロック、ピッチロック（`--pitch-lock` / `--pitch`）、ファイル別エラー分離と理由コード |
 | `gridlock/server/sheet.py` | マルチフレームシート：フレームインデックス、原子的パレットロックジョブ、倍率同期シート ZIP |
 | `scripts/eval_real.py` | Gate A3 観測ハーネス（`split=real`、観測専用） |

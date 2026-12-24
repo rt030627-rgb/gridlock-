@@ -143,6 +143,50 @@ environment. Keep the folder name `gridlock-` (as above), not `gridlock`.
 
 **The same workflow on a flat-background scene** (`bg_remove=off`).
 
+### MCP server — use GridLock as tools from an AI agent
+
+GridLock can run as a **Model Context Protocol (MCP)** server so an agent (Claude Desktop,
+Cursor, Codex, or any MCP client) calls GridLock directly as tools. The MCP SDK is an
+optional extra — the core install stays numpy + Pillow:
+
+```bash
+pip install "gridlock[mcp]"
+gridlock mcp          # stdio server (JSON-RPC on stdin/stdout)
+```
+
+Add it to the MCP client config, e.g. Claude Desktop `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "gridlock": {
+      "command": "gridlock",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+If `gridlock` is not on PATH, use `"command": "python", "args": ["-m", "gridlock.cli", "mcp"]`
+(or the venv's Python). The server exposes **four tools**:
+
+- **`convert`** — one image. `mode="snap"` recovers the grid (optional `pitch="4"` or
+  `grid="32x24"` skips detection); `mode="pixelize"` resamples to `size` pixels on the long edge.
+- **`batch`** — a folder. `recursive`, `overwrite`, `palette_lock` / `palette_file`,
+  `pitch_lock` / `pitch`, `scale`, `strict`, `report`. A bad file does not stop the run.
+- **`sheet`** — sprite-sheet ZIP (atlas). `inputs` (files/folders), `scale`,
+  `atlas_palette_mode` (`shared` / `per_frame` / `shared_order`), `lock_grid`, `recursive`, `pid`.
+- **`parts`** — part proposal + export. `format="zip"` (per-part 1× PNG + `palette.gpl` +
+  `parts.json`) or `"aseprite"` (multi-layer); `pitch` / `grid`, `max_parts`, `min_part_px`,
+  `target_parts`.
+
+Every tool returns the same JSON object as the CLI `--json` output (see "CLI exit codes"):
+`ok`, `command`, `exit_code`, `input`, `outputs`, `pitch`, `palette_count`, `warnings`,
+`mixel_warning`, plus `error: {code, message}` on failure — the same reason codes and exit
+codes. An ambiguous grid or a partial batch failure comes back as `ok: false, exit_code: 3`
+(batch adds `outcome: "partial_failure"`), not as a transport error. Without the extra,
+`gridlock mcp` exits 2 with `E_MCP_MISSING` and names the install command.
+
 ### Verifying downloads
 
 Each release attaches `SHA256SUMS.txt`. Check the archive with
@@ -265,7 +309,7 @@ code says *why* a run failed:
 | Code | Meaning |
 | :--- | :--- |
 | `0` | success |
-| `1` | `serve` / `app` only: the app window or local server failed to start |
+| `1` | `serve` / `app` only: the app window or local server failed to start (`mcp`: the server failed to start) |
 | `2` | bad arguments/options (`E_BAD_GRID_OVERRIDE`, `E_INPUT_FORMAT`, `E_INPUT_NOT_DIR`, `E_BAD_SCALE`, …) |
 | `3` | grid is ambiguous (`snap`) / batch had failed or ambiguous frames (batch `--json` separates the cases with `outcome`: `ok`, `ambiguous`, `partial_failure`, `failed`) |
 | `4` | reserved for a gate check (not emitted today) |
@@ -288,7 +332,10 @@ code says *why* a run failed:
 | `gridlock/server/` | FastAPI local studio: upload, live preview, exports, security (allow-list · `#token` exchange · If-Match · Origin), native save bridge (`bridge.py`), packaged smoke test (`smoke.py`) |
 | `gridlock/server/static/` | Studio shell (`index.html`, `styles.css`), `js/app.js`, `js/i18n.js` (EN/KO/JA/ZH dictionaries) |
 | `packaging/` | Desktop app entry point, PyInstaller spec, icon generator, release constraints |
-| `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `sheet` / `serve` / `app`, `--json`, exit codes 0/1/2/3/4/5/6/7/8 |
+| `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `sheet` / `serve` / `app` / `mcp`, `--json`, exit codes 0/1/2/3/4/5/6/7/8 |
+| `gridlock/mcp_server.py` | MCP server (optional extra `gridlock[mcp]`): 4 tools `convert` / `batch` / `sheet` / `parts`, same JSON contract as `--json` |
+| `gridlock/mcp_tools.py` | MCP tool bodies without the SDK: run the CLI `--json` path, plus `parts` propose/export (zip · aseprite) |
+| `gridlock/parts_export.py` | Shared Parts ZIP / `.aseprite` builders (Studio and MCP produce identical bytes) |
 | `gridlock/batch.py` | Folder batch: relpath-preserving, skip/overwrite, palette lock, pitch lock (`--pitch-lock` / `--pitch`), per-file error isolation with reason codes |
 | `gridlock/server/sheet.py` | Multi-frame sheet: frame index, atomic palette-lock job, scaled sheet ZIP export |
 | `scripts/eval_real.py` | Gate A3 observation harness (`split=real`, observation only) |

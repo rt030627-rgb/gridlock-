@@ -451,3 +451,27 @@ calibration 272·270 변동 0(구제 0, 역행 0). 골든 5/168 변동(모두 �
 ### 4. 문서·테스트
 - README 4개국어: `gridlock batch` 항목에 `--pitch-lock`/`--pitch`, 실패 이유, `outcome`/`summary`/`files` 설명 추가; exit code 3 행에 `outcome` 구분 문구; 모듈 표 `batch.py` 행 갱신.
 - 신규 `tests/test_v066_round12.py` 12건(재귀 포함 변환, 부분/전체 실패 구분, 이유 기록, 리포트 파일, 피치 락·지정값·첫 프레임 실패 폴백·락 없음 비교, 팔레트+피치 동시, 파서 옵션, A2 계약 유지).
+
+## 미출시 · `test/a4-mcp` — MCP 서버 (도구 4개)
+
+**요청(2026-12-24):** ① MCP 서버 — 에이전트가 GridLock을 도구로 직접 호출, 도구 4개 이하: `convert`(이미지 하나), `batch`(폴더 배치), `sheet`(시트/atlas), `parts`(파츠 제안/내보내기) ② 결과는 A2 JSON 계약 그대로, 실패 이유도 그대로 ③ 의존성 최소 — 코어에 새 의존성 금지, MCP는 선택 설치로 분리 ④ README에 에이전트 연결 방법 문서화. `main`·태그·버전 불변(0.6.5).
+
+### 1. 선택 설치 — `pyproject.toml`
+- `[project.optional-dependencies]`에 `mcp = ["mcp>=1.0,<2"]` 추가. 코어 `dependencies`(Pillow, numpy) 변경 없음. `mcp` 1.x의 `FastMCP`를 쓰고 2.x는 `MCPServer`로 이름이 바뀌어 `<2`로 고정.
+- `scripts/check_licenses.py`: `OPTIONAL_DEPS = ("mcp",)` — 설치돼 있으면 의존성 클로저에 포함해 감사, 없으면 건너뜀(코어 CI는 그대로). 설치 시 클로저 34개 패키지 0 copyleft.
+
+### 2. 모듈 구조
+- `gridlock/mcp_tools.py` — MCP SDK를 import하지 않는 순수 파이썬 도구 본체. `convert`/`batch`/`sheet`는 `gridlock.cli.main([... , "--json"])`을 stdout 캡처로 실행해 CLI `--json` JSON 객체를 그대로 돌려준다(계약·exit code·`error.code` 동일). `parts`는 Stage A(snap) → `parts.propose_parts` → `parts_export` 빌더로 zip/aseprite를 내보내고 같은 모양의 JSON(`ok`, `command`, `exit_code`, `outputs`, `pitch`, `palette_count`, `warnings`, `mixel_warning`, `parts`, `part_count`, `boundary`)을 만든다.
+- `gridlock/mcp_server.py` — `mcp.server.fastmcp.FastMCP`로 4개 도구를 등록하는 `build_server()`와 `run(transport="stdio")`. 이 모듈을 import할 때만 MCP SDK가 필요하다.
+- `gridlock/parts_export.py` — Parts ZIP(`build_parts_zip`)과 `.aseprite`(`build_aseprite_bytes`) 공용 빌더. `server/parts_state.py:export_parts_zip`이 이 빌더를 쓰도록 바꿔 스튜디오와 MCP가 같은 바이트를 만든다(기존 스튜디오 테스트 49건 통과).
+- `gridlock/cli.py` — `gridlock mcp [--transport stdio]` 하위 명령. SDK가 없으면 `E_MCP_MISSING` + exit 2로 설치 명령을 안내, 시작 실패는 exit 1(`E_MCP_START`).
+
+### 3. 도구 (4개)
+- `convert(input, output?, mode="snap"|"pixelize", pitch?, grid?, size=32, palette_size?, outline?, deterministic_png?, report?)` — CLI `snap`/`pixelize --json` 그대로(+`mode`).
+- `batch(input, output, recursive, overwrite, palette_lock, palette_file, pitch_lock, pitch, scale, strict, palette_size, report)` — CLI `batch --json` 그대로: `outcome`, `summary`, `files`, `pitch_source`, 실패 엔트리 `error_code`/`error_message`.
+- `sheet(inputs[], output, scale, atlas_palette_mode, lock_grid, recursive, palette_size, pid)` — CLI `sheet --json` 그대로: `frames`, `frames_detail`.
+- `parts(input, output?, format="zip"|"aseprite"|"none", pitch?, grid?, palette_size?, outline?, max_parts?, min_part_px?, target_parts?)` — format 미지정 시 output 확장자(`.zip`/`.aseprite`)에서 정하고 없으면 `none`(제안만).
+
+### 4. 문서·테스트
+- README 4개국어: "MCP 서버" 절(설치 `pip install "gridlock[mcp]"`, `gridlock mcp`, Claude Desktop `mcpServers` 설정 JSON, 도구 4개 요약, A2 JSON 계약·exit code 안내, extra 없을 때 `E_MCP_MISSING` exit 2) + 모듈 표 3행(`mcp_server.py`, `mcp_tools.py`, `parts_export.py`) + exit code 1 행에 `mcp` 시작 실패 추가.
+- 신규 `tests/test_v066_round13.py`: 4개 도구의 JSON 계약, 실패 시 같은 `error.code`/exit code, `parts` zip/aseprite가 스튜디오 빌더와 같은 바이트, `pyproject` extra `mcp` 존재·코어 의존성 불변, `gridlock mcp` 하위 명령 등록, SDK 없을 때 `E_MCP_MISSING`(monkeypatch로 import 차단), MCP SDK가 있으면 `build_server()`가 도구 4개만 노출하고 `call_tool`이 JSON을 돌려줌, stdio 클라이언트 왕복(initialize→list_tools→call_tool).

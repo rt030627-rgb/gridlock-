@@ -492,6 +492,21 @@ def cmd_sheet(args) -> int:
     return EXIT_OK
 
 
+def cmd_mcp(args) -> int:
+    """v0.6.6 A4: run the GridLock MCP server (optional: pip install "gridlock[mcp]")."""
+    try:
+        from .mcp_server import run as mcp_run
+    except ModuleNotFoundError as e:
+        return _fail(args, "E_MCP_MISSING",
+                     f'the MCP SDK is not installed ({e.name}); run: pip install "gridlock[mcp]"',
+                     EXIT_INPUT)
+    try:
+        mcp_run(transport=args.transport)
+    except Exception as e:  # noqa: BLE001 - server start failure
+        return _fail(args, "E_MCP_START", e, 1)
+    return EXIT_OK
+
+
 def cmd_serve(args) -> int:  # M2
     from .server.app import serve
 
@@ -607,6 +622,12 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--port", type=int, default=0)
     ap.add_argument("--project")
     ap.set_defaults(func=cmd_app)
+
+    mc = sub.add_parser("mcp", parents=[common],
+                        help='run the GridLock MCP server for AI agents (pip install "gridlock[mcp]")')
+    mc.add_argument("--transport", choices=["stdio"], default="stdio",
+                    help="MCP transport (stdio)")
+    mc.set_defaults(func=cmd_mcp)
 
     return p
 

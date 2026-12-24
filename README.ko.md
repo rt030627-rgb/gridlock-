@@ -126,6 +126,50 @@ ComfyUI를 재시작하면 **GridLock** 카테고리(`GridLock Normalize`, `Grid
 
 **같은 워크플로를 단색 배경 장면에** (`bg_remove=off`).
 
+### MCP 서버 — AI 에이전트가 GridLock을 도구로 직접 호출
+
+GridLock은 **MCP(Model Context Protocol)** 서버로도 돌아, 에이전트(Claude Desktop, Cursor,
+Codex 등 MCP 클라이언트)가 GridLock을 도구로 직접 부릅니다. MCP SDK는 선택 설치(extra)라
+코어 의존성은 numpy + Pillow 그대로입니다:
+
+```bash
+pip install "gridlock[mcp]"
+gridlock mcp          # stdio 서버 (stdin/stdout으로 JSON-RPC)
+```
+
+MCP 클라이언트 설정(예: Claude Desktop `claude_desktop_config.json`)에 추가:
+
+```json
+{
+  "mcpServers": {
+    "gridlock": {
+      "command": "gridlock",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+`gridlock`이 PATH에 없으면 `"command": "python", "args": ["-m", "gridlock.cli", "mcp"]`
+(또는 venv의 Python 경로)를 쓰세요. 도구는 **4개**입니다:
+
+- **`convert`** — 이미지 하나. `mode="snap"`은 격자 복원(`pitch="4"` 또는 `grid="32x24"`로
+  탐지 생략), `mode="pixelize"`는 긴 변 `size`픽셀로 리샘플.
+- **`batch`** — 폴더 하나. `recursive`, `overwrite`, `palette_lock` / `palette_file`,
+  `pitch_lock` / `pitch`, `scale`, `strict`, `report`. 파일 하나가 실패해도 나머지를 계속합니다.
+- **`sheet`** — 시트 ZIP(atlas). `inputs`(파일/폴더), `scale`, `atlas_palette_mode`
+  (`shared` / `per_frame` / `shared_order`), `lock_grid`, `recursive`, `pid`.
+- **`parts`** — 파츠 제안 + 내보내기. `format="zip"`(파츠별 1× PNG + `palette.gpl` +
+  `parts.json`) 또는 `"aseprite"`(멀티 레이어), `pitch` / `grid`, `max_parts`, `min_part_px`,
+  `target_parts`.
+
+모든 도구는 CLI `--json`과 같은 JSON 계약을 돌려줍니다(아래 "CLI 종료 코드" 참고): `ok`,
+`command`, `exit_code`, `input`, `outputs`, `pitch`, `palette_count`, `warnings`,
+`mixel_warning`, 실패 시 `error: {code, message}` — 이유 코드와 종료 코드도 같습니다. 격자가
+불확실하거나 배치가 부분 실패하면 전송 오류가 아니라 `ok: false, exit_code: 3`으로 돌아오고
+(배치는 `outcome: "partial_failure"` 추가), extra 없이 `gridlock mcp`를 부르면 `E_MCP_MISSING`과
+함께 종료 코드 2로 설치 명령을 알려 줍니다.
+
 ### 다운로드 검증
 
 각 릴리스에 `SHA256SUMS.txt`가 첨부됩니다. `sha256sum -c SHA256SUMS.txt`(Linux/macOS) 또는 PowerShell에서 `Get-FileHash .\GridLock-*.zip -Algorithm SHA256`으로 확인하세요.
@@ -245,7 +289,7 @@ v0.5.7부터 다운로드 헤더가 RFC 5987(`filename` ASCII 폴백 + UTF-8 `fi
 | 코드 | 뜻 |
 | :--- | :--- |
 | `0` | 성공 |
-| `1` | `serve` / `app` 전용: 앱 창 또는 로컬 서버가 뜨지 못함 |
+| `1` | `serve` / `app` 전용: 앱 창 또는 로컬 서버가 뜨지 못함 (`mcp`: 서버 시작 실패) |
 | `2` | 인자·옵션 오류 (`E_BAD_GRID_OVERRIDE`, `E_INPUT_FORMAT`, `E_INPUT_NOT_DIR`, `E_BAD_SCALE` …) |
 | `3` | 격자가 불확실함(`snap`) / 배치에 실패·불확실 프레임 있음 (배치 `--json`은 `outcome`으로 `ok`·`ambiguous`·`partial_failure`·`failed`를 구분) |
 | `4` | 게이트 검사용 예약 (현재 발행 안 함) |
@@ -268,7 +312,10 @@ v0.5.7부터 다운로드 헤더가 RFC 5987(`filename` ASCII 폴백 + UTF-8 `fi
 | `gridlock/server/` | FastAPI 로컬 스튜디오: 업로드, 라이브 프리뷰, 내보내기, 보안(허용목록·`#token` 교환·If-Match·Origin), 네이티브 저장 브리지(`bridge.py`), 패키지 스모크 테스트(`smoke.py`) |
 | `gridlock/server/static/` | 스튜디오 셸(`index.html`, `styles.css`), `js/app.js`, `js/i18n.js` (EN/KO/JA/ZH 사전) |
 | `packaging/` | 데스크톱 앱 진입점, PyInstaller 스펙, 아이콘 생성기, 릴리스 제약 파일 |
-| `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `sheet` / `serve` / `app`, `--json`, 종료 코드 0/1/2/3/4/5/6/7/8 |
+| `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `sheet` / `serve` / `app` / `mcp`, `--json`, 종료 코드 0/1/2/3/4/5/6/7/8 |
+| `gridlock/mcp_server.py` | MCP 서버(선택 extra `gridlock[mcp]`): 도구 4개 `convert` / `batch` / `sheet` / `parts`, `--json`과 같은 JSON 계약 |
+| `gridlock/mcp_tools.py` | SDK 없이도 부를 수 있는 MCP 도구 본체: CLI `--json` 경로 실행 + `parts` 제안/내보내기(zip · aseprite) |
+| `gridlock/parts_export.py` | Parts ZIP / `.aseprite` 공용 빌더(스튜디오와 MCP가 같은 바이트를 만듦) |
 | `gridlock/batch.py` | 폴더 배치: 상대 경로 보존, skip/overwrite, 팔레트 락, 피치 락(`--pitch-lock` / `--pitch`), 파일별 오류 격리와 이유 코드 |
 | `gridlock/server/sheet.py` | 다중 프레임 시트: 프레임 인덱스, 원자적 팔레트 락 잡, 배율 동기화 시트 ZIP |
 | `scripts/eval_real.py` | Gate A3 관측 하네스 (`split=real`, 관측 전용) |

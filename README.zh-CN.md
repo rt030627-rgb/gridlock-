@@ -118,6 +118,48 @@ numpy 和 Pillow，ComfyUI 环境已自带。文件夹名保持 `gridlock-`（�
 
 **同一工作流用于纯色背景场景**（`bg_remove=off`）。
 
+### MCP 服务器 — 让 AI 智能体把 GridLock 当作工具调用
+
+GridLock 也可以作为 **MCP（Model Context Protocol）** 服务器运行，让智能体（Claude Desktop、
+Cursor、Codex 等 MCP 客户端）直接以工具方式调用 GridLock。MCP SDK 是可选安装（extra），
+核心依赖仍是 numpy + Pillow：
+
+```bash
+pip install "gridlock[mcp]"
+gridlock mcp          # stdio 服务器（stdin/stdout 上的 JSON-RPC）
+```
+
+在 MCP 客户端配置（例如 Claude Desktop 的 `claude_desktop_config.json`）中加入：
+
+```json
+{
+  "mcpServers": {
+    "gridlock": {
+      "command": "gridlock",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+如果 PATH 中没有 `gridlock`，用 `"command": "python", "args": ["-m", "gridlock.cli", "mcp"]`
+（或 venv 的 Python）。共 **4 个工具**：
+
+- **`convert`** — 单张图片。`mode="snap"` 恢复网格（可用 `pitch="4"` 或 `grid="32x24"` 跳过检测），
+  `mode="pixelize"` 按长边 `size` 像素重采样。
+- **`batch`** — 一个文件夹。`recursive`、`overwrite`、`palette_lock` / `palette_file`、
+  `pitch_lock` / `pitch`、`scale`、`strict`、`report`。单个文件失败不会中断其余文件。
+- **`sheet`** — 精灵表 ZIP（atlas）。`inputs`（文件/文件夹）、`scale`、`atlas_palette_mode`
+  （`shared` / `per_frame` / `shared_order`）、`lock_grid`、`recursive`、`pid`。
+- **`parts`** — 部件提案 + 导出。`format="zip"`（每个部件 1× PNG + `palette.gpl` + `parts.json`）
+  或 `"aseprite"`（多图层）、`pitch` / `grid`、`max_parts`、`min_part_px`、`target_parts`。
+
+所有工具返回与 CLI `--json` 相同的 JSON 契约（见下方“CLI 退出码”）：`ok`、`command`、
+`exit_code`、`input`、`outputs`、`pitch`、`palette_count`、`warnings`、`mixel_warning`，失败时
+`error: {code, message}`——原因码和退出码也相同。网格不确定或批量部分失败时返回 `ok: false,
+exit_code: 3`（批量附带 `outcome: "partial_failure"`），而不是传输错误。未安装 extra 时运行
+`gridlock mcp` 会以 `E_MCP_MISSING` 和退出码 2 提示安装命令。
+
 ### 校验下载
 
 每个发布附带 `SHA256SUMS.txt`。用 `sha256sum -c SHA256SUMS.txt`（Linux/macOS）或在 PowerShell 中执行 `Get-FileHash .\GridLock-*.zip -Algorithm SHA256` 进行核对。
@@ -236,7 +278,7 @@ numpy 和 Pillow，ComfyUI 环境已自带。文件夹名保持 `gridlock-`（�
 | 代码 | 含义 |
 | :--- | :--- |
 | `0` | 成功 |
-| `1` | 仅 `serve` / `app`：应用窗口或本地服务器未能启动 |
+| `1` | 仅 `serve` / `app`：应用窗口或本地服务器未能启动（`mcp`：服务器启动失败） |
 | `2` | 参数/选项错误（`E_BAD_GRID_OVERRIDE`、`E_INPUT_FORMAT`、`E_INPUT_NOT_DIR`、`E_BAD_SCALE` …） |
 | `3` | 网格不确定（`snap`）／批量中有失败或不确定的帧（批量 `--json` 用 `outcome` 区分 `ok`、`ambiguous`、`partial_failure`、`failed`） |
 | `4` | 预留给门禁检查（当前不发出） |
@@ -259,7 +301,10 @@ numpy 和 Pillow，ComfyUI 环境已自带。文件夹名保持 `gridlock-`（�
 | `gridlock/server/` | FastAPI 本地工作台：上传、实时预览、导出、安全（白名单 · `#token` 交换 · If-Match · Origin）、原生保存桥（`bridge.py`）、打包冒烟测试（`smoke.py`） |
 | `gridlock/server/static/` | 工作台外壳（`index.html`, `styles.css`）、`js/app.js`、`js/i18n.js`（EN/KO/JA/ZH 词典） |
 | `packaging/` | 桌面应用入口、PyInstaller 规格、图标生成器、发布约束文件 |
-| `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `sheet` / `serve` / `app`，`--json`，退出码 0/1/2/3/4/5/6/7/8 |
+| `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `sheet` / `serve` / `app` / `mcp`，`--json`，退出码 0/1/2/3/4/5/6/7/8 |
+| `gridlock/mcp_server.py` | MCP 服务器（可选 extra `gridlock[mcp]`）：4 个工具 `convert` / `batch` / `sheet` / `parts`，与 `--json` 相同的 JSON 契约 |
+| `gridlock/mcp_tools.py` | 不依赖 SDK 也能调用的 MCP 工具本体：运行 CLI `--json` 路径 + `parts` 提案/导出（zip · aseprite） |
+| `gridlock/parts_export.py` | Parts ZIP / `.aseprite` 共用构建器（Studio 与 MCP 生成相同字节） |
 | `gridlock/batch.py` | 文件夹批量：保留相对路径、skip/overwrite、调色板锁定、间距锁定（`--pitch-lock` / `--pitch`）、按文件隔离错误并记录原因代码 |
 | `gridlock/server/sheet.py` | 多帧图集：帧索引、原子调色板锁定任务、倍率同步图集 ZIP 导出 |
 | `scripts/eval_real.py` | Gate A3 观测工具（`split=real`，仅观测） |

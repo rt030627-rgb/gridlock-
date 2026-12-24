@@ -11,6 +11,8 @@ import sys
 
 COPYLEFT_MARKERS = ("GPL", "AGPL", "LGPL", "GNU General Public", "GNU Lesser", "GNU Affero")
 ROOT_DEPS = ("Pillow", "numpy", "fastapi", "uvicorn", "httpx", "python-multipart", "pywebview")
+# Optional extras (``pip install "gridlock[mcp]"``): audited when installed, skipped otherwise.
+OPTIONAL_DEPS = ("mcp",)
 
 NORM = re.compile(r"[-_.]+")
 
@@ -40,7 +42,8 @@ def closure() -> dict:
     missing = [_norm(r) for r in ROOT_DEPS if _norm(r) not in dists]
     if missing:
         raise SystemExit("FAIL: declared root dependencies not installed: " + ", ".join(missing))
-    stack = [_norm(r) for r in ROOT_DEPS]
+    roots = list(ROOT_DEPS) + [r for r in OPTIONAL_DEPS if _norm(r) in dists]
+    stack = [_norm(r) for r in roots]
     while stack:
         n = stack.pop()
         if n in seen:
