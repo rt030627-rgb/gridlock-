@@ -473,5 +473,6 @@ calibration 272·270 변동 0(구제 0, 역행 0). 골든 5/168 변동(모두 �
 - `parts(input, output?, format="zip"|"aseprite"|"none", pitch?, grid?, palette_size?, outline?, max_parts?, min_part_px?, target_parts?)` — format 미지정 시 output 확장자(`.zip`/`.aseprite`)에서 정하고 없으면 `none`(제안만).
 
 ### 4. 문서·테스트
-- README 4개국어: "MCP 서버" 절(설치 `pip install "gridlock[mcp]"`, `gridlock mcp`, Claude Desktop `mcpServers` 설정 JSON, 도구 4개 요약, A2 JSON 계약·exit code 안내, extra 없을 때 `E_MCP_MISSING` exit 2) + 모듈 표 3행(`mcp_server.py`, `mcp_tools.py`, `parts_export.py`) + exit code 1 행에 `mcp` 시작 실패 추가.
+- README 4개국어: "MCP 서버" 절(설치 `pip install -e ".[mcp]"`, `gridlock mcp`, Claude Desktop `mcpServers` 설정 JSON, 도구 4개 요약, A2 JSON 계약·exit code 안내, extra 없을 때 `E_MCP_MISSING` exit 2) + 모듈 표 3행(`mcp_server.py`, `mcp_tools.py`, `parts_export.py`) + exit code 1 행에 `mcp` 시작 실패 추가.
+- **정정:** 설치 안내를 처음엔 `pip install "gridlock[mcp]"`로 적었는데, PyPI의 `gridlock`은 다른 사람의 패키지(Coupled gridding library)라 그 명령은 남의 패키지를 설치한다. GridLock은 PyPI에 없으므로 소스 체크아웃 기준 `pip install -e ".[mcp]"`로 바꾸고 README에 "PyPI에 게시되지 않음" 한 줄을 붙였다. `test_v066_round13.py`가 이 문구를 지킨다(15건).
 - 신규 `tests/test_v066_round13.py`: 4개 도구의 JSON 계약, 실패 시 같은 `error.code`/exit code, `parts` zip/aseprite가 스튜디오 빌더와 같은 바이트, `pyproject` extra `mcp` 존재·코어 의존성 불변, `gridlock mcp` 하위 명령 등록, SDK 없을 때 `E_MCP_MISSING`(monkeypatch로 import 차단), MCP SDK가 있으면 `build_server()`가 도구 4개만 노출하고 `call_tool`이 JSON을 돌려줌, stdio 클라이언트 왕복(initialize→list_tools→call_tool).

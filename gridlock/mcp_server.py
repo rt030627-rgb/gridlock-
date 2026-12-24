@@ -2,7 +2,7 @@
 
 Optional install::
 
-    pip install "gridlock[mcp]"
+    pip install -e ".[mcp]"
     gridlock mcp                      # stdio (Claude Desktop, Cursor, Codex…)
 
 The MCP SDK is imported only when this module is imported, so the core package

@@ -150,9 +150,11 @@ Cursor, Codex, or any MCP client) calls GridLock directly as tools. The MCP SDK 
 optional extra — the core install stays numpy + Pillow:
 
 ```bash
-pip install "gridlock[mcp]"
+pip install -e ".[mcp]"
 gridlock mcp          # stdio server (JSON-RPC on stdin/stdout)
 ```
+
+(Installed from a source checkout — GridLock is not published on PyPI; the extra only exists in this repository's `pyproject.toml`.)
 
 Add it to the MCP client config, e.g. Claude Desktop `claude_desktop_config.json`:
 
@@ -333,7 +335,7 @@ code says *why* a run failed:
 | `gridlock/server/static/` | Studio shell (`index.html`, `styles.css`), `js/app.js`, `js/i18n.js` (EN/KO/JA/ZH dictionaries) |
 | `packaging/` | Desktop app entry point, PyInstaller spec, icon generator, release constraints |
 | `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `sheet` / `serve` / `app` / `mcp`, `--json`, exit codes 0/1/2/3/4/5/6/7/8 |
-| `gridlock/mcp_server.py` | MCP server (optional extra `gridlock[mcp]`): 4 tools `convert` / `batch` / `sheet` / `parts`, same JSON contract as `--json` |
+| `gridlock/mcp_server.py` | MCP server (optional extra `.[mcp]`): 4 tools `convert` / `batch` / `sheet` / `parts`, same JSON contract as `--json` |
 | `gridlock/mcp_tools.py` | MCP tool bodies without the SDK: run the CLI `--json` path, plus `parts` propose/export (zip · aseprite) |
 | `gridlock/parts_export.py` | Shared Parts ZIP / `.aseprite` builders (Studio and MCP produce identical bytes) |
 | `gridlock/batch.py` | Folder batch: relpath-preserving, skip/overwrite, palette lock, pitch lock (`--pitch-lock` / `--pitch`), per-file error isolation with reason codes |

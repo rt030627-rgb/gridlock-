@@ -125,9 +125,11 @@ Cursor、Codex 等 MCP 客户端）直接以工具方式调用 GridLock。MCP SD
 核心依赖仍是 numpy + Pillow：
 
 ```bash
-pip install "gridlock[mcp]"
+pip install -e ".[mcp]"
 gridlock mcp          # stdio 服务器（stdin/stdout 上的 JSON-RPC）
 ```
+
+（从源码检出安装 — GridLock 未发布到 PyPI，这个 extra 只存在于本仓库的 `pyproject.toml`。）
 
 在 MCP 客户端配置（例如 Claude Desktop 的 `claude_desktop_config.json`）中加入：
 
@@ -302,7 +304,7 @@ exit_code: 3`（批量附带 `outcome: "partial_failure"`），而不是传输�
 | `gridlock/server/static/` | 工作台外壳（`index.html`, `styles.css`）、`js/app.js`、`js/i18n.js`（EN/KO/JA/ZH 词典） |
 | `packaging/` | 桌面应用入口、PyInstaller 规格、图标生成器、发布约束文件 |
 | `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `sheet` / `serve` / `app` / `mcp`，`--json`，退出码 0/1/2/3/4/5/6/7/8 |
-| `gridlock/mcp_server.py` | MCP 服务器（可选 extra `gridlock[mcp]`）：4 个工具 `convert` / `batch` / `sheet` / `parts`，与 `--json` 相同的 JSON 契约 |
+| `gridlock/mcp_server.py` | MCP 服务器（可选 extra `.[mcp]`）：4 个工具 `convert` / `batch` / `sheet` / `parts`，与 `--json` 相同的 JSON 契约 |
 | `gridlock/mcp_tools.py` | 不依赖 SDK 也能调用的 MCP 工具本体：运行 CLI `--json` 路径 + `parts` 提案/导出（zip · aseprite） |
 | `gridlock/parts_export.py` | Parts ZIP / `.aseprite` 共用构建器（Studio 与 MCP 生成相同字节） |
 | `gridlock/batch.py` | 文件夹批量：保留相对路径、skip/overwrite、调色板锁定、间距锁定（`--pitch-lock` / `--pitch`）、按文件隔离错误并记录原因代码 |

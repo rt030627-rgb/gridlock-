@@ -134,9 +134,11 @@ Desktop、Cursor、Codex などの MCP クライアント）が GridLock をツ�
 MCP SDK は任意インストール（extra）なので、コアの依存は numpy + Pillow のままです:
 
 ```bash
-pip install "gridlock[mcp]"
+pip install -e ".[mcp]"
 gridlock mcp          # stdio サーバー（stdin/stdout で JSON-RPC）
 ```
+
+（ソースのチェックアウトからインストールします — GridLock は PyPI に公開しておらず、この extra はこのリポジトリの `pyproject.toml` にだけあります。）
 
 MCP クライアントの設定（例: Claude Desktop の `claude_desktop_config.json`）に追加:
 
@@ -314,7 +316,7 @@ v0.5.7 からダウンロードヘッダは RFC 5987（`filename` ASCII フォ�
 | `gridlock/server/static/` | スタジオシェル（`index.html`, `styles.css`）、`js/app.js`、`js/i18n.js`（EN/KO/JA/ZH 辞書） |
 | `packaging/` | デスクトップアプリのエントリポイント、PyInstaller スペック、アイコン生成器、リリース制約ファイル |
 | `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `sheet` / `serve` / `app` / `mcp`、`--json`、終了コード 0/1/2/3/4/5/6/7/8 |
-| `gridlock/mcp_server.py` | MCP サーバー（任意 extra `gridlock[mcp]`）: ツール 4 つ `convert` / `batch` / `sheet` / `parts`、`--json` と同じ JSON 契約 |
+| `gridlock/mcp_server.py` | MCP サーバー（任意 extra `.[mcp]`）: ツール 4 つ `convert` / `batch` / `sheet` / `parts`、`--json` と同じ JSON 契約 |
 | `gridlock/mcp_tools.py` | SDK なしでも呼べる MCP ツール本体: CLI `--json` 経路の実行 + `parts` 提案/書き出し（zip · aseprite） |
 | `gridlock/parts_export.py` | Parts ZIP / `.aseprite` の共通ビルダー（スタジオと MCP が同じバイトを生成） |
 | `gridlock/batch.py` | フォルダ一括：相対パス保持、skip/overwrite、パレットロック、ピッチロック（`--pitch-lock` / `--pitch`）、ファイル別エラー分離と理由コード |

@@ -133,9 +133,11 @@ Codex 등 MCP 클라이언트)가 GridLock을 도구로 직접 부릅니다. MCP
 코어 의존성은 numpy + Pillow 그대로입니다:
 
 ```bash
-pip install "gridlock[mcp]"
+pip install -e ".[mcp]"
 gridlock mcp          # stdio 서버 (stdin/stdout으로 JSON-RPC)
 ```
+
+(소스 체크아웃에서 설치하는 방식이에요 — GridLock은 PyPI에 올라가 있지 않고, 이 extra는 이 저장소 `pyproject.toml`에만 있습니다.)
 
 MCP 클라이언트 설정(예: Claude Desktop `claude_desktop_config.json`)에 추가:
 
@@ -313,7 +315,7 @@ v0.5.7부터 다운로드 헤더가 RFC 5987(`filename` ASCII 폴백 + UTF-8 `fi
 | `gridlock/server/static/` | 스튜디오 셸(`index.html`, `styles.css`), `js/app.js`, `js/i18n.js` (EN/KO/JA/ZH 사전) |
 | `packaging/` | 데스크톱 앱 진입점, PyInstaller 스펙, 아이콘 생성기, 릴리스 제약 파일 |
 | `gridlock/cli.py` | `snap` / `pixelize` / `bench` / `batch` / `sheet` / `serve` / `app` / `mcp`, `--json`, 종료 코드 0/1/2/3/4/5/6/7/8 |
-| `gridlock/mcp_server.py` | MCP 서버(선택 extra `gridlock[mcp]`): 도구 4개 `convert` / `batch` / `sheet` / `parts`, `--json`과 같은 JSON 계약 |
+| `gridlock/mcp_server.py` | MCP 서버(선택 extra `.[mcp]`): 도구 4개 `convert` / `batch` / `sheet` / `parts`, `--json`과 같은 JSON 계약 |
 | `gridlock/mcp_tools.py` | SDK 없이도 부를 수 있는 MCP 도구 본체: CLI `--json` 경로 실행 + `parts` 제안/내보내기(zip · aseprite) |
 | `gridlock/parts_export.py` | Parts ZIP / `.aseprite` 공용 빌더(스튜디오와 MCP가 같은 바이트를 만듦) |
 | `gridlock/batch.py` | 폴더 배치: 상대 경로 보존, skip/overwrite, 팔레트 락, 피치 락(`--pitch-lock` / `--pitch`), 파일별 오류 격리와 이유 코드 |

@@ -85,7 +85,7 @@ def test_cli_mcp_without_sdk_exits_2_with_install_hint(monkeypatch, capsys):
     assert rc == 2
     j = json.loads(out[-1])
     assert j["error"]["code"] == "E_MCP_MISSING"
-    assert "gridlock[mcp]" in j["error"]["message"]
+    assert ".[mcp]" in j["error"]["message"]
 
 
 # --- 2) tool JSON contract --------------------------------------------------
@@ -285,3 +285,14 @@ def test_stdio_client_roundtrip_lists_and_calls(tmp_path):
                 assert payload["ok"] is True and payload["command"] == "convert"
 
     asyncio.run(run())
+
+def test_mcp_install_hint_points_at_the_local_extra_not_pypi():
+    """``gridlock`` on PyPI is someone else's package — never tell users to pip install it."""
+    files = ["README.md", "README.ko.md", "README.ja.md", "README.zh-CN.md",
+             "gridlock/cli.py", "gridlock/mcp_server.py", "gridlock/mcp_tools.py",
+             "scripts/check_licenses.py"]
+    for rel in files:
+        text = (ROOT / rel).read_text(encoding="utf-8")
+        assert 'pip install "gridlock[mcp]"' not in text, rel
+        assert 'gridlock[mcp]' not in text, rel
+    assert 'pip install -e ".[mcp]"' in (ROOT / "README.md").read_text(encoding="utf-8")

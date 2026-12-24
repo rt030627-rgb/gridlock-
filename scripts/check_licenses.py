@@ -11,7 +11,7 @@ import sys
 
 COPYLEFT_MARKERS = ("GPL", "AGPL", "LGPL", "GNU General Public", "GNU Lesser", "GNU Affero")
 ROOT_DEPS = ("Pillow", "numpy", "fastapi", "uvicorn", "httpx", "python-multipart", "pywebview")
-# Optional extras (``pip install "gridlock[mcp]"``): audited when installed, skipped otherwise.
+# Optional extras (``pip install -e ".[mcp]"``): audited when installed, skipped otherwise.
 OPTIONAL_DEPS = ("mcp",)
 
 NORM = re.compile(r"[-_.]+")

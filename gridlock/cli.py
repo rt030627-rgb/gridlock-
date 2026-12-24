@@ -493,12 +493,12 @@ def cmd_sheet(args) -> int:
 
 
 def cmd_mcp(args) -> int:
-    """v0.6.6 A4: run the GridLock MCP server (optional: pip install "gridlock[mcp]")."""
+    """v0.6.6 A4: run the GridLock MCP server (optional: pip install -e ".[mcp]")."""
     try:
         from .mcp_server import run as mcp_run
     except ModuleNotFoundError as e:
         return _fail(args, "E_MCP_MISSING",
-                     f'the MCP SDK is not installed ({e.name}); run: pip install "gridlock[mcp]"',
+                     f'the MCP SDK is not installed ({e.name}); run: pip install -e ".[mcp]"',
                      EXIT_INPUT)
     try:
         mcp_run(transport=args.transport)
@@ -624,7 +624,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.set_defaults(func=cmd_app)
 
     mc = sub.add_parser("mcp", parents=[common],
-                        help='run the GridLock MCP server for AI agents (pip install "gridlock[mcp]")')
+                        help='run the GridLock MCP server for AI agents (pip install -e ".[mcp]")')
     mc.add_argument("--transport", choices=["stdio"], default="stdio",
                     help="MCP transport (stdio)")
     mc.set_defaults(func=cmd_mcp)

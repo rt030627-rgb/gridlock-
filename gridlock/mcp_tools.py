@@ -5,7 +5,7 @@ Every tool returns the same JSON contract as the CLI ``--json`` output
 ``palette_count``, ``warnings``, ``mixel_warning``, ``error`` …), because it
 runs the CLI itself and returns its JSON verbatim.  ``gridlock.mcp_server``
 binds these four functions to the Model Context Protocol (optional install:
-``pip install "gridlock[mcp]"``).
+``pip install -e ".[mcp]"``).
 """
 
 from __future__ import annotations
