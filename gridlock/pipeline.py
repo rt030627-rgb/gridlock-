@@ -257,7 +257,8 @@ def run_stage_a(
 
     # v0.6.5: diagnostic only — mixed-pixel-size (mixel) warning; never alters idx
     try:
-        mxw = mixel_warning(rgba, a0.fg, edges_x, edges_y, sample.opaque, sample.var)
+        mxw = mixel_warning(rgba, a0.fg, edges_x, edges_y, sample.opaque, sample.var,
+                             mode=("pixelize" if (mode == "pixelize" and target_size) else "snap"))
     except Exception:  # noqa: BLE001 - a diagnostic must never fail a run
         mxw = {"warn": False, "mixed_cells": 0, "fg_cells": int(sample.opaque.sum()), "ratio": 0.0}
 

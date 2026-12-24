@@ -34,6 +34,12 @@
     partsBrushSize: 2,
     partsOverlay: null,     // cached overlay canvas
     partsStroke: null,
+    partsStrokeCanvas: null, // v0.6.5: live preview of the brush stroke
+    partsLineOn: false,      // v0.6.5: draw-a-line split tool
+    partsLinePts: null,      // [[c,r], ...] while dragging
+    partsLineCanvas: null,   // live preview of the drawn line
+    partsBusy: false,        // v0.6.5: proposal request in flight
+    partsBusyMsg: "",
     paletteLockApplied: false,     // v2.0 Step 2: palette lock was applied to this sheet
     before: null,        // HTMLImageElement of source
     beforeURL: null,
@@ -790,6 +796,8 @@
       ctx.drawImage(chk, 0, 0);
       ctx.drawImage(after, 0, 0);
       if (state.partsPartMap && state.partsOverlay) ctx.drawImage(state.partsOverlay, 0, 0);
+      if (state.partsStrokeCanvas) ctx.drawImage(state.partsStrokeCanvas, 0, 0);
+      if (state.partsLineCanvas) ctx.drawImage(state.partsLineCanvas, 0, 0);
       ctx.restore();
     }
     function drawBeforeClip(x0, x1) {
@@ -2080,6 +2088,7 @@
     vp.addEventListener("pointerdown", function (e) {
       if (e.target.closest("#split-handle")) { state.draggingSplit = true; return; }
       if (state.partsBrushOn && state.partsPartMap) { partsBrushDown(e); vp.setPointerCapture(e.pointerId); return; }
+      if (state.partsLineOn && state.partsPartMap) { partsLineDown(e); vp.setPointerCapture(e.pointerId); return; }
       if (state.wandOn && state.result) { wandClick(e); return; }
       if (state.maskOn && state.result) { maskClick(e); return; }
       state.draggingPan = true;
@@ -2090,6 +2099,7 @@
     });
     vp.addEventListener("pointermove", function (e) {
       if (state.partsStroke) { partsBrushMove(e); return; }
+      if (state.partsLinePts) { partsLineMove(e); return; }
       if (state.draggingSplit) {
         const r = vp.getBoundingClientRect();
         const x = (e.clientX - r.left - state.panX) / (state.imgW * state.zoom);
@@ -2109,6 +2119,7 @@
     ["pointerup", "pointercancel"].forEach(function (ev) {
       vp.addEventListener(ev, function (e) {
         if (state.partsStroke) { partsBrushUp(); }
+        if (state.partsLinePts) { partsLineUp(); }
         const cs = state._clickStart;
         state._clickStart = null;
         state.draggingPan = false; state.draggingSplit = false;
@@ -2241,8 +2252,19 @@
     // v2.0 Step 4: Parts Split (Beta)
     if ($("parts-propose")) $("parts-propose").addEventListener("click", partsPropose);
     if ($("parts-reset")) $("parts-reset").addEventListener("click", function () {
-      if (state.parts && state.parts.exists) partsEdit("reset", {}, true);
+      // v0.6.5: full reset — drop the proposal and every edit, back to the
+      // empty panel (was: re-propose, which looked like nothing happened)
+      if (!state.parts || !state.parts.exists) return;
+      partsEdit("clear", {}, true).then(function (ok) {
+        if (!ok) return;
+        state.partsSelected = new Set(); state.partsHidden = new Set();
+        state.partsActive = 1; state.partsNewTarget = false; state.partsHover = 0;
+        if ($("parts-new-part")) $("parts-new-part").classList.remove("primary");
+        resetPartsUi();
+        toast(t("toast.partsCleared"));
+      });
     });
+    if ($("parts-line")) $("parts-line").addEventListener("click", partsToggleLine);
     if ($("parts-undo")) $("parts-undo").addEventListener("click", function () { partsEdit("undo", {}, true); });
     if ($("parts-redo")) $("parts-redo").addEventListener("click", function () { partsEdit("redo", {}, true); });
     if ($("parts-merge")) $("parts-merge").addEventListener("click", function () {
@@ -2401,7 +2423,14 @@
   function resetPartsUi() {
     state.parts = null; state.partsPartMap = null; state.partsFid = null;
     state.partsHidden = new Set(); state.partsSelected = new Set();
-    state.partsActive = 1; state.partsNewTarget = false;
+    state.partsActive = 1; state.partsNewTarget = false; state.partsHover = 0;
+    state.partsStroke = null; state.partsLinePts = null;
+    if (state.partsStrokeCanvas) {
+      state.partsStrokeCanvas.getContext("2d").clearRect(0, 0, state.partsStrokeCanvas.width, state.partsStrokeCanvas.height);
+    }
+    if (state.partsLineCanvas) {
+      state.partsLineCanvas.getContext("2d").clearRect(0, 0, state.partsLineCanvas.width, state.partsLineCanvas.height);
+    }
     invalidatePartsOverlay();
     renderPartsList();
   }
@@ -2425,7 +2454,11 @@
         body: JSON.stringify(partsEditBody(op, extra)),
       });
       const j = await r.json().catch(function () { return {}; });
-      if (!r.ok) { toast(t("toast.partsEditFail", { msg: errText(j, r.status) }), true); return false; }
+      if (!r.ok) {
+        if (r.status === 409 && j.revision) state.revision = j.revision;
+        toast(t("toast.partsEditFail", { msg: errText(j, r.status) }), true);
+        return false;
+      }
       parseRevision(r);
       applyPartsPayload(j);
       if (!quiet) toast(t("toast.partsEdited"));
@@ -2439,6 +2472,8 @@
     if (tgtEl && tgtEl.value) body.target_parts = Math.max(2, Math.min(16, parseInt(tgtEl.value, 10) || 8));
     if (maxEl && maxEl.value) body.max_parts = parseInt(maxEl.value, 10) || 24;
     if (minEl && minEl.value) body.min_part_px = parseInt(minEl.value, 10) || 16;
+    if (state.partsBusy) return;
+    partsSetBusy(true);
     try {
       const r = await api(partsUrl("/propose"), {
         method: "POST",
@@ -2450,9 +2485,11 @@
       parseRevision(r);
       state.partsSelected = new Set();
       state.partsHidden = new Set();
+      state.partsActive = 1;
       applyPartsPayload(j);
       toast(t("toast.partsProposed", { count: j.count || 0 }));
     } catch (e) { toast(t("toast.partsProposeFail", { msg: e.message }), true); }
+    finally { partsSetBusy(false); }
   }
   async function partsExport(fmt) {
     if (!state.pid || !state.parts || !state.parts.exists) return;
@@ -2506,8 +2543,18 @@
     ["parts-reset", "parts-undo", "parts-redo"].forEach(function (id) {
       const b = $(id); if (b) b.disabled = !has;
     });
-    if ($("parts-undo")) $("parts-undo").disabled = !(has && j.can_undo);
-    if ($("parts-redo")) $("parts-redo").disabled = !(has && j.can_redo);
+    if ($("parts-undo")) {
+      const nu = (j && j.undo) || 0;
+      $("parts-undo").disabled = !(has && j.can_undo) || state.partsBusy;
+      $("parts-undo").textContent = t("parts.undoN", { n: nu });
+      $("parts-undo").title = t("parts.undoTitle", { n: nu });
+    }
+    if ($("parts-redo")) {
+      const nr = (j && j.redo) || 0;
+      $("parts-redo").disabled = !(has && j.can_redo) || state.partsBusy;
+      $("parts-redo").textContent = t("parts.redoN", { n: nr });
+      $("parts-redo").title = t("parts.redoTitle", { n: nr });
+    }
     ["parts-export-aseprite", "parts-export-zip"].forEach(function (id) {
       const b = $(id); if (b) b.disabled = !has;
     });
@@ -2590,7 +2637,7 @@
       list.appendChild(row);
     });
   }
-  function partsBrushAt(e) {
+  function partsCellAt(e) {
     if (!state.partsPartMap || !state.result) return null;
     const vp = $("viewport").getBoundingClientRect();
     const x = (e.clientX - vp.left - state.panX) / state.zoom;
@@ -2601,52 +2648,223 @@
     if (r < 0 || c < 0 || r >= state.rows || c >= state.cols) return null;
     return { r: r, c: c };
   }
+  function partsCellRect(r, c) {
+    const g = state.result.grid;
+    const W = state.imgW, H = state.imgH;
+    const ex = edgesFromGrid(g, state.cols, W);
+    const ey = edgesYFromGrid(g, state.rows, H);
+    return [ex[c], ey[r], ex[c + 1] - ex[c], ey[r + 1] - ey[r]];
+  }
+  // v0.6.5: live brush preview — every cell the stroke will move is tinted in
+  // the target part's colour the moment the pointer touches it, so the user
+  // sees the reassignment before letting go.
+  function partsStrokeCanvas() {
+    if (!state.partsStrokeCanvas) {
+      const cv = document.createElement("canvas");
+      cv.width = state.imgW; cv.height = state.imgH;
+      state.partsStrokeCanvas = cv;
+    }
+    return state.partsStrokeCanvas;
+  }
+  function paintStrokePreview() {
+    const cv = state.partsStrokeCanvas;
+    if (!cv) return;
+    const c2 = cv.getContext("2d");
+    c2.clearRect(0, 0, cv.width, cv.height);
+    const st = state.partsStroke;
+    if (!st) return;
+    const col = state.partsNewTarget ? "hsl(140,70%,55%)" : partColor(state.partsActive);
+    c2.globalAlpha = 0.55;
+    c2.fillStyle = col;
+    st.coords.forEach(function (xy) {
+      const rc = partsCellRect(xy[1], xy[0]);
+      c2.fillRect(rc[0], rc[1], rc[2], rc[3]);
+    });
+    c2.globalAlpha = 1;
+  }
   function partsBrushStroke(cell) {
     const n = Math.max(1, state.partsBrushSize | 0);
     const half = Math.floor((n - 1) / 2);
     const out = [];
     const pm = state.partsPartMap;
+    const st = state.partsStroke;
     for (let dy = -half; dy <= half; dy++) {
       for (let dx = -half; dx <= half; dx++) {
         const r = cell.r + dy, c = cell.c + dx;
         if (r < 0 || c < 0 || r >= state.rows || c >= state.cols) continue;
         const k = r * state.cols + c;
         if (!pm[k]) continue;              // transparent pixels stay 0
-        if (state.partsStroke.seen.has(k)) continue;
-        state.partsStroke.seen.add(k);
+        if (st.seen.has(k)) continue;
+        // already in the target part: nothing to move, but still show it
+        if (!state.partsNewTarget && pm[k] === state.partsActive) continue;
+        st.seen.add(k);
+        // v0.6.5: move the pixel NOW (optimistic) so the canvas repaints on
+        // the spot; the server request confirms on pointer-up.
+        st.prev[k] = pm[k];
+        pm[k] = st.target;
         out.push([c, r]);
       }
     }
     return out;
   }
   function partsBrushDown(e) {
-    const cell = partsBrushAt(e);
+    const cell = partsCellAt(e);
     if (!cell) return;
-    state.partsStroke = { coords: [], seen: new Set() };
-    partsBrushStroke(cell).forEach(function (xy) { state.partsStroke.coords.push(xy); });
+    const pm = state.partsPartMap;
+    const target = state.partsNewTarget ? (Math.max.apply(null, Array.from(new Set(pm))) + 1) : state.partsActive;
+    state.partsStroke = { coords: [], seen: new Set(), prev: {}, target: target };
+    const add = partsBrushStroke(cell);
+    add.forEach(function (xy) { state.partsStroke.coords.push(xy); });
+    invalidatePartsOverlay();
+    paintStrokePreview();
+    draw();
   }
   function partsBrushMove(e) {
     if (!state.partsStroke) return;
-    const cell = partsBrushAt(e);
+    const cell = partsCellAt(e);
     if (!cell) return;
+    const before = state.partsStroke.coords.length;
     partsBrushStroke(cell).forEach(function (xy) { state.partsStroke.coords.push(xy); });
+    if (state.partsStroke.coords.length !== before) { invalidatePartsOverlay(); paintStrokePreview(); draw(); }
   }
   function partsBrushUp() {
     if (!state.partsStroke) return;
-    const coords = state.partsStroke.coords;
+    const st = state.partsStroke;
+    const coords = st.coords;
     state.partsStroke = null;
-    if (!coords.length) return;
-    if (state.partsNewTarget) partsEdit("reassign", { coords: coords, create_new: true }, true);
-    else partsEdit("reassign", { coords: coords, target_part_id: state.partsActive }, true);
+    if (state.partsStrokeCanvas) {
+      const c2 = state.partsStrokeCanvas.getContext("2d");
+      c2.clearRect(0, 0, state.partsStrokeCanvas.width, state.partsStrokeCanvas.height);
+    }
+    if (!coords.length) { draw(); return; }
+    // the part map was already updated live; the server confirms (or we roll back)
+    const req = state.partsNewTarget
+      ? partsEdit("reassign", { coords: coords, create_new: true }, true)
+      : partsEdit("reassign", { coords: coords, target_part_id: st.target }, true);
+    req.then(function (ok) {
+      if (ok) return;
+      const pm = state.partsPartMap;
+      if (pm) {
+        Object.keys(st.prev).forEach(function (k) { pm[k] = st.prev[k]; });
+        invalidatePartsOverlay(); draw();
+      }
+    });
   }
   function partsToggleBrush() {
     state.partsBrushOn = !state.partsBrushOn;
     if (state.partsBrushOn) {
       state.maskOn = false; state.wandOn = false;
+      state.partsLineOn = false;
       const mt = $("mask-toggle"); if (mt) mt.classList.remove("primary");
+      if ($("parts-line")) $("parts-line").classList.remove("primary");
       renderWandToggle();
     }
     const b = $("parts-brush"); if (b) b.classList.toggle("primary", state.partsBrushOn);
+    if ($("viewport")) $("viewport").style.cursor = (state.partsBrushOn || state.partsLineOn) ? "crosshair" : "";
+  }
+  // v0.6.5: manual line split — drag from one end to the other and the line
+  // becomes the cut: every part it crosses is split in two along it.
+  function partsToggleLine() {
+    state.partsLineOn = !state.partsLineOn;
+    if (state.partsLineOn) {
+      state.maskOn = false; state.wandOn = false; state.partsBrushOn = false;
+      const mt = $("mask-toggle"); if (mt) mt.classList.remove("primary");
+      if ($("parts-brush")) $("parts-brush").classList.remove("primary");
+      renderWandToggle();
+    }
+    const b = $("parts-line"); if (b) b.classList.toggle("primary", state.partsLineOn);
+    if ($("viewport")) $("viewport").style.cursor = (state.partsBrushOn || state.partsLineOn) ? "crosshair" : "";
+  }
+  function partsLineCanvas() {
+    if (!state.partsLineCanvas) {
+      const cv = document.createElement("canvas");
+      cv.width = state.imgW; cv.height = state.imgH;
+      state.partsLineCanvas = cv;
+    }
+    return state.partsLineCanvas;
+  }
+  function paintLinePreview() {
+    const cv = state.partsLineCanvas;
+    if (!cv) return;
+    const c2 = cv.getContext("2d");
+    c2.clearRect(0, 0, cv.width, cv.height);
+    const pts = state.partsLinePts;
+    if (!pts || !pts.length) return;
+    c2.fillStyle = "rgba(255,196,64,0.85)";
+    pts.forEach(function (xy) {
+      const rc = partsCellRect(xy[1], xy[0]);
+      c2.fillRect(rc[0], rc[1], rc[2], rc[3]);
+    });
+  }
+  function partsLineDown(e) {
+    const cell = partsCellAt(e);
+    if (!cell) return;
+    state.partsLinePts = [[cell.c, cell.r]];
+    paintLinePreview();
+    draw();
+  }
+  function partsLineMove(e) {
+    if (!state.partsLinePts) return;
+    const cell = partsCellAt(e);
+    if (!cell) return;
+    const last = state.partsLinePts[state.partsLinePts.length - 1];
+    if (last[0] === cell.c && last[1] === cell.r) return;
+    // walk every cell between the previous point and this one (Bresenham)
+    let x0 = last[0], y0 = last[1];
+    const x1 = cell.c, y1 = cell.r;
+    const dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0);
+    const sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+    let err = dx - dy;
+    for (let guard = 0; guard < 4096; guard++) {
+      if (x0 === x1 && y0 === y1) break;
+      const e2 = 2 * err;
+      if (e2 > -dy) { err -= dy; x0 += sx; }
+      if (e2 < dx) { err += dx; y0 += sy; }
+      state.partsLinePts.push([x0, y0]);
+    }
+    paintLinePreview();
+    draw();
+  }
+  function partsLineUp() {
+    const pts = state.partsLinePts;
+    state.partsLinePts = null;
+    if (!pts || pts.length < 2) {
+      if (state.partsLineCanvas) {
+        state.partsLineCanvas.getContext("2d").clearRect(0, 0, state.partsLineCanvas.width, state.partsLineCanvas.height);
+      }
+      draw();
+      return;
+    }
+    // thin the point list (the server re-rasterises with Bresenham)
+    const thin = [pts[0]];
+    for (let i = 1; i < pts.length; i += 3) thin.push(pts[i]);
+    thin.push(pts[pts.length - 1]);
+    partsEdit("line", { points: thin }, true).then(function (ok) {
+      if (state.partsLineCanvas) {
+        state.partsLineCanvas.getContext("2d").clearRect(0, 0, state.partsLineCanvas.width, state.partsLineCanvas.height);
+      }
+      draw();
+      if (ok) toast(t("toast.partsLineSplit"));
+    });
+  }
+  function partsSetBusy(on, msg) {
+    state.partsBusy = !!on;
+    state.partsBusyMsg = on ? (msg || "") : "";
+    const sec = $("parts-section");
+    if (sec) sec.classList.toggle("busy", !!on);
+    const btn = $("parts-propose");
+    if (btn) {
+      btn.disabled = !!on;
+      btn.textContent = on ? t("parts.proposing") : t("parts.propose");
+    }
+    const sp = $("parts-spinner");
+    if (sp) sp.hidden = !on;
+    const st = $("parts-status");
+    if (st) {
+      st.hidden = !on;
+      st.textContent = on ? t("parts.proposingHint") : "";
+    }
+    if (!on) renderPartsList();
   }
 
   // ---- boot -------------------------------------------------------------

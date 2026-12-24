@@ -585,6 +585,13 @@ MIXEL_RATIO_MIN = 0.30      # minority share must be >= 30 % of the cell
 MIXEL_DELTA_E = 0.08        # the two colours must actually differ (OKLab)
 MIXEL_VAR_GATE = 0.004      # same variance gate as the minority pass
 MIXEL_NEIGH_TOL = 0.10      # OKLab distance that explains a minority colour
+# v0.6.5 (2nd recalibration): a smooth colour gradient across one cell also
+# splits it ~50/50 between two centroids, so ratio alone still fired on soft
+# food/illustration shading at large pitch (21 px -> 22 %).  A real mixed-pixel
+# cell is two *flat* sub-colours: its pixels sit tight around the two centroids.
+# ``within`` = weighted mean distance to the assigned centroid divided by the
+# centroid separation.  Flat mixel cells: ~0.0-0.15; smooth gradients: ~0.25-0.40.
+MIXEL_WITHIN_MAX = 0.20
 MIXEL_WARN_RATIO = 0.05     # warn when >= 5 % of foreground cells are mixed
 MIXEL_WARN_CELLS = 8        # ... and at least 8 such cells exist
 _MIXEL_MAX_CELLS = 40000    # deterministic subsample cap for huge photos
@@ -609,7 +616,8 @@ def _mixel_scan(rgba: np.ndarray, fg: np.ndarray,
                 ratio_min: float = MIXEL_RATIO_MIN,
                 delta_e: float = MIXEL_DELTA_E,
                 max_cells: int = _MIXEL_MAX_CELLS,
-                neigh_tol: float = MIXEL_NEIGH_TOL) -> dict:
+                neigh_tol: float = MIXEL_NEIGH_TOL,
+                within_max: float = MIXEL_WITHIN_MAX) -> dict:
     """Count interior foreground cells that two colours split without a border reason."""
     rows, cols = opaque.shape
     fg_cells = int(opaque.sum())
@@ -657,9 +665,16 @@ def _mixel_scan(rgba: np.ndarray, fg: np.ndarray,
                 if res is None:
                     continue
                 dom, mino, ratio = res
-                if ratio < ratio_min or float(np.sqrt(((mino - dom) ** 2).sum())) < delta_e:
+                de_ = float(np.sqrt(((mino - dom) ** 2).sum()))
+                if ratio < ratio_min or de_ < delta_e:
                     continue
                 if not interior[i]:
+                    continue
+                d0_ = np.sqrt(((ll - dom) ** 2).sum(axis=1))
+                d1_ = np.sqrt(((ll - mino) ** 2).sum(axis=1))
+                resid_ = np.where(d1_ < d0_, d1_, d0_)
+                wd_ = float((wwv * resid_).sum() / max(1e-12, wwv.sum())) / max(1e-12, de_)
+                if wd_ > within_max:
                     continue
                 # complex test needs the per-pixel labels
                 labl = _mixel_labels(ll, wwv, dom, mino)
@@ -712,7 +727,14 @@ def _mixel_scan(rgba: np.ndarray, fg: np.ndarray,
         denom = np.maximum(1e-12, w0 + w1)
         ratio = np.where(w0 >= w1, w1 / denom, w0 / denom)
         de = np.sqrt(((mino - dom) ** 2).sum(axis=1))
-        sel_mask = valid & (ratio >= ratio_min) & (de >= delta_e) & interior[sel]
+        # v0.6.5: tightness of the two clusters — a smooth gradient fails this
+        resid = np.where(labl == 0,
+                         np.sqrt(((ll - dom[:, None, :]) ** 2).sum(axis=2)),
+                         np.sqrt(((ll - mino[:, None, :]) ** 2).sum(axis=2)))
+        within = (wwv * resid).sum(axis=1) / np.maximum(1e-12, wwv.sum(axis=1))
+        wd = within / np.maximum(1e-12, de)
+        sel_mask = (valid & (ratio >= ratio_min) & (de >= delta_e)
+                    & (wd <= within_max) & interior[sel])
         if not sel_mask.any():
             continue
         l3 = labl.reshape(B, hh, ww_)
@@ -767,8 +789,18 @@ def _mixel_neigh_explains(rgba: np.ndarray, fg: np.ndarray, opaque: np.ndarray,
 
 def mixel_warning(rgba: np.ndarray, fg: np.ndarray,
                   edges_x: list[int], edges_y: list[int],
-                  opaque: np.ndarray, var: np.ndarray | None) -> dict:
-    """v0.6.5: the ``mixel_warning`` payload for one Stage A result."""
+                  opaque: np.ndarray, var: np.ndarray | None,
+                  mode: str = "snap") -> dict:
+    """v0.6.5: the ``mixel_warning`` payload for one Stage A result.
+
+    Pixelize re-samples the whole image to a chosen grid, so a cell that spans
+    two source colours is expected — the mixed-pixel-size warning only makes
+    sense for Snap (grid recovery).  In Pixelize the banner is suppressed and
+    the reason is recorded in ``reason``.
+    """
+    if str(mode) == "pixelize":
+        return {"warn": False, "mixed_cells": 0, "fg_cells": int(opaque.sum()),
+                "ratio": 0.0, "suppressed": True, "reason": "pixelize_mode"}
     if var is None or opaque.size == 0:
         return {"warn": False, "mixed_cells": 0, "fg_cells": int(opaque.sum()), "ratio": 0.0}
     H, W = rgba.shape[:2]
@@ -779,4 +811,5 @@ def mixel_warning(rgba: np.ndarray, fg: np.ndarray,
     st = _mixel_scan(rgba, fg, x0c, x1c, y0c, y1c, opaque, var)
     warn = bool(st["ratio"] >= MIXEL_WARN_RATIO and st["mixed_cells"] >= MIXEL_WARN_CELLS)
     return {"warn": warn, "mixed_cells": int(st["mixed_cells"]),
-            "fg_cells": int(st["fg_cells"]), "ratio": round(float(st["ratio"]), 4)}
+            "fg_cells": int(st["fg_cells"]), "ratio": round(float(st["ratio"]), 4),
+            "reason": "mixed_cells" if warn else "ok"}

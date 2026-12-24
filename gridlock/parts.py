@@ -331,8 +331,23 @@ def _relabel(lab: np.ndarray, mask: np.ndarray) -> np.ndarray:
     return lut[lab]
 
 
+def _island_contrast(idx: np.ndarray, palette_hex: Sequence[str], mask: np.ndarray) -> float:
+    """v0.6.5: mean OKLab spread of the colours inside ``mask`` (0 = flat)."""
+    vals = [int(v) for v in np.unique(idx[mask]) if v > 0]
+    if len(vals) < 2:
+        return 0.0
+    lab = np.zeros((256, 3), dtype=np.float64)
+    for v in vals:
+        hx = palette_hex[v - 1] if v - 1 < len(palette_hex) else "#000000"
+        lab[v] = srgb8_to_oklab(_hex_to_rgb(hx))
+    L = lab[idx[mask]]
+    mu = L.mean(axis=0)
+    return float(np.sqrt(((L - mu) ** 2).sum(axis=1)).mean())
+
+
 def _gradient_cost(idx: np.ndarray, palette_hex: Sequence[str],
-                   delta_e: float = 0.10) -> np.ndarray:
+                   delta_e: float = 0.10,
+                   ref_override: float | None = None) -> np.ndarray:
     """v0.6.5: per-pixel crossing cost from the OKLab colour gradient.
 
     A dark outline or colour seam between two pixels gets a quadratic penalty,
@@ -356,9 +371,42 @@ def _gradient_cost(idx: np.ndarray, palette_hex: Sequence[str],
         d = np.sqrt(((L - nb) ** 2).sum(axis=-1))
         d = np.where((nbi > 0) & (idx > 0), d, 0.0)
         g = np.maximum(g, d.astype(np.float32))
-    ref = max(float(delta_e), 1e-6)
+    ref = max(float(ref_override if ref_override is not None else delta_e), 1e-6)
     cost = 1.0 + 30.0 * (g / ref) ** 2
     return np.minimum(cost, 50.0).astype(np.float32)
+
+
+def _gradient_ref(idx: np.ndarray, palette_hex: Sequence[str],
+                  mask: np.ndarray, delta_e: float) -> float:
+    """v0.6.5: scale-adaptive edge reference for a low-contrast island.
+
+    A cloud or a smooth building wall has gradients well below ``delta_e``;
+    using the island's own strong-gradient scale (90th percentile, floored at
+    ``delta_e``) makes its real internal edges act as barriers instead of
+    letting the flood cut straight through.
+    """
+    vals = [int(v) for v in np.unique(idx[mask]) if v > 0]
+    if len(vals) < 2:
+        return float(delta_e)
+    lab = np.zeros((256, 3), dtype=np.float64)
+    for v in vals:
+        hx = palette_hex[v - 1] if v - 1 < len(palette_hex) else "#000000"
+        lab[v] = srgb8_to_oklab(_hex_to_rgb(hx))
+    L = lab[idx]
+    h, w = idx.shape
+    g = np.zeros((h, w), dtype=np.float32)
+    for dy, dx in ((1, 0), (0, 1)):
+        nb = np.zeros_like(L); nbi = np.zeros_like(idx)
+        nb[:h - dy, :w - dx] = L[dy:, dx:]
+        nbi[:h - dy, :w - dx] = idx[dy:, dx:]
+        d = np.sqrt(((L - nb) ** 2).sum(axis=-1))
+        d = np.where((nbi > 0) & (idx > 0), d, 0.0)
+        g = np.maximum(g, d.astype(np.float32))
+    gv = g[mask]
+    if gv.size == 0:
+        return float(delta_e)
+    q = float(np.quantile(gv[gv > 0], 0.90)) if (gv > 0).any() else 0.0
+    return max(float(delta_e), q)
 
 
 def _geodesic_flood(mask: np.ndarray, seeds_xy: list[tuple[int, int]],
@@ -679,7 +727,14 @@ def _watershed_split(island: np.ndarray, idx: np.ndarray, palette_hex: Sequence[
     if len(seeds_xy) >= 2:
         # v0.6.5: flood on the colour-gradient cost so the cut follows dark
         # outlines / colour seams instead of cutting straight across a body
-        cost_full = _gradient_cost(idx, palette_hex, float(opts.get("seam_delta_e", 0.10)))
+        # v0.6.5: on a low-contrast island (cloud, flat wall) the island's own
+        # strong-gradient scale becomes the edge reference so real edges still
+        # act as barriers and the cut does not slice straight through.
+        d_seam = float(opts.get("seam_delta_e", 0.10))
+        ref_g = d_seam
+        if _island_contrast(idx, palette_hex, island) < 0.12:
+            ref_g = _gradient_ref(idx, palette_hex, island, d_seam)
+        cost_full = _gradient_cost(idx, palette_hex, d_seam, ref_override=ref_g)
         if f > 1:
             pad_h = sm.shape[0] * f
             pad_w = sm.shape[1] * f
@@ -717,8 +772,15 @@ def _watershed_split(island: np.ndarray, idx: np.ndarray, palette_hex: Sequence[
     bal = [c for c in cands if _is_balanced(c, island)]
     pool = bal or cands
     good = [c for c in pool if _largest_share(c) <= 0.45]
+    # v0.6.5: prefer the cut that follows an outline (seam) and is NOT a
+    # ruler-straight run across the body (a cloud/building must not be halved
+    # by a horizontal line when a wavy cut exists)
+    def _score(c: np.ndarray) -> tuple:
+        seam = _boundary_on_seam(c, island, near)
+        straight = _straight_ratio(c, island)
+        return (seam - 0.6 * max(0.0, straight - 0.35), -straight, int(c.max()))
     if good:
-        return max(good, key=lambda c: (_boundary_on_seam(c, island, near), int(c.max())))
+        return max(good, key=_score)
     return min(pool, key=lambda c: (_largest_share(c), -_boundary_on_seam(c, island, near)))
 
 
@@ -750,6 +812,20 @@ def _boundary_on_seam(lab: np.ndarray, island: np.ndarray, bar: np.ndarray) -> f
     if n == 0:
         return 0.0
     return float((b & bar).sum()) / float(n)
+
+
+def _straight_ratio(lab: np.ndarray, island: np.ndarray) -> float:
+    """v0.6.5: share of boundary pixels that sit on a perfectly straight run."""
+    b = _boundary_mask(lab, island)
+    n = int(b.sum())
+    if n == 0:
+        return 0.0
+    up = np.zeros_like(b); up[1:, :] = b[:-1, :]
+    dn = np.zeros_like(b); dn[:-1, :] = b[1:, :]
+    lf = np.zeros_like(b); lf[:, 1:] = b[:, :-1]
+    rt = np.zeros_like(b); rt[:, :-1] = b[:, 1:]
+    straight = b & ((up & dn) | (lf & rt))
+    return float(straight.sum()) / float(n)
 
 
 def _seam_edges(idx: np.ndarray, palette_hex: Sequence[str], delta_e: float) -> np.ndarray:
@@ -832,6 +908,10 @@ def _split_island(island: np.ndarray, idx: np.ndarray, palette_hex: Sequence[str
     whole[island] = 1
     if not opts.get("split_large") or area < int(opts["split_min_island_px"]) or budget < 2:
         return whole, "island"
+    # v0.6.5: a near-uniform island (cloud, flat wall, plain backdrop) has no
+    # colour seam — the watershed / colour-family splits would just slice it
+    # at random.  Only a real morphological neck (bottleneck) may split it.
+    low_contrast = _island_contrast(idx, palette_hex, island) < 0.05
 
     def _cap(lab: np.ndarray, k: int) -> np.ndarray | None:
         """Keep the k largest pieces (>= min_px) and absorb the rest."""
@@ -842,11 +922,12 @@ def _split_island(island: np.ndarray, idx: np.ndarray, palette_hex: Sequence[str
     # 0) scale-adaptive distance-transform watershed (v2.0 Step 4 upgrade):
     #    works on 64x64 sprites and 672x378 dragons alike because every
     #    threshold is derived from the island's own thickness.
-    ws = _watershed_split(island, idx, palette_hex, opts, budget)
-    if ws is not None and _is_balanced(ws, island):
-        capped = _cap(ws, budget)
-        if capped is not None:
-            return capped, "watershed"
+    if not low_contrast:
+        ws = _watershed_split(island, idx, palette_hex, opts, budget)
+        if ws is not None and _is_balanced(ws, island):
+            capped = _cap(ws, budget)
+            if capped is not None:
+                return capped, "watershed"
 
     # 1) bottleneck separation
     max_r = int(opts.get("bottleneck_max_radius", 10))
@@ -871,7 +952,7 @@ def _split_island(island: np.ndarray, idx: np.ndarray, palette_hex: Sequence[str
             break
 
     # 2) colour-family regions
-    fam = _families_for(idx, palette_hex, float(opts["color_split_delta_e"]))
+    fam = _families_for(idx, palette_hex, float(opts["color_split_delta_e"])) if not low_contrast else np.zeros_like(idx)
     fidx = fam[idx]
     combined = np.zeros((h, w), dtype=np.int32)
     nxt = 0
@@ -1167,6 +1248,95 @@ def split_part(part_map: np.ndarray, part_id: int, coords: Iterable[Sequence[int
     if idx is None:
         idx = (pm > 0).astype(np.uint8)
     return create_part(pm, idx, [(x, y) for (x, y) in coords if pm[y, x] == pid])
+
+
+def raster_line(points: Iterable[Sequence[float]], shape: tuple[int, int]) -> np.ndarray:
+    """v0.6.5: rasterise a user-drawn polyline into a boolean cell mask.
+
+    ``points`` are cell coordinates ``[x, y]`` (x = column, y = row) from one
+    end to the other; a Bresenham walk connects consecutive points so a fast
+    drag still leaves a continuous 4-connected line.
+    """
+    h, w = int(shape[0]), int(shape[1])
+    out = np.zeros((h, w), dtype=bool)
+    pts = [(int(round(float(p[0]))), int(round(float(p[1])))) for p in points if len(p) >= 2]
+    if not pts:
+        return out
+    for i in range(len(pts)):
+        x0, y0 = pts[i]
+        if 0 <= x0 < w and 0 <= y0 < h:
+            out[y0, x0] = True
+        if i == 0:
+            continue
+        x1, y1 = pts[i - 1]
+        dx, dy = abs(x0 - x1), abs(y0 - y1)
+        sx = 1 if x1 < x0 else -1
+        sy = 1 if y1 < y0 else -1
+        err = dx - dy
+        x, y = x1, y1
+        for _ in range(dx + dy + 2):
+            if 0 <= x < w and 0 <= y < h:
+                out[y, x] = True
+            if x == x0 and y == y0:
+                break
+            e2 = 2 * err
+            if e2 > -dy:
+                err -= dy
+                x += sx
+            if e2 < dx:
+                err += dx
+                y += sy
+    return out
+
+
+def split_by_line(part_map: np.ndarray, idx: np.ndarray,
+                  points: Iterable[Sequence[float]]) -> np.ndarray:
+    """v0.6.5: cut parts along a user-drawn line from end to end.
+
+    The line's opaque cells become a barrier; every part it crosses is split
+    into the connected pieces left on either side.  The largest piece keeps
+    the original id, the others become new parts (appended, renumbered 1..K).
+    Line cells themselves are given to the nearest piece so the partition
+    invariant (every opaque pixel has exactly one part) holds.
+    """
+    pm = np.array(part_map, dtype=np.int32, copy=True)
+    idx = np.asarray(idx)
+    h, w = pm.shape
+    line = raster_line(points, (h, w)) & (pm > 0)
+    if not line.any():
+        raise ValueError("E_EMPTY_LINE")
+    body = (pm > 0) & ~line
+    if not body.any():
+        raise ValueError("E_EMPTY_LINE")
+    lab, n = label_components(body, conn8=False)
+    if n < 2:
+        raise ValueError("E_LINE_NO_SPLIT")
+    # group the pieces by the original part they came from
+    pieces: list[tuple[int, int, int]] = []   # (orig_id, comp_id, size)
+    for c in range(1, n + 1):
+        m = lab == c
+        orig = int(np.bincount(pm[m]).argmax())
+        pieces.append((orig, c, int(m.sum())))
+    out = np.zeros((h, w), dtype=np.int32)
+    next_id = int(pm.max())
+    by_orig: dict[int, list[tuple[int, int]]] = {}
+    for orig, c, size in pieces:
+        by_orig.setdefault(orig, []).append((size, c))
+    for orig, lst in by_orig.items():
+        lst.sort(reverse=True)
+        out[lab == lst[0][1]] = orig
+        for _size, c in lst[1:]:
+            next_id += 1
+            out[lab == c] = next_id
+    # fill the line cells from the nearest piece
+    if (out[pm > 0] == 0).any():
+        out = _grow_any(out, np.ones((h, w), dtype=bool))
+    left = (pm > 0) & (out == 0)
+    if left.any():
+        ids = out[out > 0]
+        out[left] = int(np.bincount(ids).argmax())
+    out = np.where(pm > 0, out, 0).astype(np.int32)
+    return _renumber(out)
 
 
 def rename_part(names: Sequence[str], part_id: int, name: str) -> list[str]:

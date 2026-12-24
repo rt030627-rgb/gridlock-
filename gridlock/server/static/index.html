@@ -225,6 +225,7 @@
         </label>
       </div>
       <div class="row">
+        <span id="parts-spinner" class="spinner parts-spinner" hidden></span>
         <button id="parts-propose" class="mini primary" data-i18n="parts.propose">파츠 제안</button>
         <button id="parts-reset" class="mini" disabled data-i18n="parts.reset">초기화</button>
         <button id="parts-undo" class="mini" disabled data-i18n="parts.undo">실행 취소</button>
@@ -236,7 +237,9 @@
           <input id="parts-brush-size" type="number" min="1" max="32" value="2" class="mini-num">
         </label>
         <button id="parts-new-part" class="mini" data-i18n="parts.newPart">새 파츠</button>
+        <button id="parts-line" class="mini" data-i18n="parts.line">선으로 분리</button>
       </div>
+      <p id="parts-status" class="hint parts-status" hidden></p>
       <p id="parts-target" class="hint" data-i18n="parts.targetNew">브러시 대상: 새 파츠</p>
       <p id="parts-count" class="hint muted"></p>
       <div id="parts-list" class="parts-list"></div>

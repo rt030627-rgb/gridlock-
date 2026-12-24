@@ -29,7 +29,8 @@ from . import studio as studio_mod
 from .store import _atomic_write
 
 MAX_UNDO = 40
-OPS = ("reassign", "merge", "split", "create", "rename", "undo", "redo", "reset")
+OPS = ("reassign", "merge", "split", "create", "rename", "undo", "redo", "reset",
+       "clear", "line")
 
 
 def _dir(store, pid: str) -> Path:
@@ -159,7 +160,15 @@ def propose(store, pid: str, fid: str, opts: dict[str, Any] | None = None) -> di
     names = [p["name"] for p in res["parts"]]
     sources = [p["source"] for p in res["parts"]]
     parts_mod.check_partition(idx, pm)
-    doc = _pack(idx, pm, names, sources, o, [], [], len(pal_hex))
+    # v0.6.5: re-proposing keeps the previous proposal on the undo stack so
+    # Undo goes back to it (was: a fresh proposal wiped the history and the
+    # Undo button stayed disabled forever)
+    prev = _load_raw(store, pid, fid)
+    undo: list[dict[str, Any]] = []
+    if prev is not None and prev.get("part_map_b64"):
+        undo = list(prev.get("undo") or [])
+        undo.append(_snapshot(prev))
+    doc = _pack(idx, pm, names, sources, o, undo, [], len(pal_hex))
     # v0.6.5: how well the proposed boundary follows internal outlines
     doc["boundary"] = res.get("boundary") or {}
     _save_raw(store, pid, fid, doc)
@@ -231,6 +240,35 @@ def edit(store, pid: str, fid: str, op: str, body: dict[str, Any]) -> dict[str, 
 
     if op == "reset":
         return propose(store, pid, fid, doc.get("opts"))
+
+    if op == "clear":
+        # v0.6.5: full reset — drop the proposal so the panel starts empty
+        try:
+            _path(store, pid, fid).unlink()
+        except FileNotFoundError:
+            pass
+        out = payload(store, pid, fid)
+        out["cleared"] = True
+        return out
+
+    if op == "line":
+        # v0.6.5: split along a user-drawn line from end to end
+        pts = body.get("points") or []
+        if not isinstance(pts, list) or len(pts) < 2 or len(pts) > 20000:
+            raise ValueError("E_BAD_LINE")
+        try:
+            pm2 = parts_mod.split_by_line(pm, idx, pts)
+        except ValueError as e:
+            raise ValueError(str(e)[:60])
+        k = int(pm2.max())
+        nm = list(names)
+        while len(nm) < k:
+            nm.append(f"Part {len(nm) + 1}")
+        src = list(sources)
+        while len(src) < k:
+            src.append("line")
+        _commit(store, pid, fid, doc, pm2, nm[:k], src[:k])
+        return payload(store, pid, fid)
 
     if op == "rename":
         pid_ = int(body.get("part_id") or 0)

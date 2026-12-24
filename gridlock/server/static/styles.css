@@ -268,3 +268,9 @@ button.danger { color: #ffb3ab; border-color: #7a3d38; }
 .parts-name[contenteditable="true"] { outline: 1px solid rgba(91,157,217,0.8); background: rgba(255,255,255,0.08); }
 .parts-px { color: #888; font-size: 11px; flex: none; }
 .mini-num { width: 52px; }
+
+/* v0.6.5: parts proposal progress + manual line split */
+.parts-spinner { display: inline-block; }
+.parts-spinner[hidden] { display: none; }
+.parts-status { color: #f0b45a; margin: 4px 0 0; }
+#parts-section.busy #parts-list { opacity: 0.5; pointer-events: none; }
