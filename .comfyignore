@@ -1,0 +1,31 @@
+# GridLock — Comfy Registry archive excludes (comfy node publish / gitwildmatch)
+# The archive is the ComfyUI custom-node pack: root __init__.py + gridlock/ core.
+# Everything below stays in git for the desktop app, docs and CI, but is not
+# needed to run the two nodes.
+
+# Tests, CI and repo tooling
+tests/
+scripts/
+.github/
+packaging/
+reports/
+datasets/
+
+# Docs and non-English docs
+docs/
+SPEC_AMENDMENTS.md
+CONTRIBUTING.md
+SECURITY.md
+CHANGELOG.md
+.mailmap
+.gitignore
+README.ja.md
+README.ko.md
+README.zh-CN.md
+
+# Web demo / Studio frontend (served by the desktop app, not by the nodes)
+gridlock/web/
+gridlock/server/static/
+dist-web/
+
+# examples/ (the ComfyUI workflow JSON) is kept: it is tiny and useful to users.

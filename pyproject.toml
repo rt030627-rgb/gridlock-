@@ -29,3 +29,7 @@ include = ["gridlock*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.comfy]
+PublisherId = "rt030627-rgb"
+DisplayName = "GridLock"
