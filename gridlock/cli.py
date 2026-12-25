@@ -228,7 +228,8 @@ def cmd_snap(args) -> int:
     except InputError as e:
         return _fail(args, e.code, e, EXIT_INPUT, input=str(args.input))
     except BudgetExceeded as e:
-        return _fail(args, "E_SNAP_BUDGET", e, EXIT_CONVERT, input=str(args.input))
+        return _fail(args, "E_SNAP_BUDGET", e, EXIT_CONVERT, input=str(args.input),
+                     budget=e.details())
 
     ambiguous = bool(res.grid.ambiguous or res.report.warnings.count("bg_needs_hitl") > 0)
     # still produce output but signal low confidence
@@ -290,7 +291,8 @@ def cmd_pixelize(args) -> int:
     except InputError as e:
         return _fail(args, e.code, e, EXIT_INPUT, input=str(args.input))
     except BudgetExceeded as e:
-        return _fail(args, "E_SNAP_BUDGET", e, EXIT_CONVERT, input=str(args.input))
+        return _fail(args, "E_SNAP_BUDGET", e, EXIT_CONVERT, input=str(args.input),
+                     budget=e.details())
     out_png = args.output or (str(Path(args.input).with_suffix("")) + ".pixelize.png")
     data = encode_indexed_png(
         res.idx.shape[1], res.idx.shape[0],

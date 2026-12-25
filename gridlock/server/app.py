@@ -269,9 +269,8 @@ def create_app(project_root: str | Path, security: Security | None = None,
                 "message": "작업을 취소했어요."})
         if job["status"] != "done":
             code = job.get("error_code") or "E_BAD_REQUEST"
-            if code in ("E_SHEET_FULL", "E_LOCK_RUNNING"):
-                return JSONResponse(status_code=400, content=upload_error_body(code, job.get("error") or ""))
-            return JSONResponse(status_code=400, content=upload_error_body(code, job.get("error") or ""))
+            return JSONResponse(status_code=400, content=upload_error_body(code, job.get("error") or "",
+                                                                           budget=job.get("budget")))
         out = dict(job["result"])
         out["job_id"] = job["job_id"]
         meta = store.read_meta(pid)
@@ -472,7 +471,8 @@ def create_app(project_root: str | Path, security: Security | None = None,
             code = job.get("error_code") or "E_BAD_REQUEST"
             status = 413 if code == "E_INPUT_TOO_LARGE" else 400
             return JSONResponse(status_code=status,
-                                content=upload_error_body(code, job.get("error") or ""))
+                                content=upload_error_body(code, job.get("error") or "",
+                                                          budget=job.get("budget")))
         res = dict(job["result"])
         res["job_id"] = job["job_id"]
         return JSONResponse(res)

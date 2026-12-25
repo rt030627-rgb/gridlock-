@@ -191,6 +191,7 @@ MCP クライアントの設定（例: Claude Desktop の `claude_desktop_config
 - **足のベースライン揃え** — `gridlock sheet --align-baseline` で全フレームの最下段の不透明行（足）を1本の接地ラインに揃えます。キャンバス高さを揃え、`sheet.json` に `baseline_aligned`・`baseline`・フレーム別 `baseline_shifts` が記録されます（`--json` にも）。
 - **タイル継ぎ目チェック** — `gridlock seam tile.png ...`（ファイルまたはフォルダ）でタイルを巻き、左/右・上/下の端を比較します。端の組ごとに `compared`・`mismatch`・`mismatch_ratio`・`max_delta_e`・最大64件の `positions` と `seamless` を報告します。継ぎ目が無ければ exit 0、あれば exit 4（`EXIT_GATE`）。`--tol` で OKLab 色距離を許容、`--report` で JSON を保存。
 - **エンジンメタデータ出力** — `gridlock sheet --engine godot` で Godot 4 の `SpriteFrames` リソース `sheet_frames.tres`（フレームごとに `AtlasTexture`、region はシート倍率に合わせる）を `sheet.png`・`sheet.json`・`palette.gpl` と一緒に ZIP へ入れます。`--engine-animation NAME`（既定 `default`）、`--engine-fps 5`、`--engine-no-loop`。`sheet.json` の meta に `engine` が入ります。
+- **高密度グリッドの時間上限** — Snap のグリッドが 65,536 セル以上なら（ノイズ・周期パターンには終わりがない）Stage A に 20 秒の予算を置き、超えたら次の段階境界か k-means 反復で止めて理由を記録します。CLI `--json` の `E_SNAP_BUDGET` エラー（exit 7）に `budget: {reason, phase, budget_s, elapsed_s, grid}`、Studio は `E_DENSE_GRID_BUDGET` と同じ `budget` を返します。普通のグリッドはそのまま、これは最適化ではなく上限＋記録です。
 - **保護マスク** — スタジオで保護したいセルを塗ると、トポロジー整理（clean_topology）がそのセルに手を触れません。
 - **ゲーム用エクスポート** — Indexed PNG（`IHDR` カラータイプ 3 + `tRNS`、mode `P`、index 0 透明）、GIMP/Aseprite `.gpl`、Aseprite JSON、または3つをまとめた `.zip`。スタジオのエクスポートは 1× / 4× / 8× 拡大（NEAREST）に対応します（既定の 1× は Indexed PNG そのまま）。
 

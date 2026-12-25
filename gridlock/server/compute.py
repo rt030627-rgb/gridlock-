@@ -99,8 +99,12 @@ def run(pid: str, kind: str, fn: Callable[[threading.Event], Any],
     except CancelledError:
         job.update(status="cancelled", finished_at=time.time())
     except BudgetExceeded as e:
-        job.update(status="failed", error_code="E_HIGH_RES_SNAP", error=str(e),
-                   finished_at=time.time())
+        # v2.5 item 3: a timeout is recorded with its reason, never silent.
+        det = e.details() if hasattr(e, "details") else {"reason": str(e)}
+        code = ("E_DENSE_GRID_BUDGET" if det.get("reason") == "dense_grid_budget_exceeded"
+                else "E_HIGH_RES_SNAP")
+        job.update(status="failed", error_code=code, error=str(e),
+                   budget=det, finished_at=time.time())
     except Exception as e:  # noqa: BLE001
         code = getattr(e, "code", None)
         if not code and isinstance(e, ValueError):

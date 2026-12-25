@@ -502,3 +502,12 @@ calibration 272·270 변동 0(구제 0, 역행 0). 골든 5/168 변동(모두 �
 - `gridlock/engine_export.py`: Godot 4 `SpriteFrames` `.tres` 텍스트(ext_resource `res://sheet.png`, 프레임마다 `AtlasTexture` sub_resource + `region = Rect2(x·scale, y·scale, w·scale, h·scale)`, animations 항목 name/speed/loop/duration). `sheet_frames.tres`를 Sheet ZIP에 추가.
 - CLI `--engine godot`(확장 가능: `ENGINES`), `--engine-animation`(기본 default), `--engine-fps`(5.0), `--engine-no-loop`. `sheet.json` meta `engine` = {name, file, animation, fps, loop, frames}, `--json`에도 `engine`.
 - 기본(engine 없음)은 ZIP 구성·바이트 불변. 다른 엔진 이름은 `E_BAD_ENGINE`.
+
+### 6. 빽빽한 격자 시간 상한 + 사유 기록 (2.0 Step 3 잔여)
+- 요청: 노이즈/주기 패턴 최악 케이스 22~23초대 상한 처리 — 타임아웃/사유 기록부터 정하고, 근거 없는 최적화 재개 금지, 새 병목 측정이 있을 때만 손대기.
+- **측정(2026-12-25, 이 VM)**: 512×512 랜덤+주기파 Snap → 257×257칸, 15.15초(A2 2.1초, A3 11.0초(A3 k-means 반복 100회), A4 0.45초). `build_palette`가 주 병목(다시 손대지 않음).
+- `gridlock/cancel.py`: `DENSE_CELL_THRESHOLD=65_536`, `DENSE_STAGE_BUDGET_S=20.0`, `dense_stage_budget(cols, rows, budget_s=None)` — 65,536칸 이상일 때만 예산. `BudgetExceeded(reason, phase, budget_s, elapsed_s, grid)` + `.details()` JSON.
+- `gridlock/pipeline.py`: `run_stage_a(..., dense_budget_s=None)` — 격자 결정 뒤(>= 임계) A2/A3/A4 경계와 A3 k-means 반복(`palette.kmeans_pp(..., budget_check=)`)에서 확인, 초과 시 `BudgetExceeded("dense_grid_budget_exceeded")`. 보통 격자(임계 미만) 경로는 그대로 — 골든 168/0.
+- CLI `snap`/`pixelize`: `BudgetExceeded` → `E_SNAP_BUDGET` exit 7에 `budget` 객체 추가.
+- Studio/서버: `compute.run` 예외 시 `E_DENSE_GRID_BUDGET` + `budget`; `errors.UPLOAD_ERRORS` 안내문, `upload_error_body(..., budget=)`로 응답에 `budget` 포함.
+- 이번 변경은 상한+기록뿐이며 속도 개선을 주장하지 않음.

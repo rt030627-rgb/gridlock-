@@ -31,6 +31,7 @@ def kmeans_pp(
     seed: int = 42,
     max_iter: int = 100,
     tol: float = 1e-6,
+    budget_check=None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Weighted K-Means++ (SplitMix64 seeded). Returns (centers (k,3), labels (n,))."""
     rng = SplitMix64(seed)
@@ -71,6 +72,8 @@ def kmeans_pp(
 
     labels = np.zeros(n, dtype=int)
     for _ in range(max_iter):
+        if budget_check is not None:
+            budget_check()   # v2.5 item 3: dense-grid time cap (raises BudgetExceeded)
         # v0.5.6: squared distances via the dot product (16.3 ms -> 2.4 ms per
         # iteration at 30,916 points x 16 centres).  Near-ties (gap < 1e-9 in
         # the dot form) are re-evaluated with the exact broadcast expression so
@@ -208,6 +211,7 @@ def build_palette(
     seed: int = 42,
     merge_delta_e: float = 0.03,
     use_ramp: bool = True,
+    budget_check=None,
 ) -> PaletteResult:
     """Cluster opaque cell representatives into a palette and return idx1-ordered RGB."""
     pts = cell_lab.reshape(-1, 3)
@@ -235,7 +239,7 @@ def build_palette(
         return PaletteResult(rgb, rgb8_to_oklab_arr(rgb), hexes, len(hexes))
 
     k = min(palette_size, u_pts.shape[0])
-    centers, labels = kmeans_pp(u_pts, u_ws, k, seed=seed)
+    centers, labels = kmeans_pp(u_pts, u_ws, k, seed=seed, budget_check=budget_check)
     # v0.5.5: pass the weight each cluster ACTUALLY accumulated.  v0.5.0 passed
     # u_ws[:len(centers)] — the weights of the first k colours in the unique
     # list, not the clusters' own weights (kmeans_pp reorders/re-seeds centres),

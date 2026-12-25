@@ -84,7 +84,8 @@ class WebBridge:
         if job["status"] != "done":
             code = job.get("error_code") or "E_BAD_REQUEST"
             status = 413 if code == "E_INPUT_TOO_LARGE" else 400
-            body = upload_error_body(code, job.get("error") or "")
+            body = upload_error_body(code, job.get("error") or "",
+                                     budget=job.get("budget"))
             raise BridgeError(status, body)
         return dict(job["result"])
 
