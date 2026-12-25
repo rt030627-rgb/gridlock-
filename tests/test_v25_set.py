@@ -463,3 +463,111 @@ def test_dense_budget_error_body_has_message_and_budget():
 
     b = upload_error_body("E_DENSE_GRID_BUDGET", "", budget={"reason": "dense_grid_budget_exceeded"})
     assert "빽빽" in b["message"] and b["budget"]["reason"] == "dense_grid_budget_exceeded"
+
+
+# --- v2.5 missing 2.0 item 1: 3D face-mapping preview ----------------------
+
+def _tiny_sprite():
+    rng = np.random.default_rng(2)
+    pal = ["#FF0000", "#00FF00", "#0000FF", "#FFFF00"]
+    idx = rng.integers(1, 5, size=(12, 12), dtype=np.uint8)
+    return idx, pal
+
+
+def test_view3d_geometry_shapes_and_uvs():
+    from gridlock.view3d import SHAPES, build_geometry
+
+    assert SHAPES == ("plane", "cube", "box", "octa")
+    for sh in SHAPES:
+        g = build_geometry(sh, 16, 16)
+        assert g["verts"] and g["uvs"] and g["tris"]
+        for t in g["tris"]:
+            assert len(t) == 6
+    assert len(build_geometry("plane", 16, 16)["tris"]) == 2
+    assert len(build_geometry("cube", 16, 16)["tris"]) == 12
+    assert len(build_geometry("octa", 16, 16)["tris"]) == 8
+    with pytest.raises(ValueError):
+        build_geometry("sphere", 16, 16)
+
+
+def test_view3d_render_nearest_and_transparent_skip():
+    from gridlock.view3d import render_view
+
+    idx, pal = _tiny_sprite()
+    idx[0, 0] = 0   # transparent texel
+    im = render_view(idx, pal, shape="plane", yaw=0, pitch=0, size=64)
+    assert im.shape == (64, 64, 4) and im.dtype == np.uint8
+    opaque = im[..., 3] > 0
+    assert 200 < int(opaque.sum()) < 64 * 64
+    # nearest only: every opaque pixel colour is a palette colour scaled by the flat
+    # face brightness (one face → one shade)
+    cols = {tuple(c) for c in im[opaque][:, :3]}
+    assert len(cols) <= len(pal)
+
+
+def test_view3d_gif_defaults_and_size():
+    import io
+    from PIL import Image
+    from gridlock.view3d import GIF_FPS_DEFAULT, GIF_FRAMES_DEFAULT, render_gif
+
+    assert GIF_FRAMES_DEFAULT == 24 and GIF_FPS_DEFAULT == 12
+    idx, pal = _tiny_sprite()
+    data = render_gif(idx, pal, frames=3, size=48)
+    im = Image.open(io.BytesIO(data))
+    assert im.format == "GIF" and im.n_frames == 3
+    assert im.size == (48, 48)
+
+
+def test_view3d_obj_export_members():
+    from gridlock.view3d import export_obj
+
+    idx, pal = _tiny_sprite()
+    m = export_obj(idx, pal, shape="cube")
+    assert set(m) == {"sprite.obj", "sprite.mtl", "texture.png"}
+    obj = m["sprite.obj"].decode()
+    assert "mtllib sprite.mtl" in obj and "\nvt " in obj and "\nf " in obj
+    assert "map_Kd texture.png" in m["sprite.mtl"].decode()
+    assert m["texture.png"][:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_view3d_cli_and_api(tmp_path):
+    from PIL import Image as _Im
+
+    rng = np.random.default_rng(5)
+    img = np.zeros((12, 12, 4), dtype=np.uint8)
+    img[..., :3] = rng.integers(0, 255, (12, 12, 3))
+    img[..., 3] = 255
+    src = tmp_path / "s.png"
+    _Im.fromarray(img).save(src)
+    out = tmp_path / "o.obj"
+    from gridlock.cli import main as cli_main
+
+    rc = cli_main(["view3d", str(src), "--shape", "box", "--format", "obj", "-o", str(out),
+                   "--json"])
+    assert rc == 0 and out.exists() and out.read_bytes()[:2] == b"PK"
+
+    # Studio API: upload, preview png, export gif
+    from fastapi.testclient import TestClient
+    from gridlock.server.app import create_app
+    from gridlock.server.security import Security
+
+    static = ROOT / "gridlock" / "server" / "static"
+    sec = Security(port=8787)
+    app = create_app(tmp_path / "projects", sec, static)
+    h = {"origin": "http://127.0.0.1:8787"}
+    c = TestClient(app, base_url="http://127.0.0.1:8787")
+    c.post("/api/session/exchange", json={"token": sec.boot_token}, headers=h)
+    c.post("/api/projects", json={"id": "v3d"}, headers=h)
+    pid = "v3d"
+    up = c.post(f"/api/projects/{pid}/image", content=src.read_bytes(),
+                headers={**h, "content-type": "image/png"})
+    assert up.status_code == 200, up.text
+    r = c.get(f"/api/projects/{pid}/frames/0/view3d?shape=plane&yaw=0&pitch=0&size=64",
+              headers=h)
+    assert r.status_code == 200 and r.content[:8] == b"\x89PNG\r\n\x1a\n"
+    rev = c.get(f"/api/projects/{pid}").json().get("revision")
+    r = c.post(f"/api/projects/{pid}/frames/0/view3d/export?format=gif&shape=cube&size=32",
+               headers={**h, "if-match": f'"{rev}"'})
+    assert r.status_code == 200 and r.content[:4] == b"GIF8"
+    r = c.get(f"/api/projects/{pid}/frames/0/view3d?shape=sphere", headers=h)
+    assert r.status_code == 400

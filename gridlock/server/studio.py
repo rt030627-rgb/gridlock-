@@ -1091,3 +1091,76 @@ def state_summary(state: dict[str, Any]) -> dict[str, Any]:
     out["manual"] = state.get("manual")
     out.setdefault("protected_keys", [])
     return out
+
+
+# --- v2.5 (2.0 Step 5): 3D face-mapping preview -------------------------------
+
+def _frame_idx_and_palette(store, pid: str, fid: str):
+    from . import frames as frames_mod
+
+    if not frames_mod.valid_fid(fid):
+        raise ValueError("bad_frame_id")
+    state = frames_mod.load_state(store, pid, fid)
+    if state is None or "result" not in state:
+        raise ValueError("no_stage_a_result")
+    res = state["result"]
+    cols, rows = int(res["size"][0]), int(res["size"][1])
+    idx = np.frombuffer(base64.b64decode(res["idx_b64"]), dtype=np.uint8).reshape(rows, cols).copy()
+    base_hex = list(res["palette_hex"])
+    pal_hex = effective_palette(store, pid, state, fid)
+    if len(pal_hex) != len(base_hex):
+        idx = _remap_indices(idx, base_hex, pal_hex)
+    return idx, list(pal_hex)
+
+
+def view3d_render(store, pid: str, fid: str, *, shape: str = "cube",
+                  yaw: float = 0.0, pitch: float = 20.0,
+                  size: int = 256) -> tuple[np.ndarray, str]:
+    """One 3D preview frame as RGBA (v2.5)."""
+    from ..view3d import SHAPES, render_view
+
+    if shape not in SHAPES:
+        raise ValueError("E_BAD_SHAPE")
+    idx, pal_hex = _frame_idx_and_palette(store, pid, fid)
+    rgba = render_view(idx, pal_hex, shape=shape, yaw=yaw, pitch=pitch, size=int(size))
+    return rgba, "image/png"
+
+
+def view3d_bytes(store, pid: str, fid: str, fmt: str = "png", *,
+                 shape: str = "cube", yaw: float = 0.0, pitch: float = 20.0,
+                 size: int = 256, frames: int = 24, fps: float = 12.0) -> tuple[bytes, str, str]:
+    """v2.5: preview PNG / rotation GIF / OBJ ZIP for the 3D face mapping."""
+    import io as _io
+
+    from ..view3d import (GIF_FPS_DEFAULT, GIF_FRAMES_DEFAULT, SHAPES,
+                          export_obj, render_gif, render_view)
+
+    if shape not in SHAPES:
+        raise ValueError("E_BAD_SHAPE")
+    from . import frames as frames_mod
+
+    state = frames_mod.load_state(store, pid, fid) or {}
+    idx, pal_hex = _frame_idx_and_palette(store, pid, fid)
+    base = export_base_name(state, pid)
+    size = int(size)
+    if size < 8 or size > 1024:
+        raise ValueError("E_BAD_SIZE")
+    if fmt == "png":
+        rgba = render_view(idx, pal_hex, shape=shape, yaw=yaw, pitch=pitch, size=size)
+        from PIL import Image
+
+        buf = _io.BytesIO()
+        Image.fromarray(rgba, mode="RGBA").save(buf, format="PNG")
+        return buf.getvalue(), f"{base}_3d_{shape}.png", "image/png"
+    if fmt == "gif":
+        data = render_gif(idx, pal_hex, shape=shape, pitch=pitch, size=size,
+                          frames=int(frames or GIF_FRAMES_DEFAULT),
+                          fps=float(fps or GIF_FPS_DEFAULT))
+        return data, f"{base}_3d_{shape}.gif", "image/gif"
+    if fmt == "obj":
+        members = export_obj(idx, pal_hex, shape=shape)
+        from .studio import build_export_zip  # same module; keep explicit
+
+        data = build_export_zip(sorted(members.items()))
+        return data, f"{base}_3d_{shape}.zip", "application/zip"
+    raise ValueError("E_BAD_VIEW3D_FORMAT")

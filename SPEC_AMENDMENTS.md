@@ -511,3 +511,10 @@ calibration 272·270 변동 0(구제 0, 역행 0). 골든 5/168 변동(모두 �
 - CLI `snap`/`pixelize`: `BudgetExceeded` → `E_SNAP_BUDGET` exit 7에 `budget` 객체 추가.
 - Studio/서버: `compute.run` 예외 시 `E_DENSE_GRID_BUDGET` + `budget`; `errors.UPLOAD_ERRORS` 안내문, `upload_error_body(..., budget=)`로 응답에 `budget` 포함.
 - 이번 변경은 상한+기록뿐이며 속도 개선을 주장하지 않음.
+
+### 7. 3D 한 면 매핑 미리보기 (2.0 Step 5 재개)
+- **스펙(구현 전 확정)**: 도형은 `plane` · `cube` · `box`(깊이=w/2) · `octa`(정팔면체 로우폴리). 텍스처는 u,v∈[0,1] → col=floor(u·w), row=floor((1−v)·h), Nearest만(보간·밉맵 없음), 면마다 스프라이트 전체, 알파 0 텍셀은 건너뜀. 카메라 원근(거리 5 단위, x/y 단위=스프라이트 px), yaw/pitch, 면별 평평한 밝기 0.55~1.0. GIF 기본 24프레임·12fps(2초 루프)·256×256·RGBA. OBJ 단위=스프라이트 px, UV는 위 규칙.
+- `gridlock/view3d.py`: `SHAPES`, `build_geometry`, `render_view`, `render_gif`, `export_obj`(sprite.obj·sprite.mtl·texture.png), 기본 상수.
+- CLI `gridlock view3d <input> [--format png|gif|obj] [--shape] [--yaw --pitch --size --frames --fps] [-o] [--json]`: Stage A snap 후 렌더, OBJ는 ZIP으로. 도형·포맷 오류 exit 2 `E_BAD_SHAPE`/`E_BAD_VIEW3D_FORMAT`.
+- Studio: 우측 패널 「3D 미리보기」 아코디언(도형·크기·Yaw·Pitch 슬라이더, 미리보기 `<img>`, PNG 미리보기·회전 GIF·OBJ ZIP 버튼). API `GET /api/projects/{pid}/frames/{fid}/view3d`, `POST …/view3d/export`, web_bridge 동일 경로. i18n 4개 언어 11키.
+- Studio·MCP 노출은 Studio와 CLI까지(선택 사항이던 MCP는 넣지 않음).

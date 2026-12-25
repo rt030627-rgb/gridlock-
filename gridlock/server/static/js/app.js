@@ -451,6 +451,7 @@
     if ($("manual-kind")) syncManualInputs();
     updateTargetSizeMax();
     updateBanner();
+    if (typeof refreshView3d === "function") refreshView3d();
     if (Array.isArray(payload.protected_keys)) {
       state.mask = new Set(payload.protected_keys);
     }
@@ -1914,6 +1915,90 @@
     });
   }
 
+  // ---- v2.5 (2.0 Step 5): 3D face-mapping preview --------------------------
+  function view3dParams() {
+    const shape = $("view3d-shape") ? $("view3d-shape").value : "cube";
+    const size = $("view3d-size") ? $("view3d-size").value : "256";
+    const yaw = $("view3d-yaw") ? $("view3d-yaw").value : "30";
+    const pitch = $("view3d-pitch") ? $("view3d-pitch").value : "20";
+    return { shape: shape, size: size, yaw: yaw, pitch: pitch };
+  }
+
+  let view3dSeq = 0;
+  let view3dUrl = null;
+
+  async function refreshView3d() {
+    const img = $("view3d-img");
+    if (!img || !state.pid || !state.result) return;
+    const p = view3dParams();
+    const fid = (state.activeFid && state.activeFid !== "0") ? state.activeFid : "0";
+    const seq = ++view3dSeq;
+    try {
+      const r = await api("/api/projects/" + state.pid + "/frames/" + encodeURIComponent(fid)
+        + "/view3d?shape=" + encodeURIComponent(p.shape) + "&yaw=" + encodeURIComponent(p.yaw)
+        + "&pitch=" + encodeURIComponent(p.pitch) + "&size=" + encodeURIComponent(p.size), {});
+      if (!r.ok || seq !== view3dSeq) return;
+      const blob = await r.blob();
+      if (seq !== view3dSeq) return;
+      if (view3dUrl) URL.revokeObjectURL(view3dUrl);
+      view3dUrl = URL.createObjectURL(blob);
+      img.src = view3dUrl;
+    } catch (e) { /* preview only: keep the last image */ }
+  }
+
+  async function view3dExport(fmt) {
+    if (!state.pid || !state.result) return;
+    const p = view3dParams();
+    const fid = (state.activeFid && state.activeFid !== "0") ? state.activeFid : "0";
+    try {
+      const r = await api("/api/projects/" + state.pid + "/frames/" + encodeURIComponent(fid)
+        + "/view3d/export?format=" + fmt + "&shape=" + encodeURIComponent(p.shape)
+        + "&yaw=" + encodeURIComponent(p.yaw) + "&pitch=" + encodeURIComponent(p.pitch)
+        + "&size=" + encodeURIComponent(p.size), {
+        method: "POST",
+        headers: { "if-match": '"' + state.revision + '"' },
+      });
+      if (!r.ok) {
+        const j = await r.json().catch(function () { return {}; });
+        toast(t("toast.exportFail", {msg: errText(j, r.status)}), true);
+        return;
+      }
+      const blob = await r.blob();
+      const cd = r.headers.get("content-disposition") || "";
+      const name = downloadName(cd, "gridlock_3d." + fmt);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      toast(t("toast.exported", {name: name}));
+    } catch (e) {
+      toast(t("toast.exportError"), true);
+    }
+  }
+
+  function bindView3d() {
+    if (!$("view3d-shape")) return;
+    ["view3d-shape", "view3d-size", "view3d-yaw", "view3d-pitch"].forEach(function (id) {
+      const el = $(id);
+      if (!el) return;
+      el.addEventListener("input", function () {
+        if (id === "view3d-yaw" && $("view3d-yaw-val")) $("view3d-yaw-val").textContent = el.value;
+        if (id === "view3d-pitch" && $("view3d-pitch-val")) $("view3d-pitch-val").textContent = el.value;
+        refreshView3d();
+      });
+      el.addEventListener("change", refreshView3d);
+    });
+    ["view3d-png", "view3d-gif", "view3d-obj"].forEach(function (id) {
+      const btn = $(id);
+      if (!btn) return;
+      btn.addEventListener("click", function () {
+        view3dExport(id === "view3d-png" ? "png" : (id === "view3d-gif" ? "gif" : "obj"));
+      });
+    });
+  }
+
   // ---- v0.4.0: copy result PNG to clipboard (Ctrl+C / button) ------------
   async function copyResultPng() {
     if (!state.pid || !state.result) return;
@@ -2270,6 +2355,7 @@
 
     // v0.3.0 Step 3: sheet controls
     $("btn-sheet-zip").addEventListener("click", doSheetExport);
+    bindView3d();
     const atlasSel = $("atlas-palette-mode");
     if (atlasSel) atlasSel.addEventListener("change", function () { renderAtlasHint(); });
     $("sheet-lock").addEventListener("click", startSheetLock);
