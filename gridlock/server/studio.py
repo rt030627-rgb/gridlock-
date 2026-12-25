@@ -1132,8 +1132,7 @@ def view3d_bytes(store, pid: str, fid: str, fmt: str = "png", *,
     """v2.5: preview PNG / rotation GIF / OBJ ZIP for the 3D face mapping."""
     import io as _io
 
-    from ..view3d import (GIF_FPS_DEFAULT, GIF_FRAMES_DEFAULT, SHAPES,
-                          export_obj, render_gif, render_view)
+    from ..view3d import SHAPES, export_obj, render_gif, render_view
 
     if shape not in SHAPES:
         raise ValueError("E_BAD_SHAPE")
@@ -1153,9 +1152,12 @@ def view3d_bytes(store, pid: str, fid: str, fmt: str = "png", *,
         Image.fromarray(rgba, mode="RGBA").save(buf, format="PNG")
         return buf.getvalue(), f"{base}_3d_{shape}.png", "image/png"
     if fmt == "gif":
+        if int(frames) < 1:
+            raise ValueError("E_BAD_FRAMES")
+        if float(fps) <= 0:
+            raise ValueError("E_BAD_FPS")
         data = render_gif(idx, pal_hex, shape=shape, pitch=pitch, size=size,
-                          frames=int(frames or GIF_FRAMES_DEFAULT),
-                          fps=float(fps or GIF_FPS_DEFAULT))
+                          frames=int(frames), fps=float(fps))
         return data, f"{base}_3d_{shape}.gif", "image/gif"
     if fmt == "obj":
         members = export_obj(idx, pal_hex, shape=shape)

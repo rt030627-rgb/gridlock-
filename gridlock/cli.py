@@ -683,8 +683,7 @@ def cmd_view3d(args) -> int:
     """v2.5 (2.0 Step 5): 3D face-mapping preview / export (nearest texture)."""
     from .preprocess import InputError, load_rgba
     from .pipeline import run_stage_a
-    from .view3d import (GIF_FPS_DEFAULT, GIF_FRAMES_DEFAULT, SHAPES,
-                         export_obj, render_gif, render_view)
+    from .view3d import SHAPES, export_obj, render_gif, render_view
 
     if args.shape not in SHAPES:
         return _fail(args, "E_BAD_SHAPE", f"use {', '.join(SHAPES)}", EXIT_INPUT)
@@ -700,9 +699,17 @@ def cmd_view3d(args) -> int:
         return _fail(args, e.code, e, EXIT_INPUT, input=str(args.input))
     res = run_stage_a(rgba, palette_size=args.palette_size)
     pal_hex = list(res.palette.hexes)
+    ext = "zip" if fmt == "obj" else fmt
     out = Path(args.output) if args.output else Path(
-        str(Path(args.input).with_suffix("")) + f"_3d_{args.shape}.{fmt}")
+        str(Path(args.input).with_suffix("")) + f"_3d_{args.shape}.{ext}")
     size = int(args.size)
+    if size < 8:
+        return _fail(args, "E_BAD_SIZE", "size must be >= 8", EXIT_INPUT)
+    if fmt == "gif":
+        if int(args.frames) < 1:
+            return _fail(args, "E_BAD_FRAMES", "frames must be >= 1", EXIT_INPUT)
+        if float(args.fps) <= 0:
+            return _fail(args, "E_BAD_FPS", "fps must be > 0", EXIT_INPUT)
     if fmt == "png":
         arr = render_view(res.idx, pal_hex, shape=args.shape, yaw=args.yaw,
                           pitch=args.pitch, size=size)
@@ -713,8 +720,8 @@ def cmd_view3d(args) -> int:
         data = buf.getvalue()
     elif fmt == "gif":
         data = render_gif(res.idx, pal_hex, shape=args.shape, pitch=args.pitch,
-                          size=size, frames=int(args.frames or GIF_FRAMES_DEFAULT),
-                          fps=float(args.fps or GIF_FPS_DEFAULT))
+                          size=size, frames=int(args.frames),
+                          fps=float(args.fps))
     else:
         from .server.studio import build_export_zip
 

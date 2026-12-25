@@ -689,3 +689,42 @@ def test_view3d_camera_scales_with_sprite_and_never_crashes():
     for yaw in (0, 45, 90, 135, 180, 225, 270, 315):
         im = render_view(idx, ["#ffffff"], shape="octa", yaw=yaw, pitch=20, size=96)
         assert (im[..., 3] > 0).sum() > 100, yaw
+
+
+# --- view3d CLI validation + obj default name (2026-12-25) -------------------
+
+def test_view3d_cli_rejects_bad_size_frames_and_names_obj_zip(tmp_path):
+    import io
+    from PIL import Image as _Im
+    from gridlock.cli import main as cli_main
+
+    img = np.zeros((10, 10, 4), dtype=np.uint8)
+    img[..., :3] = (200, 40, 40)
+    img[..., 3] = 255
+    src = tmp_path / "s.png"
+    _Im.fromarray(img).save(src)
+
+    for bad in (["--size", "4"], ["--size", "-5"]):
+        rc = cli_main(["view3d", str(src), "-o", str(tmp_path / "x.png"), *bad, "--json"])
+        assert rc == 2, bad
+    for bad in (["--format", "gif", "--frames", "0"], ["--format", "gif", "--frames", "-3"],
+                ["--format", "gif", "--fps", "0"]):
+        rc = cli_main(["view3d", str(src), "-o", str(tmp_path / "x.gif"), *bad, "--json"])
+        assert rc == 2, bad
+
+    # default output for --format obj is a .zip (the bytes are a ZIP archive)
+    rc = cli_main(["view3d", str(src), "--format", "obj", "--json"])
+    assert rc == 0
+    z = tmp_path / "s_3d_cube.zip"
+    assert z.exists() and z.read_bytes()[:2] == b"PK"
+
+    # render_gif itself refuses bad frames/fps
+    from gridlock.view3d import render_gif
+    idx = np.ones((8, 8), dtype=np.uint8)
+    for kw in ({"frames": 0}, {"frames": -3}, {"fps": 0}):
+        try:
+            render_gif(idx, ["#ffffff"], **kw)
+        except ValueError as e:
+            assert str(e).startswith(("E_BAD_FRAMES", "E_BAD_FPS"))
+        else:
+            raise AssertionError(kw)
