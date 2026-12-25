@@ -219,10 +219,10 @@ def test_palette_weights_aggregate_in_point_order():
     seen = {}
     orig = P.kmeans_pp
 
-    def spy(points, weights, k, seed=42, max_iter=100, tol=1e-6):
+    def spy(points, weights, k, seed=42, max_iter=100, tol=1e-6, budget_check=None):
         seen["pts"] = points.copy()
         seen["ws"] = weights.copy()
-        return orig(points, weights, k, seed, max_iter, tol)
+        return orig(points, weights, k, seed, max_iter, tol, budget_check=budget_check)
 
     pts = np.array([[0.1, 0.2, 0.3]] * 3 + [[0.4, 0.5, 0.6]] * 2, dtype=np.float64)
     ws = np.array([0.1, 0.2, 0.3, 0.7, 0.9])
