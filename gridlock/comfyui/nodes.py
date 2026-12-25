@@ -554,6 +554,8 @@ class GridLockNormalize:
                 "transparent_ratio": round(float((idx == 0).mean()), 6),
                 "mixel_warning": (dict(res.report.mixel_warning) if res.report.mixel_warning
                                   else {"warn": False, "mixed_cells": 0, "fg_cells": 0, "ratio": 0.0}),
+                "quality_lint": (dict(res.report.quality_lint) if getattr(res.report, "quality_lint", None)
+                                  else None),
                 "warnings": list(res.report.warnings),
             })
 
@@ -613,6 +615,7 @@ class GridLockNormalize:
             "shadow_cleanup": _per_frame("shadow_cleanup"),
             "alpha_cutoff": _per_frame("alpha_cutoff"),
             "mixel_warning": _per_frame("mixel_warning"),
+            "quality_lint": _per_frame("quality_lint"),
             "elapsed_ms": elapsed_ms,
             "frame_count": batch,
             "pad_anchor": pad_anchor,

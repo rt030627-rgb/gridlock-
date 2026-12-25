@@ -297,6 +297,26 @@ def run_stage_a(
                "error": True}
         warnings.append("mixel_warning_failed")
 
+    # v2.5 (2.0 Step 6): deterministic quality lint — pass/fail only, advisory
+    # until the human-evaluation validation passes (gridlock/lint.py).  A lint
+    # failure never fails the run; it is recorded in the report.
+    try:
+        from .lint import run_lint
+
+        lint_res = run_lint(
+            idx, palette_size=len(pal.hexes),
+            palette_limit=(int(palette_size) if palette_size is not None else None),
+            topology_fixes=len(fixes), warnings=warnings,
+            mixel_warning=mxw, cell_var=getattr(sample, "var", None),
+        )
+        if lint_res.get("failed"):
+            warnings.append("quality_lint_failed")
+    except Exception as exc:  # noqa: BLE001 - a diagnostic must never fail a run
+        lint_res = {"lint_version": 1, "checks": [], "failed": ["lint_error"],
+                    "pass": False, "advisory": True,
+                    "error": f"{type(exc).__name__}: {exc}"}
+        warnings.append("quality_lint_failed")
+
     # digest over the logical grid
     pal_rgb = [(int(r), int(g), int(b)) for r, g, b in pal.rgb]
     digest = semantic_digest(idx.shape[1], idx.shape[0], pal_rgb, idx.tobytes())
@@ -320,5 +340,6 @@ def run_stage_a(
         topology_fixes=fixes[:200],
         timings_ms={k: round(v, 2) for k, v in timings.items()},
         mixel_warning=mxw,
+        quality_lint=lint_res,
     )
     return StageAResult(idx, pal, report, a0, grid, sample)

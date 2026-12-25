@@ -152,6 +152,7 @@ def _stage_result_json(res, *, command: str, input_path: str, output_path: str,
         "palette_count": int(len(res.palette.hexes)),
         "warnings": list(res.report.warnings),
         "mixel_warning": res.report.mixel_warning,
+        "quality_lint": getattr(res.report, "quality_lint", None),
         "digest": res.report.semantic_digest,
         "report": str(report_path) if report_path else None,
     }

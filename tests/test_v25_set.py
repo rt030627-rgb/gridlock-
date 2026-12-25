@@ -571,3 +571,80 @@ def test_view3d_cli_and_api(tmp_path):
     assert r.status_code == 200 and r.content[:4] == b"GIF8"
     r = c.get(f"/api/projects/{pid}/frames/0/view3d?shape=sphere", headers=h)
     assert r.status_code == 400
+
+
+# --- v2.5 missing 2.0 item 2: deterministic quality lint -------------------
+
+def test_lint_passes_clean_grid_and_fails_obviously_broken():
+    from gridlock.lint import run_lint
+
+    idx = np.zeros((8, 8), dtype=np.uint8)
+    idx[2:6, 2:6] = 1
+    ok = run_lint(idx, palette_size=2, palette_limit=16, validation={"status": "pending"})
+    assert ok["pass"] is True and ok["failed"] == []
+    assert ok["advisory"] is True and ok["validation"]["status"] == "pending"
+    assert all(set(c) == {"id", "pass", "value", "threshold", "reason"} for c in ok["checks"])
+    assert "score" not in ok
+
+    # scattered single cells → speck_ratio fails
+    speck = np.zeros((16, 16), dtype=np.uint8)
+    for y in range(0, 16, 2):
+        for x in range(0, 16, 2):
+            speck[y, x] = 1
+    bad = run_lint(speck, validation={"status": "pending"})
+    assert "speck_ratio" in bad["failed"] and bad["pass"] is False
+
+    # palette overflow only when a limit is given
+    over = run_lint(idx, palette_size=20, palette_limit=16, validation={"status": "pending"})
+    assert "palette_overflow" in over["failed"]
+
+    # empty output
+    empty = run_lint(np.zeros((4, 4), dtype=np.uint8), validation={"status": "pending"})
+    assert "empty_output" in empty["failed"]
+
+
+def test_lint_validation_gate_math():
+    from gridlock.lint import VALIDATION_MIN_N, validate_labels
+
+    assert VALIDATION_MIN_N == 20
+    good = [{"lint": {"pass": True}, "human": "good"} for _ in range(12)] + \
+           [{"lint": {"pass": False}, "human": "bad"} for _ in range(8)]
+    rec = validate_labels(good)
+    assert rec["n"] == 20 and rec["status"] == "validated_ok"
+    assert rec["accuracy"] == 1.0 and rec["false_pass_rate"] == 0.0
+
+    wrong = [{"lint": {"pass": True}, "human": "good"} for _ in range(10)] + \
+            [{"lint": {"pass": True}, "human": "bad"} for _ in range(10)]
+    rec2 = validate_labels(wrong)
+    assert rec2["status"] == "pending" and rec2["false_pass_rate"] == 1.0
+
+    small = good[:5]
+    assert validate_labels(small)["status"] == "pending"
+
+
+def test_lint_validation_script_writes_pending_record(tmp_path):
+    import subprocess
+    import sys
+
+    labels = tmp_path / "labels.json"
+    labels.write_text(json.dumps([{"lint": {"pass": True}, "human": "good"}]), encoding="utf-8")
+    out = tmp_path / "v.json"
+    r = subprocess.run([sys.executable, str(ROOT / "scripts" / "lint_validate.py"),
+                        str(labels), "--out", str(out)], capture_output=True, text=True)
+    assert r.returncode == 1
+    rec = json.loads(out.read_text(encoding="utf-8"))
+    assert rec["status"] == "pending" and rec["n"] == 1
+    assert json.loads((ROOT / "reports" / "lint_validation.json").read_text(encoding="utf-8"))["status"] == "pending"
+
+
+def test_lint_reaches_pipeline_report_and_cli_json(tmp_path, capsys):
+    from gridlock.pipeline import run_stage_a
+
+    src = _sprite(tmp_path / "l.png")
+    rgba = np.asarray(Image.open(src).convert("RGBA")).copy()
+    res = run_stage_a(rgba, palette_size=8)
+    ql = res.report.quality_lint
+    assert ql is not None and "checks" in ql and ql["advisory"] is True
+
+    rc, j = _run_json(["snap", str(src), "--json"], capsys)
+    assert rc in (0, 3) and "quality_lint" in j and j["quality_lint"]["advisory"] is True
