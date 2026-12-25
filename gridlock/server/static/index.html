@@ -242,6 +242,37 @@
       </div>
       </div>
     </section>
+    <section class="acc" id="acc-view3d">
+      <button class="acc-head" type="button" aria-expanded="false" data-acc="view3d"><span class="acc-caret">▸</span><span data-i18n="view3d.title">3D 미리보기</span></button>
+      <div class="acc-body" hidden>
+        <p class="hint" data-i18n="view3d.hint">1× 스프라이트를 도형 면에 Nearest로 얹어 회전 미리보기를 봅니다. .obj + .mtl + 1× PNG 또는 회전 GIF로 내보낼 수 있어요.</p>
+        <div class="row">
+          <label class="tb-field"><span data-i18n="view3d.shape">도형</span>
+            <select id="view3d-shape">
+              <option value="cube" selected data-i18n="view3d.shapeCube">Cube</option>
+              <option value="box" data-i18n="view3d.shapeBox">Box</option>
+              <option value="plane" data-i18n="view3d.shapePlane">Plane</option>
+              <option value="octa" data-i18n="view3d.shapeOcta">Octa (low-poly)</option>
+            </select>
+          </label>
+          <label class="tb-field"><span data-i18n="view3d.size">크기</span>
+            <select id="view3d-size">
+              <option value="128">128</option>
+              <option value="256" selected>256</option>
+              <option value="512">512</option>
+            </select>
+          </label>
+        </div>
+        <label class="slider-row">Yaw <input id="view3d-yaw" type="range" min="0" max="360" step="5" value="30"><span id="view3d-yaw-val">30</span></label>
+        <label class="slider-row">Pitch <input id="view3d-pitch" type="range" min="-80" max="80" step="5" value="20"><span id="view3d-pitch-val">20</span></label>
+        <img id="view3d-img" class="view3d-canvas" alt="3D preview">
+        <div class="row">
+          <button id="view3d-png" class="export" data-i18n="view3d.exportPng">PNG 미리보기</button>
+          <button id="view3d-gif" class="export" data-i18n="view3d.exportGif">회전 GIF</button>
+          <button id="view3d-obj" class="export" data-i18n="view3d.exportObj">OBJ ZIP</button>
+        </div>
+      </div>
+    </section>
     <section class="acc" id="acc-export">
       <button class="acc-head" type="button" aria-expanded="false" data-acc="export"><span class="acc-caret">▸</span><span data-i18n="acc.export">내보내기</span></button>
       <div class="acc-body" hidden>

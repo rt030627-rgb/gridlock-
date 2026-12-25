@@ -678,6 +678,65 @@ def cmd_seam(args) -> int:
     return payload["exit_code"]
 
 
+def cmd_view3d(args) -> int:
+    """v2.5 (2.0 Step 5): 3D face-mapping preview / export (nearest texture)."""
+    from .preprocess import InputError, load_rgba
+    from .pipeline import run_stage_a
+    from .view3d import (GIF_FPS_DEFAULT, GIF_FRAMES_DEFAULT, SHAPES,
+                         export_obj, render_gif, render_view)
+
+    if args.shape not in SHAPES:
+        return _fail(args, "E_BAD_SHAPE", f"use {', '.join(SHAPES)}", EXIT_INPUT)
+    fmt = args.format or "png"
+    if fmt not in ("png", "gif", "obj"):
+        return _fail(args, "E_BAD_VIEW3D_FORMAT", "use png, gif or obj", EXIT_INPUT)
+    if not Path(args.input).exists():
+        return _fail(args, "E_INPUT_NOT_FOUND", args.input, EXIT_NOT_FOUND,
+                     input=str(args.input))
+    try:
+        rgba = load_rgba(args.input)
+    except InputError as e:
+        return _fail(args, e.code, e, EXIT_INPUT, input=str(args.input))
+    res = run_stage_a(rgba, palette_size=args.palette_size)
+    pal_hex = list(res.palette.hexes)
+    out = Path(args.output) if args.output else Path(
+        str(Path(args.input).with_suffix("")) + f"_3d_{args.shape}.{fmt}")
+    size = int(args.size)
+    if fmt == "png":
+        arr = render_view(res.idx, pal_hex, shape=args.shape, yaw=args.yaw,
+                          pitch=args.pitch, size=size)
+        from PIL import Image
+
+        buf = __import__("io").BytesIO()
+        Image.fromarray(arr, mode="RGBA").save(buf, format="PNG")
+        data = buf.getvalue()
+    elif fmt == "gif":
+        data = render_gif(res.idx, pal_hex, shape=args.shape, pitch=args.pitch,
+                          size=size, frames=int(args.frames or GIF_FRAMES_DEFAULT),
+                          fps=float(args.fps or GIF_FPS_DEFAULT))
+    else:
+        from .server.studio import build_export_zip
+
+        members = export_obj(res.idx, pal_hex, shape=args.shape)
+        data = build_export_zip(sorted(members.items()))
+    err = _write_bytes(str(out), data)
+    if err is not None:
+        return _fail(args, "E_OUTPUT_WRITE", err, EXIT_OUTPUT)
+    summary = {"output": str(out), "shape": args.shape, "format": fmt,
+               "width": int(res.idx.shape[1]), "height": int(res.idx.shape[0]),
+               "palette_count": len(pal_hex), "size": size, "yaw": args.yaw,
+               "pitch": args.pitch}
+    if _wants_json(args):
+        payload = dict(summary)
+        payload.update({"ok": True, "command": "view3d", "exit_code": EXIT_OK,
+                        "input": str(args.input), "outputs": [str(out)],
+                        "warnings": list(res.report.warnings)})
+        _json_out(payload)
+    else:
+        print(json.dumps(summary, ensure_ascii=False))
+    return EXIT_OK
+
+
 def cmd_mcp(args) -> int:
     """v0.6.6 A4: run the GridLock MCP server (optional: pip install -e ".[mcp]")."""
     try:
@@ -841,6 +900,21 @@ def build_parser() -> argparse.ArgumentParser:
     sm.add_argument("--recursive", action="store_true")
     sm.add_argument("--report", help="write the seam report JSON here")
     sm.set_defaults(func=cmd_seam)
+
+    v3 = sub.add_parser("view3d", parents=[common],
+                        help="3D face-mapping preview / export (nearest texture) (v2.5)")
+    v3.add_argument("input", help="sprite image (Stage A snap is run first)")
+    v3.add_argument("-o", "--output")
+    v3.add_argument("--format", choices=["png", "gif", "obj"], default="png")
+    v3.add_argument("--shape", choices=list(SHAPES) if False else
+                    ["plane", "cube", "box", "octa"], default="cube")
+    v3.add_argument("--yaw", type=float, default=30.0)
+    v3.add_argument("--pitch", type=float, default=20.0)
+    v3.add_argument("--size", type=int, default=256)
+    v3.add_argument("--frames", type=int, default=24)
+    v3.add_argument("--fps", type=float, default=12.0)
+    v3.add_argument("--palette-size", type=int)
+    v3.set_defaults(func=cmd_view3d)
 
     mc = sub.add_parser("mcp", parents=[common],
                         help='run the GridLock MCP server for AI agents (pip install -e ".[mcp]")')

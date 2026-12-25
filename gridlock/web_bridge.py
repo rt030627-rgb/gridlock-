@@ -508,6 +508,43 @@ class WebBridge:
                 return self._file(data, media, fname, rev)
             return _json(200, {"exported": True, "revision": rev}, {"etag": f'"{rev}"'})
 
+        # --- v2.5 (2.0 Step 5): 3D face-mapping preview -----------------------
+        mm = re.match(r"^/api/projects/([^/]+)/frames/([^/]+)/view3d$", route)
+        if mm and m == "GET":
+            pid, fid = unquote(mm.group(1)), unquote(mm.group(2))
+            try:
+                shape = q.get("shape", "cube")
+                yaw = float(q.get("yaw", "0"))
+                pitch = float(q.get("pitch", "20"))
+                size = int(q.get("size", "256"))
+                rgba, media = studio.view3d_render(self.store, pid, fid, shape=shape,
+                                                   yaw=yaw, pitch=pitch, size=size)
+            except ValueError as e:
+                raise _err(400, str(e)[:60])
+            from PIL import Image
+
+            buf = __import__("io").BytesIO()
+            Image.fromarray(rgba, mode="RGBA").save(buf, format="PNG")
+            return {"status": 200, "contentType": media, "b64": b64(buf.getvalue()),
+                    "headers": {"Cache-Control": "no-store"}}
+
+        mm = re.match(r"^/api/projects/([^/]+)/frames/([^/]+)/view3d/export$", route)
+        if mm and m == "POST":
+            pid, fid = unquote(mm.group(1)), unquote(mm.group(2))
+            rev = self._check_if_match(headers, pid)
+            fmt = q.get("format", "png")
+            if fmt not in ("png", "gif", "obj"):
+                raise _err(400, "E_BAD_VIEW3D_FORMAT")
+            try:
+                data, fname, media = studio.view3d_bytes(
+                    self.store, pid, fid, fmt, shape=q.get("shape", "cube"),
+                    yaw=float(q.get("yaw", "0")), pitch=float(q.get("pitch", "20")),
+                    size=int(q.get("size", "256")),
+                    frames=int(q.get("frames", "24")), fps=float(q.get("fps", "12")))
+            except ValueError as e:
+                raise _err(400, str(e)[:60])
+            return self._file(data, media, fname, rev)
+
         # --- v2.0 Step 4: Parts Split (Beta) ----------------------------------
         mm = re.match(r"^/api/projects/([^/]+)/frames/([^/]+)/parts$", route)
         if mm and m == "GET":

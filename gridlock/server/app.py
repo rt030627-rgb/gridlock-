@@ -846,6 +846,53 @@ def create_app(project_root: str | Path, security: Security | None = None,
             "Content-Disposition": content_disposition(fname),
             "ETag": sec.etag(rev)})
 
+    # --- v2.5 (2.0 Step 5): 3D face-mapping preview -----------------------------
+    @app.get("/api/projects/{pid}/frames/{fid}/view3d")
+    async def view3d_preview(pid: str, fid: str, request: Request):
+        try:
+            shape = request.query_params.get("shape", "cube")
+            yaw = float(request.query_params.get("yaw", "0"))
+            pitch = float(request.query_params.get("pitch", "20"))
+            size = int(request.query_params.get("size", "256"))
+        except ValueError:
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_REQUEST"})
+        try:
+            rgba, media = studio.view3d_render(store, pid, fid, shape=shape,
+                                               yaw=yaw, pitch=pitch, size=size)
+        except ValueError as e:
+            return JSONResponse(status_code=400, content={"error_code": str(e)[:60]})
+        from PIL import Image
+
+        buf = __import__("io").BytesIO()
+        Image.fromarray(rgba, mode="RGBA").save(buf, format="PNG")
+        return Response(content=buf.getvalue(), media_type=media)
+
+    @app.post("/api/projects/{pid}/frames/{fid}/view3d/export")
+    async def view3d_export(pid: str, fid: str, request: Request):
+        rev, err = _check_if_match(request, pid)
+        if err:
+            return err
+        qs = request.query_params
+        fmt = qs.get("format", "png")
+        if fmt not in ("png", "gif", "obj"):
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_VIEW3D_FORMAT"})
+        try:
+            data, fname, media = studio.view3d_bytes(
+                store, pid, fid, fmt,
+                shape=qs.get("shape", "cube"),
+                yaw=float(qs.get("yaw", "0")), pitch=float(qs.get("pitch", "20")),
+                size=int(qs.get("size", "256")),
+                frames=int(qs.get("frames", "24")), fps=float(qs.get("fps", "12")))
+        except ValueError as e:
+            return JSONResponse(status_code=400, content={"error_code": str(e)[:60],
+                                                          "message": str(e)[:200]})
+        store.save_exported(pid, fname, data)
+        store.append_event(pid, {"type": "view3d_export", "fid": fid, "format": fmt,
+                                 "shape": qs.get("shape", "cube"), "at": time.time()})
+        return Response(content=data, media_type=media, headers={
+            "Content-Disposition": content_disposition(fname),
+            "ETag": sec.etag(rev)})
+
     @app.websocket("/ws/jobs/{job_id}")
     async def ws_jobs(websocket: WebSocket, job_id: str):
         bearer = websocket.headers.get("authorization", "").startswith("Bearer ")

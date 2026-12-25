@@ -192,6 +192,7 @@ MCP クライアントの設定（例: Claude Desktop の `claude_desktop_config
 - **タイル継ぎ目チェック** — `gridlock seam tile.png ...`（ファイルまたはフォルダ）でタイルを巻き、左/右・上/下の端を比較します。端の組ごとに `compared`・`mismatch`・`mismatch_ratio`・`max_delta_e`・最大64件の `positions` と `seamless` を報告します。継ぎ目が無ければ exit 0、あれば exit 4（`EXIT_GATE`）。`--tol` で OKLab 色距離を許容、`--report` で JSON を保存。
 - **エンジンメタデータ出力** — `gridlock sheet --engine godot` で Godot 4 の `SpriteFrames` リソース `sheet_frames.tres`（フレームごとに `AtlasTexture`、region はシート倍率に合わせる）を `sheet.png`・`sheet.json`・`palette.gpl` と一緒に ZIP へ入れます。`--engine-animation NAME`（既定 `default`）、`--engine-fps 5`、`--engine-no-loop`。`sheet.json` の meta に `engine` が入ります。
 - **高密度グリッドの時間上限** — Snap のグリッドが 65,536 セル以上なら（ノイズ・周期パターンには終わりがない）Stage A に 20 秒の予算を置き、超えたら次の段階境界か k-means 反復で止めて理由を記録します。CLI `--json` の `E_SNAP_BUDGET` エラー（exit 7）に `budget: {reason, phase, budget_s, elapsed_s, grid}`、Studio は `E_DENSE_GRID_BUDGET` と同じ `budget` を返します。普通のグリッドはそのまま、これは最適化ではなく上限＋記録です。
+- **3D 面マッピングプレビュー** (`gridlock view3d`, Studio → *3D プレビュー*) — 1× スプライトを立体（キューブ・ボックス・平面・八面体、Nearest サンプリング、UV は面ごとにスプライト全体）に貼って回転プレビューを表示し、`.obj` + `.mtl` + 1× `texture.png`（ZIP）または回転 GIF（既定 24 フレーム・12fps → 2 秒ループ・256×256）で書き出します。Studio 経路: `GET /api/projects/{pid}/frames/{fid}/view3d?shape=&yaw=&pitch=&size=`, `POST …/view3d/export?format=png|gif|obj`。
 - **保護マスク** — スタジオで保護したいセルを塗ると、トポロジー整理（clean_topology）がそのセルに手を触れません。
 - **ゲーム用エクスポート** — Indexed PNG（`IHDR` カラータイプ 3 + `tRNS`、mode `P`、index 0 透明）、GIMP/Aseprite `.gpl`、Aseprite JSON、または3つをまとめた `.zip`。スタジオのエクスポートは 1× / 4× / 8× 拡大（NEAREST）に対応します（既定の 1× は Indexed PNG そのまま）。
 
