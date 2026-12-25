@@ -648,3 +648,44 @@ def test_lint_reaches_pipeline_report_and_cli_json(tmp_path, capsys):
 
     rc, j = _run_json(["snap", str(src), "--json"], capsys)
     assert rc in (0, 3) and "quality_lint" in j and j["quality_lint"]["advisory"] is True
+
+
+# --- view3d camera / winding fix (2026-12-25) -------------------------------
+
+def test_view3d_faces_wind_outward_and_solids_are_visible():
+    from gridlock.view3d import SHAPES, build_geometry, render_view
+
+    for sh in SHAPES:
+        g = build_geometry(sh, 16, 16)
+        V = np.asarray(g["verts"], dtype=float)
+        for t in g["tris"]:
+            a, b, c = t[:3]
+            n = np.cross(V[b] - V[a], V[c] - V[a])
+            cen = (V[a] + V[b] + V[c]) / 3.0
+            if sh == "plane":          # flat quad at z=0: normal must face +z
+                assert n[2] > 0, t[:3]
+            else:
+                assert float(n @ cen) > 0, (sh, t[:3])   # outward winding
+    idx = np.ones((16, 16), dtype=np.uint8)
+    for sh in ("plane", "cube", "box", "octa"):
+        im = render_view(idx, ["#ffffff"], shape=sh, yaw=30, pitch=20, size=128)
+        assert (im[..., 3] > 0).mean() > 0.02, sh
+
+
+def test_view3d_camera_scales_with_sprite_and_never_crashes():
+    from gridlock.view3d import render_view
+
+    frac = None
+    for n in (4, 8, 10, 12, 16, 32, 64):
+        idx = np.ones((n, n), dtype=np.uint8)
+        im = render_view(idx, ["#ffffff"], shape="cube", yaw=0, pitch=0, size=64)
+        f = float((im[..., 3] > 0).mean())
+        assert 0.15 < f < 0.4, (n, f)
+        if frac is None:
+            frac = f
+        assert abs(f - frac) < 0.02, (n, f, frac)
+    # octa must not render empty in any rotation
+    idx = np.ones((16, 16), dtype=np.uint8)
+    for yaw in (0, 45, 90, 135, 180, 225, 270, 315):
+        im = render_view(idx, ["#ffffff"], shape="octa", yaw=yaw, pitch=20, size=96)
+        assert (im[..., 3] > 0).sum() > 100, yaw

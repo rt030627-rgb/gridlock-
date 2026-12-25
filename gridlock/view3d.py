@@ -92,16 +92,17 @@ def build_geometry(shape: str, w: int, h: int) -> dict[str, Any]:
             ring = [(r, 0.0, 0.0), (0.0, 0.0, r), (-r, 0.0, 0.0), (0.0, 0.0, -r)]
             rb = len(verts)
             verts.extend(ring)
-            # 4 top triangles, 4 bottom triangles; triangle UVs = quad corners
-            quad_uv = [(0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)]
+            # 4 top triangles, 4 bottom triangles (outward winding).  Each
+            # triangle takes the whole sprite width: apex at the top/bottom
+            # centre, base corners at the two bottom/top corners.
             for i in range(4):
                 j = (i + 1) % 4
                 ub = len(uvs)
-                uvs.extend([quad_uv[i], quad_uv[j], quad_uv[i]])
-                tris.append((top, rb + i, rb + j, ub, ub + 1, ub + 2))
+                uvs.extend([(0.5, 1.0), (1.0, 0.0), (0.0, 0.0)])
+                tris.append((top, rb + j, rb + i, ub, ub + 1, ub + 2))
                 ub = len(uvs)
-                uvs.extend([quad_uv[i], quad_uv[j], quad_uv[i]])
-                tris.append((top + 1, rb + j, rb + i, ub, ub + 1, ub + 2))
+                uvs.extend([(0.5, 0.0), (0.0, 1.0), (1.0, 1.0)])
+                tris.append((top + 1, rb + i, rb + j, ub, ub + 1, ub + 2))
         else:
             quad_uv = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
             # front (+z), back (-z), right (+x), left (-x), top (+y), bottom (-y)
@@ -109,8 +110,8 @@ def build_geometry(shape: str, w: int, h: int) -> dict[str, Any]:
             add([(x1, y0, z0), (x0, y0, z0), (x0, y1, z0), (x1, y1, z0)], quad_uv)
             add([(x1, y0, z1), (x1, y0, z0), (x1, y1, z0), (x1, y1, z1)], quad_uv)
             add([(x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0)], quad_uv)
-            add([(x0, y1, z0), (x1, y1, z0), (x1, y1, z1), (x0, y1, z1)], quad_uv)
-            add([(x0, y0, z1), (x1, y0, z1), (x1, y0, z0), (x0, y0, z0)], quad_uv)
+            add([(x0, y1, z1), (x1, y1, z1), (x1, y1, z0), (x0, y1, z0)], quad_uv)
+            add([(x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1)], quad_uv)
     return {"verts": verts, "uvs": uvs, "tris": tris, "w": int(w), "h": int(h)}
 
 
@@ -153,8 +154,9 @@ def render_view(
     R = _rot_matrix(yaw, pitch)
     P = V @ R.T                       # camera space: +z toward the viewer
     span = max(w, h) * 1.15
-    f = (size * 0.5) * (CAMERA_DISTANCE / span)   # perspective scale
-    zc = CAMERA_DISTANCE - P[:, 2]                 # distance from camera (>0)
+    cam = CAMERA_DISTANCE * span                  # camera z, in sprite pixels
+    f = (size * 0.5) * (cam / span)               # perspective scale
+    zc = cam - P[:, 2]                             # distance from camera (>0)
     sx = size * 0.5 + f * P[:, 0] / zc
     sy = size * 0.5 - f * P[:, 1] / zc             # image y goes down
 
@@ -206,12 +208,8 @@ def render_view(
         if not inside.any():
             continue
         # perspective-correct depth for the z buffer
-        w0 = b0 / z[0] if z[0] > 1e-6 else b0
-        w1 = b1 / z[1] if z[1] > 1e-6 else b1
-        w2 = b2 / z[2] if z[2] > 1e-6 else b2
-        ws = w0 + w1 + w2
-        ws = np.where(np.abs(ws) < 1e-12, 1.0, ws)
-        zz = 1.0 / (w0 / z[0] + w1 / z[1] + w2 / z[2])
+        inv_z = 1.0 / np.maximum(z, 1e-6)
+        zz = 1.0 / np.maximum(b0 * inv_z[0] + b1 * inv_z[1] + b2 * inv_z[2], 1e-9)
         # screen-space barycentrics already good enough for UVs with nearest
         u = (b0 * uv[0, 0] + b1 * uv[1, 0] + b2 * uv[2, 0])
         v = (b0 * uv[0, 1] + b1 * uv[1, 1] + b2 * uv[2, 1])
