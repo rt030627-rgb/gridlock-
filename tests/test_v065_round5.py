@@ -157,13 +157,15 @@ def _html(path):
 def test_right_panel_has_four_accordion_sections_collapsed_by_default():
     for path in (STATIC / "index.html", WEB / "index.html"):
         html = _html(path)
+        # v2.5 added a 5th accordion section (3D preview); the original four stay.
         for key, title in (("convert", "acc.convert"), ("bg", "acc.bg"),
-                           ("parts", "parts.title"), ("export", "acc.export")):
+                           ("parts", "parts.title"), ("view3d", "view3d.title"),
+                           ("export", "acc.export")):
             assert f'data-acc="{key}"' in html, (path, key)
-        assert html.count('class="acc-head"') == 4
-        assert html.count('aria-expanded="false"') == 4
+        assert html.count('class="acc-head"') == 5
+        assert html.count('aria-expanded="false"') == 5
         # every accordion body starts hidden
-        assert html.count('class="acc-body" hidden') == 4
+        assert html.count('class="acc-body" hidden') == 5
         # the old always-open section headers are gone
         assert 'data-i18n="tools.title"' not in html
 
