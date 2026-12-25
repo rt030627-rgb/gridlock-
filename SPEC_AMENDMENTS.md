@@ -518,3 +518,11 @@ calibration 272·270 변동 0(구제 0, 역행 0). 골든 5/168 변동(모두 �
 - CLI `gridlock view3d <input> [--format png|gif|obj] [--shape] [--yaw --pitch --size --frames --fps] [-o] [--json]`: Stage A snap 후 렌더, OBJ는 ZIP으로. 도형·포맷 오류 exit 2 `E_BAD_SHAPE`/`E_BAD_VIEW3D_FORMAT`.
 - Studio: 우측 패널 「3D 미리보기」 아코디언(도형·크기·Yaw·Pitch 슬라이더, 미리보기 `<img>`, PNG 미리보기·회전 GIF·OBJ ZIP 버튼). API `GET /api/projects/{pid}/frames/{fid}/view3d`, `POST …/view3d/export`, web_bridge 동일 경로. i18n 4개 언어 11키.
 - Studio·MCP 노출은 Studio와 CLI까지(선택 사항이던 MCP는 넣지 않음).
+
+### 8. 결정론 품질 검사 (2.0 Step 6 재개)
+- 요청: 주관 점수 없이 결정론 lint/pass-fail만. 지표가 사람 판단과 어긋나면 점수를 내지 않는다. 검증 방법(사람 평가셋과의 상관)을 먼저 정하고, 통과 못 하면 보류로 보고. MonoPix에 이미 있으니 차별점이 아니라 신뢰 장치이며 검증 전 자동 판정에 쓰지 않는다. 실패 이유는 info_json/JSON에 기록, 조용한 실패 금지.
+- **검증 규약(먼저 정함)**: 사람 평가셋 n≥20에 good/bad 라벨 → 균형 정확도≥0.75, 놓친 실패율(사람 bad·lint pass)≤0.20이면 `validated_ok`. 하네스 `scripts/lint_validate.py`, 기록 `reports/lint_validation.json`(현재 `pending`, n=0). `advisory:true`는 자동 판정 금지 표시. **점수 필드 없음.**
+- `gridlock/lint.py`: `run_lint(idx, palette_size, palette_limit, topology_fixes, warnings, mixel_warning, cell_var, validation)` — 7개 검사(`empty_output`, `speck_ratio` 0.02, `checker_ratio` 0.35, `detail_loss_ratio` 0.90, `topology_churn_ratio` 0.25, `edge_touch_ratio` 0.60, `palette_overflow` 0). 각 검사 `{id, pass, value, threshold, reason}`. `validate_labels(labels)`.
+- `gridlock/pipeline.py`: Stage A 끝에 `run_lint` → `DiagnosticReport.quality_lint`(실패 시 `warnings`에 `quality_lint_failed` 추가, 예외도 기록 후 계속). `signatures` 골든 불변(리포트만).
+- CLI `--json` `snap`/`pixelize`에 `quality_lint`; ComfyUI `info_json`에 `quality_lint`(프레임별).
+- 상태: 사람 평가셋 미확보 → **검증 전(보류)·advisory 전용**. 보고에 그대로 표시.

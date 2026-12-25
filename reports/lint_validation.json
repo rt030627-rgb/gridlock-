@@ -1,0 +1,12 @@
+{
+  "status": "pending",
+  "n": 0,
+  "n_bad": 0,
+  "n_good": 0,
+  "confusion": {"tp": 0, "fp": 0, "tn": 0, "fn": 0},
+  "accuracy": null,
+  "false_pass_rate": null,
+  "thresholds": {"min_n": 20, "min_accuracy": 0.75, "max_false_pass": 0.2},
+  "lint_version": 1,
+  "note": "사람 평가셋 라벨이 아직 없다. scripts/lint_validate.py 로 검증해 status 가 validated_ok 가 되기 전에는 lint 는 advisory 전용(자동 판정에 쓰지 않음)."
+}
