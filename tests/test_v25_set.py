@@ -728,3 +728,36 @@ def test_view3d_cli_rejects_bad_size_frames_and_names_obj_zip(tmp_path):
             assert str(e).startswith(("E_BAD_FRAMES", "E_BAD_FPS"))
         else:
             raise AssertionError(kw)
+
+
+# --- 2.5 weekend self-check (2026-12-25): engine fps / report write / tres name escaping --
+
+def test_sheet_engine_fps_must_be_positive_finite(tmp_path, capsys):
+    src = tmp_path / "src"
+    _sprite(src / "a.png")
+    out = tmp_path / "s.zip"
+    for bad in ("0", "-5", "nan", "inf"):
+        rc, j = _run_json(["sheet", str(src), "-o", str(out), "--engine", "godot",
+                           "--engine-fps", bad, "--json"], capsys)
+        assert rc == 2, (bad, rc)
+        assert j["error"]["code"] == "E_BAD_SHEET_OPTION", bad
+    assert not out.exists()
+
+
+def test_godot_tres_escapes_newlines_in_animation_name():
+    from gridlock.engine_export import godot_sprite_frames_tres
+
+    t = godot_sprite_frames_tres([{"x": 0, "y": 0, "w": 4, "h": 4}], animation="a\nb")
+    assert '"name": &"a\\nb"' in t
+    assert "a\nb" not in t
+
+
+def test_report_write_failure_is_exit_8_not_internal(tmp_path, capsys):
+    src = tmp_path / "a.png"
+    _sprite(src)
+    bad = tmp_path / "nope" / "r.json"
+    rc, j = _run_json(["seam", str(src), "--report", str(bad), "--json"], capsys)
+    assert rc == 8 and j["error"]["code"] == "E_OUTPUT_WRITE"
+    rc, j = _run_json(["snap", str(src), "-o", str(tmp_path / "o.png"),
+                       "--report", str(bad), "--json"], capsys)
+    assert rc == 8 and j["error"]["code"] == "E_OUTPUT_WRITE"

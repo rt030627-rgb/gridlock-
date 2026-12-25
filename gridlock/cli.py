@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -38,12 +39,17 @@ EXIT_CONVERT = 7
 EXIT_OUTPUT = 8
 
 
-def _emit_report(report: dict, out: str | None) -> None:
+def _emit_report(report: dict, out: str | None) -> str | None:
+    """Write a report JSON. Returns an error string when ``out`` cannot be written."""
     text = json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True)
     if out:
-        Path(out).write_text(text + "\n", encoding="utf-8")
+        try:
+            Path(out).write_text(text + "\n", encoding="utf-8")
+        except OSError as e:
+            return str(e)
     else:
         print(text)
+    return None
 
 
 def _json_out(payload: dict) -> None:
@@ -189,6 +195,12 @@ def cmd_snap(args) -> int:
         except ValueError as e:
             return _fail(args, "E_BAD_GRID_OVERRIDE", e, EXIT_INPUT)
 
+    engine_name = getattr(args, "engine", None) or None
+    engine_fps = float(getattr(args, "engine_fps", 5.0))
+    if engine_name and (not math.isfinite(engine_fps) or engine_fps <= 0):
+        return _fail(args, "E_BAD_SHEET_OPTION",
+                     f"--engine-fps must be a finite number > 0 (got {args.engine_fps!r})",
+                     EXIT_INPUT, input=str(args.input[0]) if args.input else None)
     palette_lock = None
     palette_warnings: list[str] = []
     if getattr(args, "palette_file", None):
@@ -245,7 +257,9 @@ def cmd_snap(args) -> int:
     if err is not None:
         return _fail(args, "E_OUTPUT_WRITE", err, EXIT_OUTPUT, input=str(args.input))
     if args.report:
-        _emit_report(res.report.to_dict(), args.report)
+        err = _emit_report(res.report.to_dict(), args.report)
+        if err is not None:
+            return _fail(args, "E_OUTPUT_WRITE", err, EXIT_OUTPUT, input=str(args.input))
     if _wants_json(args):
         extra = {"ambiguous": ambiguous, "exit_code": rc, "ok": rc == EXIT_OK}
         if palette_lock is not None:
@@ -267,6 +281,12 @@ def cmd_pixelize(args) -> int:
     from .pipeline import run_stage_a
     from .png_io import encode_indexed_png
 
+    engine_name = getattr(args, "engine", None) or None
+    engine_fps = float(getattr(args, "engine_fps", 5.0))
+    if engine_name and (not math.isfinite(engine_fps) or engine_fps <= 0):
+        return _fail(args, "E_BAD_SHEET_OPTION",
+                     f"--engine-fps must be a finite number > 0 (got {args.engine_fps!r})",
+                     EXIT_INPUT, input=str(args.input[0]) if args.input else None)
     palette_lock = None
     palette_warnings: list[str] = []
     if getattr(args, "palette_file", None):
@@ -304,7 +324,9 @@ def cmd_pixelize(args) -> int:
     if err is not None:
         return _fail(args, "E_OUTPUT_WRITE", err, EXIT_OUTPUT, input=str(args.input))
     if args.report:
-        _emit_report(res.report.to_dict(), args.report)
+        err = _emit_report(res.report.to_dict(), args.report)
+        if err is not None:
+            return _fail(args, "E_OUTPUT_WRITE", err, EXIT_OUTPUT, input=str(args.input))
     if _wants_json(args):
         extra = {"target_size": int(args.size)}
         if palette_lock is not None:
@@ -489,6 +511,12 @@ def cmd_sheet(args) -> int:
         return _fail(args, "E_BAD_SHEET_OPTION",
                      "--lock-grid (pitch+phase) and --pitch / --pitch-lock cannot be combined",
                      EXIT_INPUT, input=str(args.input[0]) if args.input else None)
+    engine_name = getattr(args, "engine", None) or None
+    engine_fps = float(getattr(args, "engine_fps", 5.0))
+    if engine_name and (not math.isfinite(engine_fps) or engine_fps <= 0):
+        return _fail(args, "E_BAD_SHEET_OPTION",
+                     f"--engine-fps must be a finite number > 0 (got {args.engine_fps!r})",
+                     EXIT_INPUT, input=str(args.input[0]) if args.input else None)
     palette_lock = None
     palette_warnings: list[str] = []
     if getattr(args, "palette_file", None):
@@ -565,9 +593,9 @@ def cmd_sheet(args) -> int:
                                  pitch_source=("explicit" if getattr(args, "pitch", None)
                                                else ("first_frame" if pitch_lock_sheet else None)),
                                  baseline=baseline, baseline_shifts=baseline_shifts,
-                                 engine=(getattr(args, "engine", None) or None),
+                                 engine=engine_name,
                                  engine_animation=(getattr(args, "engine_animation", None) or "default"),
-                                 engine_fps=float(getattr(args, "engine_fps", None) or 5.0),
+                                 engine_fps=engine_fps,
                                  engine_loop=not bool(getattr(args, "engine_no_loop", False)))
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -580,12 +608,12 @@ def cmd_sheet(args) -> int:
         summary["pitch_lock"] = bool(pitch_lock_sheet)
         summary["pitch"] = [round(float(sheet_pitch[0]), 6), round(float(sheet_pitch[1]), 6)] if sheet_pitch else None
         summary["pitch_source"] = "explicit" if getattr(args, "pitch", None) else "first_frame"
-    if getattr(args, "engine", None):
+    if engine_name:
         from .engine_export import ENGINE_FILE
 
-        summary["engine"] = {"name": args.engine, "file": ENGINE_FILE[args.engine],
+        summary["engine"] = {"name": engine_name, "file": ENGINE_FILE[engine_name],
                              "animation": args.engine_animation or "default",
-                             "fps": float(args.engine_fps or 5.0),
+                             "fps": engine_fps,
                              "loop": not bool(args.engine_no_loop),
                              "frames": len(frames)}
     if baseline is not None:
@@ -669,7 +697,10 @@ def cmd_seam(args) -> int:
         "warnings": ["tile_seam"] if seam_count else [],
     }
     if args.report:
-        _emit_report(payload, args.report)
+        err = _emit_report(payload, args.report)
+        if err is not None:
+            return _fail(args, "E_OUTPUT_WRITE", err, EXIT_OUTPUT,
+                         input=[str(x) for x in args.input])
     if _wants_json(args):
         _json_out(payload)
     else:
