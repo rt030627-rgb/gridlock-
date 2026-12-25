@@ -16,7 +16,8 @@ ENGINE_FILE = {"godot": "sheet_frames.tres"}
 
 
 def _gd_str(s: str) -> str:
-    return '"' + str(s).replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return ('"' + str(s).replace("\\", "\\\\").replace('"', '\\"')
+            .replace("\n", "\\n").replace("\r", "\\r") + '"')
 
 
 def godot_sprite_frames_tres(
