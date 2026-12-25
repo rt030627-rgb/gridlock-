@@ -13,7 +13,35 @@ def check_cancel(cancel_event) -> None:
 
 
 class BudgetExceeded(Exception):
-    """Raised when a high-resolution snap search exceeds its time budget."""
+    """Raised when a Stage A time budget runs out (v2.5: with a recorded reason).
+
+    ``details()`` is the JSON-safe record written to the CLI ``--json`` error,
+    the Studio job and (via the error message) the log — a timeout is never a
+    silent failure (v2.5 item 3).
+    """
+
+    def __init__(self, reason: str = "snap_a1_budget_exceeded", *,
+                 phase: str | None = None, budget_s: float | None = None,
+                 elapsed_s: float | None = None,
+                 grid: dict | None = None) -> None:
+        super().__init__(reason)
+        self.reason = str(reason)
+        self.phase = phase
+        self.budget_s = budget_s
+        self.elapsed_s = elapsed_s
+        self.grid = grid
+
+    def details(self) -> dict:
+        out: dict = {"reason": self.reason}
+        if self.phase is not None:
+            out["phase"] = self.phase
+        if self.budget_s is not None:
+            out["budget_s"] = round(float(self.budget_s), 3)
+        if self.elapsed_s is not None:
+            out["elapsed_s"] = round(float(self.elapsed_s), 3)
+        if self.grid is not None:
+            out["grid"] = dict(self.grid)
+        return out
 
 
 # v0.4.1: Snap A1 high-resolution guard.  Strictly greater than 1024 px only —
@@ -35,6 +63,25 @@ def snap_time_budget(w: int, h: int) -> float | None:
     if not is_high_res_snap(w, h):
         return None
     return 6.0
+
+
+# v2.5 item 3: dense-grid time cap.  Noise / periodic textures on a dense grid
+# have no natural stopping point (measured on this VM: 512x512 noise+periodic
+# Snap -> 257x257 cells, 15.1 s total, A3 11.0 s of it).  A Stage A run whose
+# logical grid has at least DENSE_CELL_THRESHOLD cells gets a cooperative
+# budget: the pipeline checks it at stage boundaries and inside the k-means
+# loop, stops at the next check and records the reason (BudgetExceeded.details).
+# This is a cap + record, not an optimisation — no speedup is claimed here.
+DENSE_CELL_THRESHOLD = 65_536
+DENSE_STAGE_BUDGET_S = 20.0
+
+
+def dense_stage_budget(cols: int, rows: int,
+                       budget_s: float | None = None) -> float | None:
+    """Seconds allowed for a dense Stage A (A2..A5); None for a normal grid."""
+    if int(cols) * int(rows) < DENSE_CELL_THRESHOLD:
+        return None
+    return float(DENSE_STAGE_BUDGET_S if budget_s is None else budget_s)
 
 
 # v0.5.9 hotfix: the Pyodide web demo runs single-threaded WASM (2-4x slower

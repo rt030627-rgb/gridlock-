@@ -14,11 +14,17 @@ UPLOAD_ERRORS = {
     # v0.4.2: the high-res Snap 6 s budget was mapped to the generic broken-file
     # message; it now says what happened and points at Pixelize.
     "E_HIGH_RES_SNAP": "고해상도 이미지는 Snap 분석 시간(6초)을 넘겼어요. Pixelize 모드로 바로 변환해 보세요.",
+    # v2.5 item 3: dense noise/periodic grid hit the Stage A time cap.
+    "E_DENSE_GRID_BUDGET": "격자가 너무 빽빽해(노이즈·주기 패턴) 분석 시간 상한을 넘겼어요. Pixelize 모드로 바꾸거나 더 작게 줄여 보세요.",
 }
 
 
-def upload_error_body(code: str, detail: str = "") -> dict:
+def upload_error_body(code: str, detail: str = "", budget: dict | None = None) -> dict:
     msg = UPLOAD_ERRORS.get(code, UPLOAD_ERRORS["E_BAD_REQUEST"])
     if detail and code not in UPLOAD_ERRORS:
         msg = f"{msg} ({detail[:120]})"
-    return {"error_code": code, "message": msg}
+    body = {"error_code": code, "message": msg}
+    if budget:
+        # v2.5 item 3: a timeout carries its reason (phase, budget_s, elapsed_s, grid)
+        body["budget"] = budget
+    return body

@@ -390,3 +390,76 @@ def test_godot_tres_builder_unit():
     assert "Rect2(0, 0, 8, 12)" in text
     with pytest.raises(ValueError):
         build_engine_meta("unity", [], scale=1)
+
+
+# --- v2.5 missing 2.0 item 3: dense-grid time cap and reason record --------
+
+def test_dense_stage_budget_threshold():
+    from gridlock.cancel import (DENSE_CELL_THRESHOLD, DENSE_STAGE_BUDGET_S,
+                                 dense_stage_budget)
+
+    assert DENSE_CELL_THRESHOLD == 65_536
+    assert dense_stage_budget(256, 256) == DENSE_STAGE_BUDGET_S
+    assert dense_stage_budget(255, 256) is None
+    assert dense_stage_budget(1024, 1024, budget_s=3.0) == 3.0
+
+
+def test_dense_budget_exceeded_records_reason():
+    from gridlock.cancel import BudgetExceeded
+    from gridlock.pipeline import run_stage_a
+
+    rng = np.random.default_rng(0)
+    img = np.zeros((32, 32, 4), dtype=np.uint8)
+    img[..., :3] = rng.integers(0, 255, (32, 32, 3))
+    img[..., 3] = 255
+    with pytest.raises(BudgetExceeded) as ei:
+        run_stage_a(img, mode="snap", dense_budget_s=-1.0)
+    det = ei.value.details()
+    assert det["reason"] == "dense_grid_budget_exceeded"
+    assert det["budget_s"] == -1.0
+    assert det["phase"] in ("a2", "a3", "a3_kmeans", "a4")
+    assert "grid" in det and set(det["grid"]) == {"cols", "rows"}
+
+
+def test_dense_budget_cli_json_error_carries_budget(monkeypatch, capsys):
+    import gridlock.pipeline as pipeline_mod
+    from gridlock.cancel import BudgetExceeded
+
+    def fake_run(*a, **kw):
+        raise BudgetExceeded("dense_grid_budget_exceeded", phase="a3_kmeans",
+                             budget_s=20.0, elapsed_s=21.5,
+                             grid={"cols": 257, "rows": 257})
+
+    monkeypatch.setattr(pipeline_mod, "run_stage_a", fake_run)
+    p = _sprite(Path("/tmp") / "_gl_dense_tmp.png")
+    rc = None
+    try:
+        rc, j = _run_json(["snap", str(p), "--json"], capsys)
+    finally:
+        p.unlink(missing_ok=True)
+    assert rc == 7 and j["error"]["code"] == "E_SNAP_BUDGET"
+    assert j["budget"]["reason"] == "dense_grid_budget_exceeded"
+    assert j["budget"]["phase"] == "a3_kmeans"
+    assert j["budget"]["elapsed_s"] == 21.5
+
+
+def test_dense_budget_server_job_records_code_and_reason(monkeypatch, tmp_path):
+    from gridlock.cancel import BudgetExceeded
+    from gridlock.server import compute as compute_mod
+
+    def boom(ev):
+        raise BudgetExceeded("dense_grid_budget_exceeded", phase="a3_kmeans",
+                             budget_s=20.0, elapsed_s=20.3,
+                             grid={"cols": 257, "rows": 257})
+
+    job = compute_mod.run("p1", "upload", boom, job_id="dense-job-test")
+    assert job["status"] == "failed"
+    assert job["error_code"] == "E_DENSE_GRID_BUDGET"
+    assert job["budget"]["reason"] == "dense_grid_budget_exceeded"
+
+
+def test_dense_budget_error_body_has_message_and_budget():
+    from gridlock.server.errors import upload_error_body
+
+    b = upload_error_body("E_DENSE_GRID_BUDGET", "", budget={"reason": "dense_grid_budget_exceeded"})
+    assert "빽빽" in b["message"] and b["budget"]["reason"] == "dense_grid_budget_exceeded"

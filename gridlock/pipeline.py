@@ -77,6 +77,7 @@ def run_stage_a(
     progress_cb=None,
     cancel_event=None,
     time_budget_s: float | None = None,
+    dense_budget_s: float | None = None,
 ) -> StageAResult:
     """Run Stage A.
 
@@ -99,6 +100,21 @@ def run_stage_a(
     timings: dict[str, float] = {}
     warnings: list[str] = []
     t0 = time.perf_counter()
+    _dense_deadline = None
+
+    def _dense(check_phase: str) -> None:
+        # v2.5 item 3: dense-grid time cap.  Dense noise/periodic textures have no
+        # natural stopping point; when the grid is dense enough
+        # (cancel.dense_stage_budget) the run stops at the next check and the
+        # reason is recorded (BudgetExceeded.details), never a silent failure.
+        if _dense_deadline is not None and time.monotonic() > _dense_deadline:
+            from .cancel import BudgetExceeded
+
+            raise BudgetExceeded(
+                "dense_grid_budget_exceeded", phase=check_phase,
+                budget_s=dense_budget_s, elapsed_s=time.perf_counter() - t0,
+                grid={"cols": int(grid.cols), "rows": int(grid.rows)},
+            )
 
     def _tick(step: str) -> None:
         # v0.4.0: optional progress callback (studio % overlay); no-op by default
@@ -194,6 +210,17 @@ def run_stage_a(
         grid.rows = rows_pz
         grid.phase_x = grid.phase_y = 0.0
 
+    # v2.5 item 3: dense grid (>= DENSE_CELL_THRESHOLD cells) gets a hard cap
+    # for the remainder of Stage A.  A caller-supplied dense_budget_s overrides
+    # the default; the grid's own size decides whether the cap exists at all.
+    if dense_budget_s is None:
+        from .cancel import dense_stage_budget
+
+        dense_budget_s = dense_stage_budget(grid.cols, grid.rows)
+    if dense_budget_s is not None:
+        _dense_deadline = time.monotonic() + float(dense_budget_s)
+    _dense("a2")
+
     _tick("a2")
     edges_x = cell_edges(grid.phase_x, grid.pitch_x, grid.cols, rgba.shape[1])
     edges_y = cell_edges(grid.phase_y, grid.pitch_y, grid.rows, rgba.shape[0])
@@ -211,6 +238,7 @@ def run_stage_a(
     timings["a2_ms"] = (time.perf_counter() - t2) * 1000
 
     check_cancel(cancel_event)
+    _dense("a3")
     # A3
     _tick("a3")
     t3 = time.perf_counter()
@@ -223,6 +251,7 @@ def run_stage_a(
             sample.ok, weights,
             palette_size=p["palette_size"], seed=p["k_seed"],
             merge_delta_e=p["merge_delta_e"],
+            budget_check=((lambda: _dense("a3_kmeans")) if _dense_deadline is not None else None),
         )
     idx = assign_indices(sample.ok, sample.opaque, pal)
     timings["a3_ms"] = (time.perf_counter() - t3) * 1000
@@ -235,6 +264,7 @@ def run_stage_a(
         warnings.append("palette_over_limit")
 
     # A4
+    _dense("a4")
     _tick("a4")
     t4 = time.perf_counter()
     fixes: list = []
