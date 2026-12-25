@@ -18,7 +18,7 @@ Texture rule (UV → texel, nearest only)
 
 Camera
   Orthographic-quality perspective with the solid centred at the origin,
-  camera at distance 5 (units = sprite pixels along x/y), looking down -Z.
+  camera distance = 5 × max(w, h) (scales with the sprite), looking down -Z.
   ``yaw`` (deg, around Y) and ``pitch`` (deg, around X).  Faces are painted
   back-to-front (painter's algorithm — small solids, stable order) and each
   pixel keeps the nearest depth (z-buffer).  A face gets a flat brightness
@@ -245,8 +245,12 @@ def render_gif(
     """Full yaw turn as an animated GIF (loops forever)."""
     from PIL import Image
 
-    frames = max(1, int(frames))
-    duration = 1000.0 / max(0.1, float(fps))
+    if int(frames) < 1:
+        raise ValueError("E_BAD_FRAMES: frames must be >= 1")
+    if float(fps) <= 0:
+        raise ValueError("E_BAD_FPS: fps must be > 0")
+    frames = int(frames)
+    duration = 1000.0 / float(fps)
     imgs = []
     for i in range(frames):
         rgba = render_view(idx, palette_hex, shape=shape, yaw=360.0 * i / frames,
