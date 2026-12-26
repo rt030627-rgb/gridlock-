@@ -860,7 +860,9 @@ def create_app(project_root: str | Path, security: Security | None = None,
             rgba, media = studio.view3d_render(store, pid, fid, shape=shape,
                                                yaw=yaw, pitch=pitch, size=size)
         except ValueError as e:
-            return JSONResponse(status_code=400, content={"error_code": str(e)[:60]})
+            code = str(e).split(":", 1)[0][:60] or "E_BAD_REQUEST"
+            return JSONResponse(status_code=400, content={"error_code": code,
+                                                          "message": str(e)[:200]})
         from PIL import Image
 
         buf = __import__("io").BytesIO()

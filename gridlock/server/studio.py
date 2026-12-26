@@ -1121,8 +1121,13 @@ def view3d_render(store, pid: str, fid: str, *, shape: str = "cube",
 
     if shape not in SHAPES:
         raise ValueError("E_BAD_SHAPE")
+    if not (math.isfinite(float(yaw)) and math.isfinite(float(pitch))):
+        raise ValueError("E_BAD_ANGLE")
+    size = int(size)
+    if size < 8 or size > 1024:
+        raise ValueError("E_BAD_SIZE")
     idx, pal_hex = _frame_idx_and_palette(store, pid, fid)
-    rgba = render_view(idx, pal_hex, shape=shape, yaw=yaw, pitch=pitch, size=int(size))
+    rgba = render_view(idx, pal_hex, shape=shape, yaw=yaw, pitch=pitch, size=size)
     return rgba, "image/png"
 
 
@@ -1136,6 +1141,8 @@ def view3d_bytes(store, pid: str, fid: str, fmt: str = "png", *,
 
     if shape not in SHAPES:
         raise ValueError("E_BAD_SHAPE")
+    if not (math.isfinite(float(yaw)) and math.isfinite(float(pitch))):
+        raise ValueError("E_BAD_ANGLE")
     from . import frames as frames_mod
 
     state = frames_mod.load_state(store, pid, fid) or {}
@@ -1154,7 +1161,7 @@ def view3d_bytes(store, pid: str, fid: str, fmt: str = "png", *,
     if fmt == "gif":
         if int(frames) < 1:
             raise ValueError("E_BAD_FRAMES")
-        if float(fps) <= 0:
+        if not math.isfinite(float(fps)) or float(fps) <= 0:
             raise ValueError("E_BAD_FPS")
         data = render_gif(idx, pal_hex, shape=shape, pitch=pitch, size=size,
                           frames=int(frames), fps=float(fps))

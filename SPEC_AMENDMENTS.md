@@ -526,3 +526,10 @@ calibration 272·270 변동 0(구제 0, 역행 0). 골든 5/168 변동(모두 �
 - `gridlock/pipeline.py`: Stage A 끝에 `run_lint` → `DiagnosticReport.quality_lint`(실패 시 `warnings`에 `quality_lint_failed` 추가, 예외도 기록 후 계속). `signatures` 골든 불변(리포트만).
 - CLI `--json` `snap`/`pixelize`에 `quality_lint`; ComfyUI `info_json`에 `quality_lint`(프레임별).
 - 상태: 사람 평가셋 미확보 → **검증 전(보류)·advisory 전용**. 보고에 그대로 표시.
+
+### 9. 주말 자체 점검 2회차 (2026-12-26) — view3d·seam·sheet 입력 검증 보강
+- `view3d`: yaw/pitch가 유한수가 아니면(nan/inf) exit 2 `E_BAD_ANGLE`(전에는 E_INTERNAL 5). `--size`는 CLI·Studio·preview 모두 8..1024, 벗어나면 `E_BAD_SIZE`. GIF `--fps`는 유한수 >0만(`E_BAD_FPS`); 프레임 지연은 centisecond 16비트에 맞춰 1..65535cs로 클램프(0.0001fps·1e308fps도 크래시 없이 65.535초/10ms).
+- `seam --tol nan` → `E_BAD_TOL` exit 2(전에는 통과, JSON에 NaN이 찍힘).
+- `sheet --pitch`가 이미지보다 큰 값이면 `run_stage_a`의 InputError를 잡아 exit 2 `E_BAD_GRID_OVERRIDE`(전에는 E_INTERNAL 5). `sheet` 루프의 BudgetExceeded도 `E_SNAP_BUDGET` exit 7 + `budget`.
+- Studio `/view3d`·`/view3d/export` 오류 응답 `error_code`는 `E_BAD_SIZE: ...`처럼 메시지가 붙지 않은 코드만(앞 60자 자르기 제거). web_bridge 동일.
+- 새 테스트 `tests/test_v25_set_round2.py` 5건.
