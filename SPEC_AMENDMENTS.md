@@ -533,3 +533,11 @@ calibration 272·270 변동 0(구제 0, 역행 0). 골든 5/168 변동(모두 �
 - `sheet --pitch`가 이미지보다 큰 값이면 `run_stage_a`의 InputError를 잡아 exit 2 `E_BAD_GRID_OVERRIDE`(전에는 E_INTERNAL 5). `sheet` 루프의 BudgetExceeded도 `E_SNAP_BUDGET` exit 7 + `budget`.
 - Studio `/view3d`·`/view3d/export` 오류 응답 `error_code`는 `E_BAD_SIZE: ...`처럼 메시지가 붙지 않은 코드만(앞 60자 자르기 제거). web_bridge 동일.
 - 새 테스트 `tests/test_v25_set_round2.py` 5건.
+
+### 10. 주말 자체 점검 3회차 (2026-12-26 저녁) — view3d·sheet 경계 입력에서 찾은 5건
+- `gridlock/cli.py` `cmd_view3d`: `except BudgetExceeded`가 이름만 쓰고 import가 없어서(dense 격자에서 실제로) `NameError` → exit 5 E_INTERNAL. `from .cancel import BudgetExceeded` 추가 → `E_SNAP_BUDGET` exit 7 + `budget`.
+- `view3d --shape`/`--format`: argparse `choices`가 먼저 걸려 문서화한 `E_BAD_SHAPE`/`E_BAD_VIEW3D_FORMAT`(exit 2) 대신 `E_USAGE`가 나왔다. choices를 빼고 `cmd_view3d`의 검사로 돌린다(문서·README의 코드 그대로).
+- `view3d` GIF `--fps`가 subnormal(예: 1e-320)이면 `100.0/fps = inf` → `int(round(inf))` OverflowError → exit 5. 지연을 centisecond로 바꾸기 전에 유한성 확인 후 65535cs(65.535초)로 클램프.
+- `gridlock/server/sheet.py` `_remap_to`: 팔레트가 빈 프레임(전부 투명, `palette_hex=[]`)이 shared 모드에 섞이면 OKLab 호출이 0행 matmul로 실패(E_INTERNAL 5). 빈 팔레트는 remap 없이 그대로 둔다.
+- Studio `view3d/export`·web_bridge `view3d/export`: 숫자 쿼리가 아니면 `float()`/`int()` ValueError 메시지가 `error_code`에 그대로 실리고(공백·대소문자 섞인 원문), subnormal fps는 500. 먼저 `E_BAD_REQUEST`로 받고 `ValueError`는 `E_*` 코드만 60자로 자른다.
+- 새 테스트 `tests/test_v25_set_round3.py` 5건.
