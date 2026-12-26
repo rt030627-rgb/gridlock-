@@ -517,6 +517,9 @@ class WebBridge:
                 yaw = float(q.get("yaw", "0"))
                 pitch = float(q.get("pitch", "20"))
                 size = int(q.get("size", "256"))
+            except ValueError:
+                raise _err(400, "E_BAD_REQUEST")
+            try:
                 rgba, media = studio.view3d_render(self.store, pid, fid, shape=shape,
                                                    yaw=yaw, pitch=pitch, size=size)
             except ValueError as e:
@@ -536,11 +539,18 @@ class WebBridge:
             if fmt not in ("png", "gif", "obj"):
                 raise _err(400, "E_BAD_VIEW3D_FORMAT")
             try:
+                yaw_f = float(q.get("yaw", "0"))
+                pitch_f = float(q.get("pitch", "20"))
+                size_i = int(q.get("size", "256"))
+                frames_i = int(q.get("frames", "24"))
+                fps_f = float(q.get("fps", "12"))
+            except ValueError:
+                raise _err(400, "E_BAD_REQUEST")
+            try:
                 data, fname, media = studio.view3d_bytes(
                     self.store, pid, fid, fmt, shape=q.get("shape", "cube"),
-                    yaw=float(q.get("yaw", "0")), pitch=float(q.get("pitch", "20")),
-                    size=int(q.get("size", "256")),
-                    frames=int(q.get("frames", "24")), fps=float(q.get("fps", "12")))
+                    yaw=yaw_f, pitch=pitch_f, size=size_i,
+                    frames=frames_i, fps=fps_f)
             except ValueError as e:
                 raise _err(400, str(e).split(":", 1)[0][:60] or "E_BAD_REQUEST")
             return self._file(data, media, fname, rev)
