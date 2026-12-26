@@ -878,15 +878,25 @@ def create_app(project_root: str | Path, security: Security | None = None,
         fmt = qs.get("format", "png")
         if fmt not in ("png", "gif", "obj"):
             return JSONResponse(status_code=400, content={"error_code": "E_BAD_VIEW3D_FORMAT"})
+        # v2.5 weekend check 3: parse errors used to surface a raw Python message
+        # ("could not convert string to float: 'abc'") as the error_code.
+        try:
+            yaw_f = float(qs.get("yaw", "0"))
+            pitch_f = float(qs.get("pitch", "20"))
+            size_i = int(qs.get("size", "256"))
+            frames_i = int(qs.get("frames", "24"))
+            fps_f = float(qs.get("fps", "12"))
+        except ValueError:
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_REQUEST"})
         try:
             data, fname, media = studio.view3d_bytes(
                 store, pid, fid, fmt,
                 shape=qs.get("shape", "cube"),
-                yaw=float(qs.get("yaw", "0")), pitch=float(qs.get("pitch", "20")),
-                size=int(qs.get("size", "256")),
-                frames=int(qs.get("frames", "24")), fps=float(qs.get("fps", "12")))
+                yaw=yaw_f, pitch=pitch_f, size=size_i,
+                frames=frames_i, fps=fps_f)
         except ValueError as e:
-            return JSONResponse(status_code=400, content={"error_code": str(e)[:60],
+            code = str(e).split(":", 1)[0][:60] or "E_BAD_REQUEST"
+            return JSONResponse(status_code=400, content={"error_code": code,
                                                           "message": str(e)[:200]})
         store.save_exported(pid, fname, data)
         store.append_event(pid, {"type": "view3d_export", "fid": fid, "format": fmt,
