@@ -520,7 +520,7 @@ class WebBridge:
                 rgba, media = studio.view3d_render(self.store, pid, fid, shape=shape,
                                                    yaw=yaw, pitch=pitch, size=size)
             except ValueError as e:
-                raise _err(400, str(e)[:60])
+                raise _err(400, str(e).split(":", 1)[0][:60] or "E_BAD_REQUEST")
             from PIL import Image
 
             buf = __import__("io").BytesIO()
@@ -542,7 +542,7 @@ class WebBridge:
                     size=int(q.get("size", "256")),
                     frames=int(q.get("frames", "24")), fps=float(q.get("fps", "12")))
             except ValueError as e:
-                raise _err(400, str(e)[:60])
+                raise _err(400, str(e).split(":", 1)[0][:60] or "E_BAD_REQUEST")
             return self._file(data, media, fname, rev)
 
         # --- v2.0 Step 4: Parts Split (Beta) ----------------------------------

@@ -472,6 +472,7 @@ def cmd_batch(args) -> int:
 def cmd_sheet(args) -> int:
     """v2.0 Step 2: build a Sheet ZIP from image files/folders (Stage A snap)."""
     from .batch import discover_images
+    from .cancel import BudgetExceeded
     from .pipeline import run_stage_a
     from .preprocess import InputError, load_rgba
     from .server.sheet import ATLAS_PALETTE_MODES, build_sheet_zip_bytes
@@ -533,17 +534,25 @@ def cmd_sheet(args) -> int:
             rgba = load_rgba(src)
         except InputError as e:
             return _fail(args, e.code, src, EXIT_INPUT, input=str(src))
-        if lock_grid and grid0 is not None:
-            res = run_stage_a(rgba, palette_size=args.palette_size,
-                              palette_lock=palette_lock, grid_override=grid0)
-        elif sheet_pitch is not None:
-            # explicit --pitch, or the first frame's pitch for the rest of the set
-            # (phase is still scanned per frame)
-            res = run_stage_a(rgba, palette_size=args.palette_size,
-                              palette_lock=palette_lock, manual_pitch=sheet_pitch)
-        else:
-            res = run_stage_a(rgba, palette_size=args.palette_size,
-                              palette_lock=palette_lock)
+        try:
+            if lock_grid and grid0 is not None:
+                res = run_stage_a(rgba, palette_size=args.palette_size,
+                                  palette_lock=palette_lock, grid_override=grid0)
+            elif sheet_pitch is not None:
+                # explicit --pitch, or the first frame's pitch for the rest of the set
+                # (phase is still scanned per frame)
+                res = run_stage_a(rgba, palette_size=args.palette_size,
+                                  palette_lock=palette_lock, manual_pitch=sheet_pitch)
+            else:
+                res = run_stage_a(rgba, palette_size=args.palette_size,
+                                  palette_lock=palette_lock)
+        except InputError as e:
+            # v2.5 weekend check: a bad --pitch / --pitch-lock value on a frame
+            # (e.g. pitch larger than the image) is an input error, not E_INTERNAL.
+            return _fail(args, e.code, e, EXIT_INPUT, input=str(src))
+        except BudgetExceeded as e:
+            return _fail(args, "E_SNAP_BUDGET", e, EXIT_CONVERT, input=str(src),
+                         budget=e.details())
         if pitch_lock_sheet and sheet_pitch is None:
             sheet_pitch = (float(res.grid.pitch_x), float(res.grid.pitch_y))
         if lock_grid and grid0 is None:
@@ -650,7 +659,7 @@ def cmd_seam(args) -> int:
     from .seam import check_tile_seam
 
     tol = float(args.tol)
-    if tol < 0 or tol > 1.0:
+    if not math.isfinite(tol) or tol < 0 or tol > 1.0:
         return _fail(args, "E_BAD_TOL", "tol must be 0..1 (OKLab distance)", EXIT_INPUT)
 
     items: list[tuple[str, Path]] = []
@@ -728,19 +737,27 @@ def cmd_view3d(args) -> int:
         rgba = load_rgba(args.input)
     except InputError as e:
         return _fail(args, e.code, e, EXIT_INPUT, input=str(args.input))
-    res = run_stage_a(rgba, palette_size=args.palette_size)
+    size = int(args.size)
+    if size < 8 or size > 1024:
+        return _fail(args, "E_BAD_SIZE", "size must be 8..1024", EXIT_INPUT)
+    if not (math.isfinite(float(args.yaw)) and math.isfinite(float(args.pitch))):
+        return _fail(args, "E_BAD_ANGLE", "yaw and pitch must be finite", EXIT_INPUT)
+    if fmt == "gif":
+        if int(args.frames) < 1:
+            return _fail(args, "E_BAD_FRAMES", "frames must be >= 1", EXIT_INPUT)
+        if not math.isfinite(float(args.fps)) or float(args.fps) <= 0:
+            return _fail(args, "E_BAD_FPS", "fps must be a finite number > 0", EXIT_INPUT)
+    try:
+        res = run_stage_a(rgba, palette_size=args.palette_size)
+    except InputError as e:
+        return _fail(args, e.code, e, EXIT_INPUT, input=str(args.input))
+    except BudgetExceeded as e:
+        return _fail(args, "E_SNAP_BUDGET", e, EXIT_CONVERT, input=str(args.input),
+                     budget=e.details())
     pal_hex = list(res.palette.hexes)
     ext = "zip" if fmt == "obj" else fmt
     out = Path(args.output) if args.output else Path(
         str(Path(args.input).with_suffix("")) + f"_3d_{args.shape}.{ext}")
-    size = int(args.size)
-    if size < 8:
-        return _fail(args, "E_BAD_SIZE", "size must be >= 8", EXIT_INPUT)
-    if fmt == "gif":
-        if int(args.frames) < 1:
-            return _fail(args, "E_BAD_FRAMES", "frames must be >= 1", EXIT_INPUT)
-        if float(args.fps) <= 0:
-            return _fail(args, "E_BAD_FPS", "fps must be > 0", EXIT_INPUT)
     if fmt == "png":
         arr = render_view(res.idx, pal_hex, shape=args.shape, yaw=args.yaw,
                           pitch=args.pitch, size=size)

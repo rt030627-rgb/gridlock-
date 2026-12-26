@@ -47,6 +47,17 @@ GIF_FRAMES_DEFAULT = 24
 GIF_FPS_DEFAULT = 12
 PREVIEW_SIZE_DEFAULT = 256
 CAMERA_DISTANCE = 5.0
+# v2.5 weekend check: one size range for CLI, Studio preview and export
+MIN_SIZE = 8
+MAX_SIZE = 1024
+# GIF frame delay is stored in centiseconds (16-bit): 1..65535 cs = 10..655350 ms
+GIF_MIN_FPS = 1000.0 / 655350.0
+GIF_MAX_FPS = 1000.0
+
+
+def _check_angles(yaw: float, pitch: float) -> None:
+    if not (math.isfinite(float(yaw)) and math.isfinite(float(pitch))):
+        raise ValueError("E_BAD_ANGLE: yaw and pitch must be finite")
 
 
 # --- geometry ---------------------------------------------------------------
@@ -140,8 +151,12 @@ def render_view(
     """Render one view: RGBA uint8 array ``(size, size, 4)``, Nearest sampling."""
     idx = np.asarray(idx)
     h, w = int(idx.shape[0]), int(idx.shape[1])
-    if size < 8:
+    size = int(size)
+    if size < MIN_SIZE:
         raise ValueError("E_BAD_SIZE: size must be >= 8")
+    if size > MAX_SIZE:
+        raise ValueError("E_BAD_SIZE: size must be <= 1024")
+    _check_angles(yaw, pitch)
     pal = np.zeros((256, 4), dtype=np.uint8)
     pal[0] = (0, 0, 0, 0)
     for i, hx in enumerate(palette_hex[:255], start=1):
@@ -247,10 +262,15 @@ def render_gif(
 
     if int(frames) < 1:
         raise ValueError("E_BAD_FRAMES: frames must be >= 1")
-    if float(fps) <= 0:
-        raise ValueError("E_BAD_FPS: fps must be > 0")
+    if not math.isfinite(float(fps)) or float(fps) <= 0:
+        raise ValueError("E_BAD_FPS: fps must be a finite number > 0")
+    _check_angles(0.0, pitch)
     frames = int(frames)
-    duration = 1000.0 / float(fps)
+    # GIF stores the frame delay in centiseconds, 16-bit: clamp to 1..65535 cs
+    # (10 ms .. 65.535 s) so a huge/tiny fps cannot crash the encoder.
+    centis = int(round(100.0 / float(fps)))
+    centis = max(1, min(65535, centis))
+    duration = centis * 10
     imgs = []
     for i in range(frames):
         rgba = render_view(idx, palette_hex, shape=shape, yaw=360.0 * i / frames,
@@ -258,7 +278,7 @@ def render_gif(
         imgs.append(Image.fromarray(rgba, mode="RGBA"))
     buf = io.BytesIO()
     imgs[0].save(buf, format="GIF", save_all=True, append_images=imgs[1:],
-                 duration=int(round(duration)), loop=0, disposal=2)
+                 duration=duration, loop=0, disposal=2)
     return buf.getvalue()
 
 
