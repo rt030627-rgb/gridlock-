@@ -725,6 +725,8 @@ def cmd_view3d(args) -> int:
     from .pipeline import run_stage_a
     from .view3d import SHAPES, export_obj, render_gif, render_view
 
+    from .cancel import BudgetExceeded  # v2.5 weekend check 3: except clause needs it
+
     if args.shape not in SHAPES:
         return _fail(args, "E_BAD_SHAPE", f"use {', '.join(SHAPES)}", EXIT_INPUT)
     fmt = args.format or "png"
@@ -961,9 +963,12 @@ def build_parser() -> argparse.ArgumentParser:
                         help="3D face-mapping preview / export (nearest texture) (v2.5)")
     v3.add_argument("input", help="sprite image (Stage A snap is run first)")
     v3.add_argument("-o", "--output")
-    v3.add_argument("--format", choices=["png", "gif", "obj"], default="png")
-    v3.add_argument("--shape", choices=list(SHAPES) if False else
-                    ["plane", "cube", "box", "octa"], default="cube")
+    # v2.5 weekend check 3: keep choices out of argparse so the documented
+    # E_BAD_VIEW3D_FORMAT / E_BAD_SHAPE (exit 2, JSON error.code) are what the
+    # CLI actually returns instead of E_USAGE "invalid choice".
+    v3.add_argument("--format", default="png", help="png (default) | gif | obj")
+    v3.add_argument("--shape", default="cube",
+                    help="plane | cube (default) | box | octa")
     v3.add_argument("--yaw", type=float, default=30.0)
     v3.add_argument("--pitch", type=float, default=20.0)
     v3.add_argument("--size", type=int, default=256)
