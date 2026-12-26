@@ -684,6 +684,11 @@ def _remap_to(idx: np.ndarray, old_hex: list[str], new_hex: list[str]) -> np.nda
 
     if list(old_hex) == list(new_hex):
         return idx
+    # v2.5 weekend check 3: a fully transparent frame has an empty palette
+    # (palette_hex == []); there is nothing to remap and the OKLab call would
+    # fail on a 0-row array (E_INTERNAL).  Keep the grid as is.
+    if not old_hex or not new_hex:
+        return idx
     old_rgb = np.array([tuple(int(h[i:i + 2], 16) for i in (1, 3, 5)) for h in old_hex], dtype=np.uint8)
     new_rgb = np.array([tuple(int(h[i:i + 2], 16) for i in (1, 3, 5)) for h in new_hex], dtype=np.uint8)
     old_lab = rgb8_to_oklab_arr(old_rgb)
