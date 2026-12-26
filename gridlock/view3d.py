@@ -268,8 +268,11 @@ def render_gif(
     frames = int(frames)
     # GIF stores the frame delay in centiseconds, 16-bit: clamp to 1..65535 cs
     # (10 ms .. 65.535 s) so a huge/tiny fps cannot crash the encoder.
-    centis = int(round(100.0 / float(fps)))
-    centis = max(1, min(65535, centis))
+    # v2.5 weekend check 3: a subnormal fps (e.g. 1e-320) makes 100/fps inf —
+    # int(round(inf)) is OverflowError, so clamp before the int().
+    delay_cs = 100.0 / float(fps)
+    centis = 65535 if not math.isfinite(delay_cs) or delay_cs >= 65535.0 \
+        else max(1, int(round(delay_cs)))
     duration = centis * 10
     imgs = []
     for i in range(frames):
