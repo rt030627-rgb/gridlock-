@@ -302,6 +302,8 @@ def cmd_pixelize(args) -> int:
         rgba = load_rgba(args.input)
     except InputError as e:
         return _fail(args, e.code, e, EXIT_INPUT, input=str(args.input))
+    except Exception as e:  # unreadable / unsupported file → input error (like snap)
+        return _fail(args, "E_INPUT_FORMAT", e, EXIT_INPUT, input=str(args.input))
     try:
         res = run_stage_a(
             rgba, mode="pixelize", target_size=args.size,
@@ -534,6 +536,8 @@ def cmd_sheet(args) -> int:
             rgba = load_rgba(src)
         except InputError as e:
             return _fail(args, e.code, src, EXIT_INPUT, input=str(src))
+        except Exception as e:  # unreadable / unsupported file → input error
+            return _fail(args, "E_INPUT_FORMAT", e, EXIT_INPUT, input=str(src))
         try:
             if lock_grid and grid0 is not None:
                 res = run_stage_a(rgba, palette_size=args.palette_size,
@@ -684,6 +688,8 @@ def cmd_seam(args) -> int:
             rgba = load_rgba(src)
         except InputError as e:
             return _fail(args, e.code, src, EXIT_INPUT, input=str(src))
+        except Exception as e:  # unreadable / unsupported file → input error
+            return _fail(args, "E_INPUT_FORMAT", e, EXIT_INPUT, input=str(src))
         rep = check_tile_seam(rgba, tol=tol)
         rep["input"] = str(src)
         rep["rel_path"] = rel
@@ -739,6 +745,8 @@ def cmd_view3d(args) -> int:
         rgba = load_rgba(args.input)
     except InputError as e:
         return _fail(args, e.code, e, EXIT_INPUT, input=str(args.input))
+    except Exception as e:  # unreadable / unsupported file → input error
+        return _fail(args, "E_INPUT_FORMAT", e, EXIT_INPUT, input=str(args.input))
     size = int(args.size)
     if size < 8 or size > 1024:
         return _fail(args, "E_BAD_SIZE", "size must be 8..1024", EXIT_INPUT)
