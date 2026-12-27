@@ -541,3 +541,10 @@ calibration 272·270 변동 0(구제 0, 역행 0). 골든 5/168 변동(모두 �
 - `gridlock/server/sheet.py` `_remap_to`: 팔레트가 빈 프레임(전부 투명, `palette_hex=[]`)이 shared 모드에 섞이면 OKLab 호출이 0행 matmul로 실패(E_INTERNAL 5). 빈 팔레트는 remap 없이 그대로 둔다.
 - Studio `view3d/export`·web_bridge `view3d/export`: 숫자 쿼리가 아니면 `float()`/`int()` ValueError 메시지가 `error_code`에 그대로 실리고(공백·대소문자 섞인 원문), subnormal fps는 500. 먼저 `E_BAD_REQUEST`로 받고 `ValueError`는 `E_*` 코드만 60자로 자른다.
 - 새 테스트 `tests/test_v25_set_round3.py` 5건.
+
+### 11. 주말 자체 점검 5회차 (2026-12-27 저녁) — seam 투명/알파, 읽기 실패 코드, lint 7검사
+- `gridlock/seam.py` `_pair_report`: 투명 픽셀끼리는 RGB가 달라도 같은 것으로 본다(문서에는 그렇게 적혀 있었지만 `tol=0`에서는 `a == b` 비교만 해서 알파 0 아래 RGB가 다르면 이음새로 셌다). `--tol`은 색 허용치이므로 알파가 다르면(불투명 옆 투명) RGB가 가까워도 이음새로 본다(전에는 tol>0에서 통과).
+- CLI `seam`·`view3d`·`sheet`·`pixelize`: 이미지가 아니거나 읽을 수 없는 파일이 `E_INTERNAL` exit 5로 나오던 것을 `snap`과 같이 `E_INPUT_FORMAT` exit 2로 바꿨다.
+- `gridlock/pipeline.py`: `quality_lint`의 `palette_limit`을 실제로 걸린 한도(기본 `palette_size` 또는 팔레트 파일 색 수)로 넘겨 `palette_overflow`가 항상 7번째 검사로 들어간다(전에는 `--palette-size`를 직접 줄 때만 7개였다).
+- 4회차(`6a5b420`)는 view3d GIF에서 같은 프레임이 합쳐질 때 지연 합이 16비트를 넘던 OverflowError 수정.
+- 새 테스트 `tests/test_v25_set_round5.py` 5건.
