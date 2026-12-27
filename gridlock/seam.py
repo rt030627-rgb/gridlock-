@@ -30,12 +30,17 @@ def _edge_delta_e(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 def _pair_report(a: np.ndarray, b: np.ndarray, tol: float) -> dict[str, Any]:
     """Compare two edge strips (N, 4).  A pixel matches when all RGBA are equal
     (or both transparent); ``tol`` allows a small colour distance instead."""
-    same = np.all(a == b, axis=1)
+    # v2.5 weekend check 5: both-transparent pixels carry no colour — they match
+    # whatever RGB sits under alpha 0 (the docstring above always said so, but
+    # only the tol>0 path honoured it: at tol=0 a transparent edge with a stray
+    # RGB value was reported as a seam).  A tolerance is a colour tolerance, so
+    # it only applies when the alpha is equal too: an opaque pixel next to a
+    # transparent one is a seam no matter how close their RGB values are.
+    both_transparent = (a[:, 3] == 0) & (b[:, 3] == 0)
+    same = np.all(a == b, axis=1) | both_transparent
+    d = _edge_delta_e(a, b)
     if tol > 0.0:
-        d = _edge_delta_e(a, b)
-        same = same | (d <= tol)
-    else:
-        d = _edge_delta_e(a, b)
+        same = same | ((a[:, 3] == b[:, 3]) & (d <= tol))
     mismatch = ~same
     n = int(a.shape[0])
     m = int(mismatch.sum())
