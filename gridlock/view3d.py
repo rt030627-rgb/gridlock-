@@ -279,10 +279,23 @@ def render_gif(
         rgba = render_view(idx, palette_hex, shape=shape, yaw=360.0 * i / frames,
                            pitch=pitch, size=size)
         imgs.append(Image.fromarray(rgba, mode="RGBA"))
-    buf = io.BytesIO()
-    imgs[0].save(buf, format="GIF", save_all=True, append_images=imgs[1:],
-                 duration=duration, loop=0, disposal=2)
-    return buf.getvalue()
+
+    def _encode(dur_ms: int) -> bytes:
+        b = io.BytesIO()
+        imgs[0].save(b, format="GIF", save_all=True, append_images=imgs[1:],
+                     duration=dur_ms, loop=0, disposal=2)
+        return b.getvalue()
+
+    try:
+        return _encode(duration)
+    except OverflowError:
+        # v2.5 weekend check 4: PIL merges consecutive identical frames (e.g. an
+        # all-transparent sprite) and sums their delays.  With a clamped 65.535 s
+        # delay the merged sum no longer fits 16-bit centiseconds (OverflowError:
+        # int too big to convert).  Shrink the per-frame delay so even all frames
+        # merged stay inside 65.535 s.
+        safe = max(10, (655350 // max(1, frames)) // 10 * 10)
+        return _encode(safe)
 
 
 # --- OBJ / MTL / texture export ---------------------------------------------
