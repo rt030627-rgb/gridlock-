@@ -305,7 +305,12 @@ def run_stage_a(
 
         lint_res = run_lint(
             idx, palette_size=len(pal.hexes),
-            palette_limit=(int(palette_size) if palette_size is not None else None),
+            # v2.5 weekend check 5: the effective limit is always known (the
+            # default palette_size, or the locked palette file's colour count),
+            # so the palette_overflow check is always part of the 7 checks the
+            # checklist promises instead of only appearing with --palette-size.
+            palette_limit=(len(palette_lock) if palette_lock is not None
+                           else int(p["palette_size"])),
             topology_fixes=len(fixes), warnings=warnings,
             mixel_warning=mxw, cell_var=getattr(sample, "var", None),
         )
