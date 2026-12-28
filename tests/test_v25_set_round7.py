@@ -93,3 +93,30 @@ def test_studio_upload_palette_size_zero_is_400(tmp_path):
                headers={**h, "content-type": "image/png"})
     assert r.status_code == 400, r.text
     assert r.json()["error_code"] == "E_BAD_PALETTE_SIZE", r.text
+
+
+def test_quality_lint_keeps_seven_checks_when_a_check_cannot_apply(tmp_path, capsys):
+    """The checklist promises 7 checks; an empty result or a grid smaller than
+    3x3 used to drop speck_ratio / checker_ratio / detail_loss_ratio."""
+    from gridlock.lint import run_lint
+
+    ids = ["empty_output", "speck_ratio", "checker_ratio", "detail_loss_ratio",
+           "topology_churn_ratio", "edge_touch_ratio", "palette_overflow"]
+    empty = run_lint(np.zeros((4, 4), dtype=np.uint8), palette_size=1, palette_limit=16,
+                     validation={"status": "pending"})
+    assert [c["id"] for c in empty["checks"]] == ids
+    assert empty["failed"] == ["empty_output"]
+    assert all(c["pass"] for c in empty["checks"] if c["id"] != "empty_output")
+
+    tiny = np.ones((2, 2), dtype=np.uint8)
+    rep = run_lint(tiny, palette_size=1, palette_limit=16,
+                   validation={"status": "pending"})
+    assert [c["id"] for c in rep["checks"]] == ids
+    skipped = [c for c in rep["checks"] if c["reason"].startswith("skipped")]
+    assert {c["id"] for c in skipped} >= {"checker_ratio", "detail_loss_ratio"}
+
+    # a real snap of a 2x2 grid still reports 7 checks
+    src = _sprite(tmp_path / "s.png")
+    rc, j = _run_json(["snap", str(src), "-o", str(tmp_path / "t.png"),
+                       "--grid", "2x2", "--json"], capsys)
+    assert rc in (0, 3) and len(j["quality_lint"]["checks"]) == 7
