@@ -157,6 +157,11 @@ def run_lint(
             else f"{specks} single-cell specks of {n_opaque} opaque cells"))
     else:
         speck_ratio = 0.0
+        # v2.5 weekend check 7: keep the checklist's fixed 7-check list even
+        # when a check cannot apply (no opaque cell here; a grid smaller than
+        # 3x3 for the checker; no cell variance for detail loss).
+        checks.append(_check("speck_ratio", True, 0.0, THRESHOLDS["speck_ratio"],
+                             "skipped: no opaque cell"))
 
     # 3) 1x1 two-colour checkerboard share of interior opaque cells
     if rows >= 3 and cols >= 3 and n_opaque:
@@ -171,18 +176,28 @@ def run_lint(
                              else "1x1 two-colour checkerboard cells dominate the sprite"))
     else:
         chk = 0.0
+        checks.append(_check("checker_ratio", True, 0.0, THRESHOLDS["checker_ratio"],
+                             "skipped: no opaque cell" if not n_opaque
+                             else "skipped: grid smaller than 3x3"))
 
     # 4) detail loss: sampled cell variance collapsed on cells that had structure
     if cell_var is not None:
         cv = np.asarray(cell_var, dtype=np.float64)
         busy = cv > 0.0
         if busy.any():
-            lost = float((cv == 0.0).sum()) / float(busy.size)
             lost = round(1.0 - float(busy.sum()) / float(busy.size), 4)
             checks.append(_check("detail_loss_ratio", lost <= THRESHOLDS["detail_loss_ratio"],
                                  lost, THRESHOLDS["detail_loss_ratio"],
                                  "ok" if lost <= THRESHOLDS["detail_loss_ratio"]
                                  else "most cells carry no variance — detail may be lost"))
+        else:
+            checks.append(_check("detail_loss_ratio", True, 0.0,
+                                 THRESHOLDS["detail_loss_ratio"],
+                                 "skipped: no cell variance"))
+    else:
+        checks.append(_check("detail_loss_ratio", True, 0.0,
+                             THRESHOLDS["detail_loss_ratio"],
+                             "skipped: no cell variance input"))
     # 5) topology churn
     churn = round(float(topology_fixes) / cells, 4)
     checks.append(_check("topology_churn_ratio", churn <= THRESHOLDS["topology_churn_ratio"],
