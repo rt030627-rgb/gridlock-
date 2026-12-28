@@ -102,6 +102,12 @@ button.export { font-size: 11px; padding: 4px 8px; }
 .slider-row input[type=range] { flex: 1; accent-color: var(--accent); min-width: 0; }
 .slider-row span { width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
 
+/* v2.5 3D preview (weekend check 6: the img had a class but no CSS, so the
+   256/512 px canvas overflowed the 248 px right panel and added a horizontal
+   scrollbar; fit it to the panel and keep nearest sampling) */
+.view3d-canvas { display: block; max-width: 100%; height: auto; margin: 6px auto; image-rendering: pixelated; }
+.view3d-canvas:not([src]) { display: none; }
+
 /* stage */
 .stage { grid-area: stage; position: relative; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
 .dropzone {
