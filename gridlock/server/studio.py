@@ -629,6 +629,7 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
         res = run_stage_a(rgba, palette_size=ps, a0_result=a0,
                           grid_override=_grid_override(pair),
                           orphan_max_delta_e=orphan_max_delta_e,
+                          progress_cb=lambda st: progress_mod.set_progress(pid, st),
                           cancel_event=cancel_event)
         candidates.append({
             "index": i,
