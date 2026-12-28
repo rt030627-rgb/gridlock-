@@ -1019,7 +1019,13 @@
         headers: { "content-type": "application/json", "if-match": '"' + state.revision + '"' },
         body: JSON.stringify({ palette_hex: state.palette, frame_id: state.activeFid }),
       });
-      if (r.ok) { parseRevision(r); state.paletteEdited = true; }
+      if (r.ok) {
+        parseRevision(r);
+        state.paletteEdited = true;
+        // weekend check 6: a palette edit (or its undo/redo) changes the 3D
+        // preview colours too — its server render reads the edited palette
+        if (typeof refreshView3d === "function") refreshView3d();
+      }
       else if (r.status === 409) { const j = await r.json(); state.revision = j.revision; toast(t("toast.revisionConflict"), true); }
     } catch (e) { /* offline is fine for local edits */ }
   }
