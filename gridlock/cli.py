@@ -793,8 +793,11 @@ def cmd_view3d(args) -> int:
                 return _fail(args, e.code, e, EXIT_INPUT, input=str(p))
             except Exception as e:  # not an image / unreadable
                 return _fail(args, "E_INPUT_FORMAT", e, EXIT_INPUT, input=str(p))
+            from .view3d import snap_face_texture
+
             try:
-                res_f = run_stage_a(rgba_f, palette_size=args.palette_size)
+                res_f, pitch_f, escalated_f = snap_face_texture(
+                    rgba_f, palette_size=args.palette_size)
             except InputError as e:
                 return _fail(args, e.code, e, EXIT_INPUT, input=str(p))
             except BudgetExceeded as e:
@@ -805,7 +808,9 @@ def cmd_view3d(args) -> int:
             face_tex[fname] = {"idx": res_f.idx, "palette": list(res_f.palette.hexes)}
             faces_summary[fname] = {"input": str(p),
                                     "width": int(res_f.idx.shape[1]),
-                                    "height": int(res_f.idx.shape[0])}
+                                    "height": int(res_f.idx.shape[0]),
+                                    "pitch": round(float(pitch_f), 3),
+                                    "escalated": bool(escalated_f)}
     try:
         res = run_stage_a(rgba, palette_size=args.palette_size)
     except InputError as e:

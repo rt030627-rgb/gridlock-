@@ -500,46 +500,11 @@ def load_protected(store, pid: str, rows: int, cols: int, fid: str = "0") -> np.
 
 
 def _candidate_plan(pairs: list[dict[str, Any]], img_w: int, img_h: int) -> list[dict[str, Any]]:
-    """v2.5 re-check 9: order the candidate grids to try.
+    """v2.5 re-check 9/10: candidate ordering shared with face-texture snapping."""
+    from ..grid_recover import candidate_plan
 
-    A dense pair (>= DENSE_CELL_THRESHOLD cells) is kept as a skipped entry
-    (reason shown in the UI) and gets pitch-escalated variants: x1.5 and the
-    smallest integer scale whose cell count drops below the threshold.
-    """
-    from ..cancel import DENSE_CELL_THRESHOLD
+    return candidate_plan(pairs, img_w, img_h)
 
-    def _pitch_key(p: dict[str, Any]) -> tuple[float, float]:
-        return (round(float(p["pitch_x"]), 4), round(float(p["pitch_y"]), 4))
-
-    def _scaled_pair(pair: dict[str, Any], scale: float) -> dict[str, Any]:
-        px = float(pair["pitch_x"]) * scale
-        py = float(pair["pitch_y"]) * scale
-        phx, phy = float(pair["phase_x"]), float(pair["phase_y"])
-        return {"score": float(pair.get("score", 0.0)), "pitch_x": px, "pitch_y": py,
-                "phase_x": phx, "phase_y": phy,
-                "cols": max(1, int(math.ceil((img_w - phx) / px))),
-                "rows": max(1, int(math.ceil((img_h - phy) / py)))}
-
-    plan: list[dict[str, Any]] = []
-    seen_pitch: set[tuple[float, float]] = set()
-    for pair in pairs[:3]:
-        cells = int(pair["cols"]) * int(pair["rows"])
-        if cells < DENSE_CELL_THRESHOLD:
-            if _pitch_key(pair) not in seen_pitch:
-                seen_pitch.add(_pitch_key(pair))
-                plan.append({"pair": pair, "escalated": False})
-            continue
-        plan.append({"pair": pair, "skipped": True})
-        k = 2
-        while cells / (k * k) >= DENSE_CELL_THRESHOLD:
-            k += 1
-        for sc in (1.5, float(k)):
-            ep = _scaled_pair(pair, sc)
-            if _pitch_key(ep) in seen_pitch:
-                continue
-            seen_pitch.add(_pitch_key(ep))
-            plan.append({"pair": ep, "escalated": True})
-    return plan
 
 # --- upload ------------------------------------------------------------------
 
@@ -682,6 +647,7 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
 
     for entry in plan:
         check_cancel(cancel_event)
+        t_cand = time.perf_counter()
         pair = entry["pair"]
         idx = len(candidates)
         base = {
@@ -696,8 +662,9 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
             # the 20 s budget; do not burn 20 s on it in the auto flow — list it
             # as skipped with its reason and let the escalated candidate below
             # the threshold be the one that actually renders.
+            # v2.5 re-check 10: skipped by cell count BEFORE running — 0 ms.
             cand_skip = {**base, "thumb_b64": None, "failed": True,
-                         "reason": "dense_grid_budget", "skipped": True}
+                         "reason": "dense_grid_budget", "skipped": True, "ms": 0.0}
             if entry.get("escalated"):
                 cand_skip["escalated"] = True
             candidates.append(cand_skip)
@@ -712,11 +679,13 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
             det = e.details() if hasattr(e, "details") else {"reason": str(e)}
             candidates.append({**base, "thumb_b64": None, "failed": True,
                                "reason": "dense_grid_budget",
-                               "message": str(e), "budget": det})
+                               "message": str(e), "budget": det,
+                               "ms": round((time.perf_counter() - t_cand) * 1000, 1)})
             continue
         cand = {**base,
                 "cols": int(res.idx.shape[1]), "rows": int(res.idx.shape[0]),
-                "thumb_b64": _thumb_b64(res)}
+                "thumb_b64": _thumb_b64(res),
+                "ms": round((time.perf_counter() - t_cand) * 1000, 1)}
         if entry.get("escalated"):
             cand["escalated"] = True
         candidates.append(cand)
@@ -1208,9 +1177,7 @@ def save_view3d_face(store, pid: str, fid: str, face: str, data: bytes,
     texture is a 1× index map + palette (nearest sampling later, never a
     stretched photo).
     """
-    from ..cancel import BudgetExceeded
-    from ..pipeline import run_stage_a
-    from ..view3d import FACES
+    from ..view3d import FACES, snap_face_texture
 
     if face not in FACES:
         raise InputError("E_BAD_FACE", f"unknown face {face!r}")
@@ -1226,14 +1193,22 @@ def save_view3d_face(store, pid: str, fid: str, face: str, data: bytes,
     except Exception as e:  # noqa: BLE001 - not an image / unreadable
         src.unlink(missing_ok=True)
         raise InputError("E_INPUT_FORMAT", str(e)[:200]) from e
-    res = run_stage_a(rgba, palette_size=None)
+    # v2.5 re-check 10 (failure 3): a dense photo (e.g. a 1344x756 dragon at
+    # pitch 2) is never run into the 20 s budget — the pitch is raised by the
+    # same rule as the candidate plan, and the used pitch is reported.
+    res, pitch_used, escalated = snap_face_texture(rgba, palette_size=None)
     np.save(d / f"{face}.npy", res.idx.astype(np.uint8))
     meta = {"face": face, "filename": filename or f"{face}.png",
             "cols": int(res.idx.shape[1]), "rows": int(res.idx.shape[0]),
-            "palette": list(res.palette.hexes)}
+            "palette": list(res.palette.hexes),
+            "pitch": round(float(pitch_used), 3), "escalated": bool(escalated)}
     (d / f"{face}.json").write_text(json.dumps(meta, ensure_ascii=False),
                                     encoding="utf-8")
-    return meta
+    import base64 as _b64
+
+    out = dict(meta)
+    out["idx_b64"] = _b64.b64encode(res.idx.astype(np.uint8).tobytes()).decode("ascii")
+    return out
 
 
 def load_view3d_faces(store, pid: str, fid: str) -> dict[str, dict[str, Any]]:
@@ -1249,13 +1224,25 @@ def load_view3d_faces(store, pid: str, fid: str) -> dict[str, dict[str, Any]]:
             meta = json.loads(jp.read_text(encoding="utf-8"))
             out[f] = {"idx": np.load(npth), "palette": list(meta.get("palette") or []),
                       "filename": meta.get("filename", f"{f}.png"),
-                      "cols": int(meta.get("cols", 0)), "rows": int(meta.get("rows", 0))}
+                      "cols": int(meta.get("cols", 0)), "rows": int(meta.get("rows", 0)),
+                      "pitch": float(meta.get("pitch", 0.0)),
+                      "escalated": bool(meta.get("escalated", False))}
     return out
 
 
 def list_view3d_faces(store, pid: str, fid: str) -> dict[str, dict[str, Any]]:
-    return {f: {"filename": v["filename"], "cols": v["cols"], "rows": v["rows"]}
-            for f, v in load_view3d_faces(store, pid, fid).items()}
+    """Per-face metadata for the Studio UI.  v2.5 re-check 10: carries the 1x
+    index map (idx_b64) and palette so the browser renders face textures
+    locally without a server round-trip."""
+    import base64 as _b64
+
+    out: dict[str, dict[str, Any]] = {}
+    for f, v in load_view3d_faces(store, pid, fid).items():
+        out[f] = {"filename": v["filename"], "cols": v["cols"], "rows": v["rows"],
+                  "pitch": v.get("pitch", 0.0), "escalated": bool(v.get("escalated", False)),
+                  "palette": list(v.get("palette") or []),
+                  "idx_b64": _b64.b64encode(v["idx"].astype(np.uint8).tobytes()).decode("ascii")}
+    return out
 
 
 def clear_view3d_face(store, pid: str, fid: str, face: str) -> bool:

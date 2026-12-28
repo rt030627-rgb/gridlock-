@@ -768,3 +768,50 @@ def cell_edges(phase: float, pitch: float, count: int, length: int) -> list[int]
         e = int(round(phase + i * pitch))
         edges.append(max(0, min(length, e)))
     return edges
+
+
+def candidate_plan(pairs: list[dict], img_w: int, img_h: int) -> list[dict]:
+    """v2.5 owner re-check 9/10: order candidate grids to try.
+
+    A dense pair (>= DENSE_CELL_THRESHOLD cells) is kept as a skipped entry
+    (reason shown in the UI) and gets pitch-escalated variants: x1.5 and the
+    smallest integer scale whose cell count drops below the threshold.  The
+    same rule is used for face-texture photos (re-check 10, failure 3) so a
+    dense photo is never run into the 20 s budget.
+    """
+    import math
+
+    from .cancel import DENSE_CELL_THRESHOLD
+
+    def _pitch_key(p: dict) -> tuple[float, float]:
+        return (round(float(p["pitch_x"]), 4), round(float(p["pitch_y"]), 4))
+
+    def _scaled_pair(pair: dict, scale: float) -> dict:
+        px = float(pair["pitch_x"]) * scale
+        py = float(pair["pitch_y"]) * scale
+        phx, phy = float(pair["phase_x"]), float(pair["phase_y"])
+        return {"score": float(pair.get("score", 0.0)), "pitch_x": px, "pitch_y": py,
+                "phase_x": phx, "phase_y": phy,
+                "cols": max(1, int(math.ceil((img_w - phx) / px))),
+                "rows": max(1, int(math.ceil((img_h - phy) / py)))}
+
+    plan: list[dict] = []
+    seen_pitch: set[tuple[float, float]] = set()
+    for pair in pairs[:3]:
+        cells = int(pair["cols"]) * int(pair["rows"])
+        if cells < DENSE_CELL_THRESHOLD:
+            if _pitch_key(pair) not in seen_pitch:
+                seen_pitch.add(_pitch_key(pair))
+                plan.append({"pair": pair, "escalated": False})
+            continue
+        plan.append({"pair": pair, "skipped": True})
+        k = 2
+        while cells / (k * k) >= DENSE_CELL_THRESHOLD:
+            k += 1
+        for sc in (1.5, float(k)):
+            ep = _scaled_pair(pair, sc)
+            if _pitch_key(ep) in seen_pitch:
+                continue
+            seen_pitch.add(_pitch_key(ep))
+            plan.append({"pair": ep, "escalated": True})
+    return plan

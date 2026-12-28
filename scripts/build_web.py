@@ -50,6 +50,8 @@ def build(out_dir: Path, pyodide_version: str = DEFAULT_PYODIDE_VERSION) -> dict
     shutil.copyfile(static / "styles.css", out_dir / "styles.css")
     shutil.copyfile(static / "js" / "i18n.js", out_dir / "js" / "i18n.js")
     shutil.copyfile(static / "js" / "app.js", out_dir / "js" / "app.js")
+    # v2.5 re-check 10: browser 3D preview renderer (used by app.js)
+    shutil.copyfile(static / "js" / "view3d_render.js", out_dir / "js" / "view3d_render.js")
 
     # 2) web transport + boot
     shutil.copyfile(web / "web_client.js", out_dir / "js" / "web_client.js")

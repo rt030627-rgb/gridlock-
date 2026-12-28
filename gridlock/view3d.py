@@ -138,6 +138,54 @@ def build_geometry(shape: str, w: int, h: int) -> dict[str, Any]:
             "w": int(w), "h": int(h)}
 
 
+def snap_face_texture(rgba: np.ndarray, palette_size: int | None = None):
+    """v2.5 owner re-check 10 (failure 3): snap one face-texture photo to a 1x
+    index map, using the same dense-grid guard as the candidate plan.
+
+    Returns ``(StageAResult, pitch_used, escalated)``.  A dense auto grid
+    (>= DENSE_CELL_THRESHOLD cells) is NOT run — it would burn the 20 s budget
+    and fail — instead the pitch is raised (x1.5, then the smallest integer
+    scale below the threshold) and the first grid under the cap is snapped.
+    """
+    from .cancel import BudgetExceeded, DENSE_CELL_THRESHOLD, snap_time_budget
+    from .grid_recover import candidate_plan, recover_grid
+    from .pipeline import run_stage_a
+    from .preprocess import step_a0
+
+    h, w = int(rgba.shape[0]), int(rgba.shape[1])
+    a0 = step_a0(rgba)
+    grid = recover_grid(a0.rgba, a0.fg, time_budget_s=snap_time_budget(w, h))
+    pairs = list(getattr(grid, "top_pairs", []) or [])
+    if not pairs:
+        pairs = [{"score": float(getattr(grid, "score_dp", 0.0)),
+                  "pitch_x": float(grid.pitch_x), "pitch_y": float(grid.pitch_y),
+                  "phase_x": float(grid.phase_x), "phase_y": float(grid.phase_y),
+                  "cols": int(grid.cols), "rows": int(grid.rows)}]
+    plan = candidate_plan(pairs, w, h)
+    last_err: Exception | None = None
+    for entry in plan:
+        pair = entry["pair"]
+        if int(pair["cols"]) * int(pair["rows"]) >= DENSE_CELL_THRESHOLD:
+            continue  # pre-judged by cell count — never attempted (no 20 s burn)
+        try:
+            res = run_stage_a(
+                a0.rgba, palette_size=palette_size, a0_result=a0,
+                grid_override={"pitch_x": pair["pitch_x"], "pitch_y": pair["pitch_y"],
+                               "phase_x": pair["phase_x"], "phase_y": pair["phase_y"],
+                               "cols": pair["cols"], "rows": pair["rows"],
+                               "score": pair.get("score", 0.0)},
+            )
+        except BudgetExceeded as e:  # below the cap: should not happen, keep trying
+            last_err = e
+            continue
+        return res, float(pair["pitch_x"]), bool(entry.get("escalated"))
+    if last_err is not None:
+        raise last_err
+    raise BudgetExceeded("dense_grid_budget_exceeded", phase="a1", budget_s=20.0,
+                         elapsed_s=0.0, grid={"cols": w, "rows": h},
+                         hint="면 사진의 격자가 너무 빽빽해요. 더 작은 이미지를 써 보세요.")
+
+
 # --- rasteriser -------------------------------------------------------------
 
 def _rot_matrix(yaw_deg: float, pitch_deg: float) -> np.ndarray:
