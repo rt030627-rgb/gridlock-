@@ -1046,13 +1046,23 @@
       const d = document.createElement("div");
       d.className = "cand" + (i === state.selectedCandidate ? " active" : "") +
         (c.failed ? " failed" : "");
-      const img = document.createElement("img");
-      img.width = 54; img.height = 54;
-      img.alt = t("cand.alt", {n: i + 1});
-      img.src = c.thumb_b64 ? ("data:image/png;base64," + c.thumb_b64) : "";
-      img.style.imageRendering = "pixelated";
-      img.style.background = "#0d0f12";
-      d.appendChild(img);
+      if (c.thumb_b64) {
+        const img = document.createElement("img");
+        img.width = 54; img.height = 54;
+        img.className = "cand-thumb";
+        img.alt = t("cand.alt", {n: i + 1});
+        img.src = "data:image/png;base64," + c.thumb_b64;
+        img.style.imageRendering = "pixelated";
+        img.style.background = "#0d0f12";
+        d.appendChild(img);
+      } else {
+        // v2.5 owner re-check 10 (failure 1): no thumbnail (skipped / failed
+        // candidate) → a grey 54x54 box with a label, never a broken <img>.
+        const ph = document.createElement("div");
+        ph.className = "cand-thumb-ph";
+        ph.textContent = t("cand.thumbSkipped");
+        d.appendChild(ph);
+      }
       const meta = document.createElement("div");
       meta.className = "meta";
       // v2.5 owner re-check 9 (problem 1): only a real, scored snap candidate is
@@ -2004,44 +2014,52 @@
   // v2.5 re-check 9 (problem 3): the sliders must follow the drag live.  A
   // throttle (~70 ms) keeps at most one request in flight: the previous one is
   // aborted and a trailing timer always renders the final value.
-  function scheduleView3d(wait) {
-    const gap = wait === undefined ? 70 : wait;
-    const now = Date.now();
-    const elapsed = now - view3dLastAt;
-    if (elapsed >= gap) {
-      if (view3dTimer) { clearTimeout(view3dTimer); view3dTimer = null; }
-      view3dLastAt = now;
-      refreshView3d();
-    } else if (!view3dTimer) {
-      view3dTimer = setTimeout(function () {
-        view3dTimer = null; view3dLastAt = Date.now(); refreshView3d();
-      }, gap - elapsed);
-    }
+  // v2.5 owner re-check 10 (failure 2): the 3D preview is rendered in the
+  // browser (canvas 2D, View3DRender — the same geometry/projection/shading
+  // as gridlock/view3d.py).  Drag and sliders redraw every frame with no
+  // server request; exports (PNG/GIF/OBJ) still come from the server with the
+  // same shape/yaw/pitch/size/faces.  scheduleView3d only coalesces redraws
+  // into one requestAnimationFrame.
+  let view3dRaf = null;
+  let view3dCanvas = null;
+
+  function scheduleView3d() {
+    if (view3dRaf) return;
+    const raf = (typeof requestAnimationFrame === "function")
+      ? requestAnimationFrame : function (fn) { return setTimeout(fn, 16); };
+    view3dRaf = raf(function () { view3dRaf = null; refreshView3d(); });
   }
 
-  async function refreshView3d() {
+  function view3dFaceSources() {
+    const out = {};
+    const faces = state.view3dFaces || {};
+    Object.keys(faces).forEach(function (f) {
+      const v = faces[f];
+      if (!v || !v.idx_b64) return;
+      if (!v._idx) v._idx = b64ToBytes(v.idx_b64);
+      out[f] = { idx: v._idx, palette: v.palette || [], w: v.cols, h: v.rows };
+    });
+    return out;
+  }
+
+  function refreshView3d() {
     const img = $("view3d-img");
     const mimg = $("view3d-m-img");
-    if ((!img && !mimg) || !state.pid || !state.result) return;
+    if ((!img && !mimg) || !state.result || !state.idx) return;
+    if (typeof window.View3DRender === "undefined") return;
     const p = view3dParams();
-    const fid = (state.activeFid && state.activeFid !== "0") ? state.activeFid : "0";
-    const seq = ++view3dSeq;
-    if (view3dAbort) { try { view3dAbort.abort(); } catch (e) { /* already done */ } }
-    const ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
-    view3dAbort = ctrl;
+    const size = Math.max(8, Math.min(1024, parseInt(p.size, 10) || 256));
+    const src = { idx: state.idx, palette: state.palette || [],
+                  w: state.cols, h: state.rows };
+    const faces = view3dFaceSources();
     try {
-      const r = await api("/api/projects/" + state.pid + "/frames/" + encodeURIComponent(fid)
-        + "/view3d?shape=" + encodeURIComponent(p.shape) + "&yaw=" + encodeURIComponent(p.yaw)
-        + "&pitch=" + encodeURIComponent(p.pitch) + "&size=" + encodeURIComponent(p.size),
-        ctrl ? { signal: ctrl.signal } : {});
-      if (!r.ok || seq !== view3dSeq) return;
-      const blob = await r.blob();
-      if (seq !== view3dSeq) return;
-      if (view3dUrl) URL.revokeObjectURL(view3dUrl);
-      view3dUrl = URL.createObjectURL(blob);
-      if (img) img.src = view3dUrl;
-      if (mimg) mimg.src = view3dUrl;
-    } catch (e) { /* preview only: aborted or offline — keep the last image */ }
+      if (!view3dCanvas) view3dCanvas = document.createElement("canvas");
+      const url = window.View3DRender.renderToDataUrl(
+        src, p.shape, parseFloat(p.yaw) || 0, parseFloat(p.pitch) || 0,
+        size, faces, view3dCanvas);
+      if (img) img.src = url;
+      if (mimg) mimg.src = url;
+    } catch (e) { /* preview only — keep the last image */ }
   }
 
   // ---- v2.5 re-check 9: per-face textures (cube / box) ---------------------
@@ -2080,6 +2098,12 @@
         fn.id = inp.id + "-name";
         const cur = (state.view3dFaces || {})[f];
         fn.textContent = cur ? cur.filename : "—";
+        if (cur && cur.escalated) {
+          const pt = document.createElement("span");
+          pt.className = "face-pitch";
+          pt.textContent = t("view3d.facePitch", {p: Number(cur.pitch || 0).toFixed(cur.pitch && cur.pitch % 1 ? 1 : 0)});
+          fn.appendChild(pt);
+        }
         row.appendChild(fn);
         const clr = document.createElement("button");
         clr.type = "button"; clr.className = "mini";
@@ -2107,6 +2131,7 @@
       }
     } catch (e) { /* preview only */ }
     renderFaceSlots();
+    refreshView3d();
   }
 
   async function uploadView3dFace(face, file) {
@@ -2125,7 +2150,11 @@
         return;
       }
       const j = await r.json();
-      state.view3dFaces[face] = { filename: j.filename || file.name, cols: j.cols, rows: j.rows };
+      state.view3dFaces[face] = {
+        filename: j.filename || file.name, cols: j.cols, rows: j.rows,
+        pitch: j.pitch, escalated: !!j.escalated,
+        palette: j.palette || [], idx_b64: j.idx_b64 || "",
+      };
       renderFaceSlots();
       refreshView3d();
     } catch (e) {

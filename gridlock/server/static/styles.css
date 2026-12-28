@@ -94,6 +94,12 @@ button.export { font-size: 11px; padding: 4px 8px; }
 .cand:hover { border-color: #3f4652; }
 .cand.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
 .cand canvas { width: 54px; height: 54px; object-fit: contain; image-rendering: pixelated; background: #0d0f12; border-radius: 4px; }
+.cand img.cand-thumb { width: 54px; height: 54px; object-fit: contain; image-rendering: pixelated; background: #0d0f12; border-radius: 4px; }
+/* v2.5 owner re-check 10 (failure 1): a skipped/failed candidate has no thumbnail — show a
+   grey box with a label instead of a broken <img>; the box is the same 54x54 as a thumbnail
+   so the card layout never shifts. */
+.cand .cand-thumb-ph { width: 54px; height: 54px; flex: 0 0 54px; display: flex; align-items: center; justify-content: center;
+  background: #2a2e35; color: #9aa3ad; border-radius: 4px; font-size: 10px; font-weight: 600; text-align: center; line-height: 1.2; padding: 2px; }
 .cand .meta { font-size: 11px; line-height: 1.45; color: var(--muted); }
 .cand .meta b { color: var(--text); font-size: 12px; }
 .cand .rec { display: inline-block; font-size: 10px; background: var(--accent); color: #0b1620; border-radius: 3px; padding: 0 4px; margin-left: 4px; font-weight: 700; }
@@ -115,6 +121,7 @@ button.export { font-size: 11px; padding: 4px 8px; }
 .face-slot .face-name { min-width: 38px; opacity: .85; }
 .face-slot input[type=file] { max-width: 118px; font-size: 11px; }
 .face-slot .face-file-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .8; }
+.face-slot .face-pitch { margin-left: 4px; color: var(--accent); font-size: 10px; }
 .face-slot.disabled { opacity: .45; }
 .face-slots-wrap .hint.warn { color: #f0b45a; }
 
