@@ -14,7 +14,7 @@ from .cancel import check_cancel
 from .grid_recover import cell_edges, recover_grid
 from .palette import PaletteResult, assign_indices, build_palette, palette_from_rgb
 from .png_io import semantic_digest
-from .preprocess import A0Result, step_a0
+from .preprocess import A0Result, InputError, step_a0
 from .sampler import CellSample, mixel_warning, sample_cells
 from .schemas import DEFAULT_PARAMS, DiagnosticReport
 from .topology import apply_outline, apply_outline_to_grid, clean_topology
@@ -97,6 +97,20 @@ def run_stage_a(
         p.update(params)
     if palette_size is not None:
         p["palette_size"] = palette_size
+    # v2.5 weekend check 7: an out-of-range palette_size used to crash deep in
+    # A3 (0 / negative -> "index 0 is out of bounds", >255 -> the 8-bit indexed
+    # PNG writer raises) and surfaced as E_INTERNAL exit 5.  A palette holds at
+    # most 255 colours (index 0 is transparency), so reject it up front as an
+    # input error.
+    ps_val = p.get("palette_size")
+    if ps_val is not None:
+        if (isinstance(ps_val, bool) or not isinstance(ps_val, (int, np.integer))
+                or int(ps_val) < 1 or int(ps_val) > 255):
+            raise InputError("E_BAD_PALETTE_SIZE",
+                             f"palette_size must be 1..255 (got {ps_val!r})")
+        p["palette_size"] = int(ps_val)
+        if palette_size is not None:
+            palette_size = int(ps_val)
     timings: dict[str, float] = {}
     warnings: list[str] = []
     t0 = time.perf_counter()
