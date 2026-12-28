@@ -54,14 +54,16 @@ def _run_json(argv, capsys):
 
 # --- 1) candidate plan: dense skipped + pitch escalated ---------------------
 
-def test_candidate_plan_skips_dense_and_escalates_pitch():
+def test_candidate_plan_attempts_dense_and_escalates_pitch():
+    """v2.5 speed pass: a dense pair is attempted (no skipped flag) and the
+    escalated variants stay in the plan right after it as fallbacks."""
     from gridlock.server.studio import _candidate_plan
 
     pairs = [{"score": 4.99, "pitch_x": 2.0, "pitch_y": 2.0,
               "phase_x": 0.0, "phase_y": 0.0, "cols": 672, "rows": 378}]
     plan = _candidate_plan(pairs, 1344, 756)
-    # the dense original is kept as a skipped entry (reason shown in the UI)
-    assert plan[0]["skipped"] is True and plan[0]["pair"]["pitch_x"] == 2.0
+    assert not plan[0].get("skipped") and plan[0]["pair"]["pitch_x"] == 2.0
+    assert plan[0]["escalated"] is False
     # escalated: pitch 3 (x1.5) and pitch 4 (x2, below 65,536 cells)
     pitches = [e["pair"]["pitch_x"] for e in plan[1:]]
     assert pitches == [3.0, 4.0]
@@ -134,9 +136,11 @@ def test_upload_candidate_budget_failure_does_not_fail_upload(tmp_path, monkeypa
     assert r.status_code == 200, r.text
     j = r.json()
     cands = j["candidates"]
-    # the dense pair is skipped (never run) — no 20 s budget burn
-    assert cands[0]["failed"] is True and cands[0]["skipped"] is True
-    assert 65536 not in [x for x in calls if x == 90000]   # 300x300 never attempted
+    # the dense pair is attempted now; its budget failure is recorded (not a
+    # silent skip) and the escalated candidate below the threshold opens
+    assert cands[0]["failed"] is True and not cands[0].get("skipped")
+    assert cands[0]["reason"] == "dense_grid_budget" and cands[0].get("budget")
+    assert 90000 in calls   # 300x300 dense pair was actually attempted
     # an escalated variant succeeded and is the selected candidate
     ok = [i for i, x in enumerate(cands) if not x.get("failed")]
     assert ok, cands

@@ -773,11 +773,15 @@ def cell_edges(phase: float, pitch: float, count: int, length: int) -> list[int]
 def candidate_plan(pairs: list[dict], img_w: int, img_h: int) -> list[dict]:
     """v2.5 owner re-check 9/10: order candidate grids to try.
 
-    A dense pair (>= DENSE_CELL_THRESHOLD cells) is kept as a skipped entry
-    (reason shown in the UI) and gets pitch-escalated variants: x1.5 and the
-    smallest integer scale whose cell count drops below the threshold.  The
-    same rule is used for face-texture photos (re-check 10, failure 3) so a
-    dense photo is never run into the 20 s budget.
+    A dense pair (>= DENSE_CELL_THRESHOLD cells) gets pitch-escalated variants:
+    x1.5 and the smallest integer scale whose cell count drops below the
+    threshold.  The same rule is used for face-texture photos (re-check 10,
+    failure 3).
+
+    v2.5 speed pass (owner direction): a dense candidate is no longer marked
+    ``skipped`` — it is attempted like any other candidate, with the 20 s
+    dense-grid budget left as the safety net.  The escalated variants stay in
+    the plan right after it as fallbacks for a grid that does hit the budget.
     """
     import math
 
@@ -804,7 +808,10 @@ def candidate_plan(pairs: list[dict], img_w: int, img_h: int) -> list[dict]:
                 seen_pitch.add(_pitch_key(pair))
                 plan.append({"pair": pair, "escalated": False})
             continue
-        plan.append({"pair": pair, "skipped": True})
+        # v2.5 speed pass: the dense pair is attempted, not skipped
+        if _pitch_key(pair) not in seen_pitch:
+            seen_pitch.add(_pitch_key(pair))
+            plan.append({"pair": pair, "escalated": False})
         k = 2
         while cells / (k * k) >= DENSE_CELL_THRESHOLD:
             k += 1
