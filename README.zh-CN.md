@@ -267,7 +267,7 @@ exit_code: 3`（批量附带 `outcome: "partial_failure"`），而不是传输�
 | phase_preview p95 | **29.43 ms**（预算 50 ms） |
 | Stage A 1024px | **942.2 ms**（预算 2000 ms） |
 | 黄金摘要 | **168 cases (0 diff)** |
-| 测试 | 本地 **632 passed · 1 skipped**（含 Playwright 与可选 MCP extra；缺失的一方跳过）— `python3 -m pytest tests -q` |
+| 测试 | 本地 **730 passed · 4 skipped**（含 Playwright 与可选 MCP extra；缺失的一方跳过）— `python3 -m pytest tests -q` |
 | 依赖许可证审计 | **0 copyleft** |
 | 打包应用冒烟测试 | `--smoke-test`（静态 → 会话交换 → Stage A → PNG 导出） |
 

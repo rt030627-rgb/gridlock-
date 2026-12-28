@@ -9,6 +9,27 @@ byte-stable since v0.1.0 and every release keeps the golden corpus at 0 diff.
 
 ---
 
+## [Unreleased — test/2.5-set]
+
+**Speed pass · stabilisation · legacy and repository cleanup (owner verification pending).**
+
+- **Speed, bit-identical output (golden 168/0)** — leader-cluster L-channel prefilter,
+  vectorised minority-pass neighbourhood check with an active-set 2-means loop, and a
+  chunked in-place K-Means++ distance loop. On the synthetic 1344×756 dense input:
+  pitch 2 **29.8 s → 12.3 s**, pitch 3 **19.7 s → 6.3 s**, pitch 4 **12.4 s → 4.0 s**;
+  face-photo pitch escalation **15.6 s → 5.3 s**.
+- **Dense auto candidates are attempted** — a dense grid (≥ 65,536 cells) is no longer
+  skipped up front; the 20 s dense-grid budget stays as the safety net, and a candidate
+  that hits it is recorded as failed (`dense_grid_budget` + budget details) while the
+  escalated pitch candidates continue.
+- **Stabilisation** — `gridlock batch` per-file `error_code` now uses the CLI vocabulary
+  (`E_INPUT_FORMAT`, `E_OUTPUT_WRITE`) instead of a PIL exception name; Studio records
+  `sheet_register_failed` / `a1_cache_save_failed` warnings instead of swallowing them;
+  unused 3D preview variables removed.
+- Tests: 728 → **730 passed**, 4 skipped locally (Pyodide copy absent, MCP SDK extra absent).
+
+---
+
 ## [v0.7.0] — 2026-12-24
 
 **CLI automation (JSON + exit codes) · folder batch · MCP server · stabilisation.**
