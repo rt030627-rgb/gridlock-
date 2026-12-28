@@ -1044,21 +1044,37 @@
     }
     state.candidates.forEach(function (c, i) {
       const d = document.createElement("div");
-      d.className = "cand" + (i === state.selectedCandidate ? " active" : "");
+      d.className = "cand" + (i === state.selectedCandidate ? " active" : "") +
+        (c.failed ? " failed" : "");
       const img = document.createElement("img");
       img.width = 54; img.height = 54;
       img.alt = t("cand.alt", {n: i + 1});
-      img.src = "data:image/png;base64," + c.thumb_b64;
+      img.src = c.thumb_b64 ? ("data:image/png;base64," + c.thumb_b64) : "";
       img.style.imageRendering = "pixelated";
       img.style.background = "#0d0f12";
       d.appendChild(img);
       const meta = document.createElement("div");
       meta.className = "meta";
-      const rec = (i === 0 || (state.ambiguous && i === 0)) ? '<span class="rec">' + t("cand.recommended") + '</span>' : "";
-      meta.innerHTML = "<b>" + c.cols + "×" + c.rows + "</b> · " + Number(c.pitch_x).toFixed(2) + rec +
+      // v2.5 owner re-check 9 (problem 1): only a real, scored snap candidate is
+      // "recommended"; a pixelize fallback says "fallback", and a candidate that
+      // was skipped / hit the dense-grid budget says so with its reason.
+      let tag = "";
+      if (c.failed) tag = '<span class="rec warn">' + t("cand.failed") + "</span>";
+      else if (c.fallback) tag = '<span class="rec">' + t("cand.fallback") + "</span>";
+      else if (i === state.selectedCandidate && Number(c.score || 0) > 0) {
+        tag = '<span class="rec">' + t("cand.recommended") + "</span>";
+      }
+      if (c.escalated) tag += '<span class="rec">' + t("cand.escalated") + "</span>";
+      meta.innerHTML = "<b>" + c.cols + "×" + c.rows + "</b> · " + Number(c.pitch_x).toFixed(2) + tag +
         "<br>score " + Number(c.score || 0).toFixed(3);
+      if (c.failed) {
+        const why = document.createElement("div");
+        why.className = "cand-reason";
+        why.textContent = c.message || t("cand.budgetSkipped");
+        meta.appendChild(why);
+      }
       d.appendChild(meta);
-      d.addEventListener("click", function () { selectCandidate(i); });
+      if (!c.failed) d.addEventListener("click", function () { selectCandidate(i); });
       el.appendChild(d);
     });
   }
@@ -1266,6 +1282,10 @@
     fd.append("file", blob, filename || "upload.png");
     resetImageState();
     state.rows = 0; state.cols = 0;
+    // v2.5 owner re-check 9 (problem 1): while the upload runs, the info panel
+    // says "calculating" instead of a stale "0 × 0"; a failed upload shows the
+    // reason there too.
+    state.calcPending = true; state.uploadError = null; renderInfo();
     setBadge(t("badge.analyzing"), "");
     setLoading(true);
     const job = beginLoadJob("upload");
@@ -1285,6 +1305,9 @@
           { method: "POST", body: fd, signal: job.ctrl.signal });
       if (!r.ok) {
         const j = await r.json().catch(function () { return {}; });
+        state.calcPending = false;
+        state.uploadError = errText(j, r.status);
+        renderInfo();
         if (isHighResSnap(j, r)) {
           // v0.4.2: dedicated guidance + one-click Pixelize (holds the File until
           // the toast closes, a retry runs, or another upload starts)
@@ -1299,9 +1322,15 @@
       if (r.status === 409) return;   // cancelled server-side
       const payload = await r.json();
       if (job.cancelled) return;
+      state.calcPending = false; state.uploadError = null;
       await loadBeforeImage(payload.image);
       state.candidates = payload.candidates || [];
+      // v2.5 owner re-check 9: the first candidate that actually succeeded is
+      // the selected one (a skipped/failed dense candidate is never selected).
       state.selectedCandidate = 0;
+      for (let ci = 0; ci < state.candidates.length; ci++) {
+        if (!state.candidates[ci].failed) { state.selectedCandidate = ci; break; }
+      }
       state.ambiguous = !!payload.ambiguous;
       state.phaseDx = 0; state.phaseDy = 0; state.paletteEdited = false;
       syncPhaseSliders();
@@ -1922,6 +1951,16 @@
   }
 
   // ---- v2.5 (2.0 Step 5): 3D face-mapping preview --------------------------
+  const VIEW3D_FACES = ["front", "back", "left", "right", "top", "bottom"];
+  const VIEW3D_FACE_SHAPES = ["cube", "box"];
+  let view3dSeq = 0;
+  let view3dUrl = null;
+  let view3dAbort = null;
+  let view3dTimer = null;
+  let view3dLastAt = 0;
+  let view3dDragEndedAt = 0;
+  state.view3dFaces = state.view3dFaces || {};
+
   function view3dParams() {
     const shape = $("view3d-shape") ? $("view3d-shape").value : "cube";
     const size = $("view3d-size") ? $("view3d-size").value : "256";
@@ -1930,12 +1969,6 @@
     return { shape: shape, size: size, yaw: yaw, pitch: pitch };
   }
 
-  let view3dSeq = 0;
-  let view3dUrl = null;
-
-  // v2.5 weekend check 8: the panel preview is small, so a modal shows the
-  // same 3D preview large.  The panel controls stay the single source of truth;
-  // the modal's controls write back to them and refresh the image.
   function view3dModalOpen() {
     const m = $("view3d-modal");
     return !!(m && !m.hidden);
@@ -1958,6 +1991,7 @@
     // default the big preview to the crispest size the panel offers
     if ($("view3d-size") && $("view3d-size").value !== "512") $("view3d-size").value = "512";
     syncView3dModal();
+    renderFaceSlots();
     m.hidden = false;
     refreshView3d();
   }
@@ -1967,6 +2001,24 @@
     if (m) m.hidden = true;
   }
 
+  // v2.5 re-check 9 (problem 3): the sliders must follow the drag live.  A
+  // throttle (~70 ms) keeps at most one request in flight: the previous one is
+  // aborted and a trailing timer always renders the final value.
+  function scheduleView3d(wait) {
+    const gap = wait === undefined ? 70 : wait;
+    const now = Date.now();
+    const elapsed = now - view3dLastAt;
+    if (elapsed >= gap) {
+      if (view3dTimer) { clearTimeout(view3dTimer); view3dTimer = null; }
+      view3dLastAt = now;
+      refreshView3d();
+    } else if (!view3dTimer) {
+      view3dTimer = setTimeout(function () {
+        view3dTimer = null; view3dLastAt = Date.now(); refreshView3d();
+      }, gap - elapsed);
+    }
+  }
+
   async function refreshView3d() {
     const img = $("view3d-img");
     const mimg = $("view3d-m-img");
@@ -1974,10 +2026,14 @@
     const p = view3dParams();
     const fid = (state.activeFid && state.activeFid !== "0") ? state.activeFid : "0";
     const seq = ++view3dSeq;
+    if (view3dAbort) { try { view3dAbort.abort(); } catch (e) { /* already done */ } }
+    const ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    view3dAbort = ctrl;
     try {
       const r = await api("/api/projects/" + state.pid + "/frames/" + encodeURIComponent(fid)
         + "/view3d?shape=" + encodeURIComponent(p.shape) + "&yaw=" + encodeURIComponent(p.yaw)
-        + "&pitch=" + encodeURIComponent(p.pitch) + "&size=" + encodeURIComponent(p.size), {});
+        + "&pitch=" + encodeURIComponent(p.pitch) + "&size=" + encodeURIComponent(p.size),
+        ctrl ? { signal: ctrl.signal } : {});
       if (!r.ok || seq !== view3dSeq) return;
       const blob = await r.blob();
       if (seq !== view3dSeq) return;
@@ -1985,7 +2041,161 @@
       view3dUrl = URL.createObjectURL(blob);
       if (img) img.src = view3dUrl;
       if (mimg) mimg.src = view3dUrl;
-    } catch (e) { /* preview only: keep the last image */ }
+    } catch (e) { /* preview only: aborted or offline — keep the last image */ }
+  }
+
+  // ---- v2.5 re-check 9: per-face textures (cube / box) ---------------------
+  function faceLabelKey(f) { return "view3d.face" + f.charAt(0).toUpperCase() + f.slice(1); }
+
+  function faceShapeOk() {
+    const shape = $("view3d-shape") ? $("view3d-shape").value : "cube";
+    return VIEW3D_FACE_SHAPES.indexOf(shape) >= 0;
+  }
+
+  function renderFaceSlots() {
+    ["view3d-faces", "view3d-m-faces"].forEach(function (cid) {
+      const box = $(cid);
+      if (!box) return;
+      const modal = cid === "view3d-m-faces";
+      const ok = faceShapeOk();
+      box.innerHTML = "";
+      VIEW3D_FACES.forEach(function (f) {
+        const row = document.createElement("div");
+        row.className = "face-slot" + (ok ? "" : " disabled");
+        const nm = document.createElement("span");
+        nm.className = "face-name";
+        nm.textContent = t(faceLabelKey(f));
+        row.appendChild(nm);
+        const inp = document.createElement("input");
+        inp.type = "file"; inp.accept = "image/*";
+        inp.className = "face-file";
+        inp.id = (modal ? "view3d-m-face-" : "view3d-face-") + f;
+        inp.disabled = !ok;
+        inp.addEventListener("change", function () {
+          if (inp.files && inp.files[0]) uploadView3dFace(f, inp.files[0]);
+        });
+        row.appendChild(inp);
+        const fn = document.createElement("span");
+        fn.className = "face-file-name";
+        fn.id = inp.id + "-name";
+        const cur = (state.view3dFaces || {})[f];
+        fn.textContent = cur ? cur.filename : "—";
+        row.appendChild(fn);
+        const clr = document.createElement("button");
+        clr.type = "button"; clr.className = "mini";
+        clr.id = inp.id + "-clear";
+        clr.textContent = t("view3d.faceClear");
+        clr.disabled = !ok || !cur;
+        clr.addEventListener("click", function () { clearView3dFace(f); });
+        row.appendChild(clr);
+        box.appendChild(row);
+      });
+      const dis = $(modal ? "view3d-m-faces-disabled" : "view3d-faces-disabled");
+      if (dis) dis.hidden = ok;
+    });
+  }
+
+  async function loadView3dFaces() {
+    if (!state.pid) return;
+    const fid = (state.activeFid && state.activeFid !== "0") ? state.activeFid : "0";
+    try {
+      const r = await api("/api/projects/" + state.pid + "/frames/" + encodeURIComponent(fid)
+        + "/view3d/faces", {});
+      if (r.ok) {
+        const j = await r.json();
+        state.view3dFaces = j.faces || {};
+      }
+    } catch (e) { /* preview only */ }
+    renderFaceSlots();
+  }
+
+  async function uploadView3dFace(face, file) {
+    if (!state.pid) return;
+    const fid = (state.activeFid && state.activeFid !== "0") ? state.activeFid : "0";
+    const fn = $("view3d-face-" + face + "-name");
+    if (fn) fn.textContent = t("view3d.faceLoading");
+    try {
+      const r = await api("/api/projects/" + state.pid + "/frames/" + encodeURIComponent(fid)
+        + "/view3d/faces/" + encodeURIComponent(face) + "?filename=" + encodeURIComponent(file.name || (face + ".png")),
+        { method: "POST", headers: { "content-type": file.type || "application/octet-stream" }, body: file });
+      if (!r.ok) {
+        const j = await r.json().catch(function () { return {}; });
+        toast(t("view3d.faceFailed", {msg: errText(j, r.status)}), true);
+        renderFaceSlots();
+        return;
+      }
+      const j = await r.json();
+      state.view3dFaces[face] = { filename: j.filename || file.name, cols: j.cols, rows: j.rows };
+      renderFaceSlots();
+      refreshView3d();
+    } catch (e) {
+      toast(t("view3d.faceFailed", {msg: e.message}), true);
+      renderFaceSlots();
+    }
+  }
+
+  async function clearView3dFace(face) {
+    if (!state.pid) return;
+    const fid = (state.activeFid && state.activeFid !== "0") ? state.activeFid : "0";
+    try {
+      const r = await api("/api/projects/" + state.pid + "/frames/" + encodeURIComponent(fid)
+        + "/view3d/faces/" + encodeURIComponent(face), { method: "DELETE" });
+      if (!r.ok) {
+        const j = await r.json().catch(function () { return {}; });
+        toast(t("view3d.faceFailed", {msg: errText(j, r.status)}), true);
+        return;
+      }
+      delete state.view3dFaces[face];
+      renderFaceSlots();
+      refreshView3d();
+    } catch (e) { toast(t("view3d.faceFailed", {msg: e.message}), true); }
+  }
+
+  function setView3dAngles(yaw, pitch) {
+    yaw = ((Math.round(yaw) % 360) + 360) % 360;
+    pitch = Math.max(-80, Math.min(80, Math.round(pitch)));
+    const y = $("view3d-yaw"), p = $("view3d-pitch");
+    if (y) y.value = String(yaw);
+    if (p) p.value = String(pitch);
+    if ($("view3d-yaw-val")) $("view3d-yaw-val").textContent = String(yaw);
+    if ($("view3d-pitch-val")) $("view3d-pitch-val").textContent = String(pitch);
+    if (view3dModalOpen()) syncView3dModal();
+    scheduleView3d(60);
+  }
+
+  // v2.5 re-check 9 (problem 4): drag the preview to turn it (mouse + touch).
+  function bindView3dDrag(el) {
+    if (!el) return;
+    // v2.5 re-check 9: an <img> starts the browser's native image drag on the
+    // first mouse move, which swallows the following pointermove events (the
+    // drag only moved one step).  Mark it non-draggable and cancel dragstart.
+    try { el.draggable = false; } catch (err) { /* ignore */ }
+    el.addEventListener("dragstart", function (e) { e.preventDefault(); });
+    let drag = null;
+    el.addEventListener("pointerdown", function (e) {
+      if (e.button !== undefined && e.button !== 0) return;
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY,
+               yaw: parseFloat(($("view3d-yaw") || {}).value || "30"),
+               pitch: parseFloat(($("view3d-pitch") || {}).value || "20"),
+               moved: false };
+      try { el.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    });
+    el.addEventListener("pointermove", function (e) {
+      if (!drag || e.pointerId !== drag.id) return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (!drag.moved && (Math.abs(dx) + Math.abs(dy)) > 3) drag.moved = true;
+      if (!drag.moved) return;
+      e.preventDefault();
+      setView3dAngles(drag.yaw + dx * 0.5, drag.pitch - dy * 0.5);
+    });
+    function endDrag(e) {
+      if (!drag) return;
+      if (e && e.pointerId !== undefined && e.pointerId !== drag.id) return;
+      if (drag.moved) view3dDragEndedAt = Date.now();
+      drag = null;
+    }
+    el.addEventListener("pointerup", endDrag);
+    el.addEventListener("pointercancel", endDrag);
   }
 
   async function view3dExport(fmt) {
@@ -2029,9 +2239,13 @@
         if (id === "view3d-yaw" && $("view3d-yaw-val")) $("view3d-yaw-val").textContent = el.value;
         if (id === "view3d-pitch" && $("view3d-pitch-val")) $("view3d-pitch-val").textContent = el.value;
         if (view3dModalOpen()) syncView3dModal();
-        refreshView3d();
+        if (id === "view3d-shape") renderFaceSlots();
+        scheduleView3d(0);
       });
-      el.addEventListener("change", refreshView3d);
+      el.addEventListener("change", function () {
+        if (id === "view3d-shape") renderFaceSlots();
+        scheduleView3d(0);
+      });
     });
     ["view3d-png", "view3d-gif", "view3d-obj", "view3d-m-png", "view3d-m-gif", "view3d-m-obj"].forEach(function (id) {
       const btn = $(id);
@@ -2044,7 +2258,12 @@
     const big = $("view3d-big");
     if (big) big.addEventListener("click", openView3dModal);
     const pimg = $("view3d-img");
-    if (pimg) pimg.addEventListener("dblclick", openView3dModal);
+    if (pimg) pimg.addEventListener("dblclick", function () {
+      if (Date.now() - view3dDragEndedAt < 500) return;   // a drag is not a double-click
+      openView3dModal();
+    });
+    bindView3dDrag(pimg);
+    bindView3dDrag($("view3d-m-img"));
     const mclose = $("view3d-modal-close");
     if (mclose) mclose.addEventListener("click", closeView3dModal);
     const modal = $("view3d-modal");
@@ -2064,9 +2283,16 @@
         if (pr[0] === "view3d-m-yaw" && $("view3d-yaw-val")) $("view3d-yaw-val").textContent = el.value;
         if (pr[0] === "view3d-m-pitch" && $("view3d-m-pitch-val")) $("view3d-m-pitch-val").textContent = el.value;
         if (pr[0] === "view3d-m-pitch" && $("view3d-pitch-val")) $("view3d-pitch-val").textContent = el.value;
-        refreshView3d();
+        if (pr[0] === "view3d-m-shape") renderFaceSlots();
+        scheduleView3d(0);
+      });
+      el.addEventListener("change", function () {
+        if (pr[0] === "view3d-m-shape") renderFaceSlots();
+        scheduleView3d(0);
       });
     });
+    renderFaceSlots();
+    loadView3dFaces();
   }
 
   // ---- v0.4.0: copy result PNG to clipboard (Ctrl+C / button) ------------
@@ -2103,7 +2329,22 @@
   // ---- info -------------------------------------------------------------
   function renderInfo() {
     const el = $("info");
-    if (!el || !state.result) return;
+    if (!el) return;
+    if (state.calcPending) {
+      el.innerHTML = "";
+      const dt = document.createElement("dt"); dt.textContent = t("info.resolution");
+      const dd = document.createElement("dd"); dd.textContent = t("info.calculating");
+      el.appendChild(dt); el.appendChild(dd);
+      return;
+    }
+    if (state.uploadError) {
+      el.innerHTML = "";
+      const dt = document.createElement("dt"); dt.textContent = t("info.resolution");
+      const dd = document.createElement("dd"); dd.textContent = t("info.failed", {msg: state.uploadError});
+      el.appendChild(dt); el.appendChild(dd);
+      return;
+    }
+    if (!state.result) return;
     const g = state.result.grid;
     const rows = [
       [t("info.resolution"), state.cols + " × " + state.rows],

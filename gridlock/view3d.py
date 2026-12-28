@@ -43,6 +43,9 @@ from typing import Any
 import numpy as np
 
 SHAPES = ("plane", "cube", "box", "octa")
+# v2.5 re-check 9: per-face texture assignment — quad faces of cube/box only
+FACES = ("front", "back", "left", "right", "top", "bottom")
+FACE_SHAPES = ("cube", "box")
 GIF_FRAMES_DEFAULT = 24
 GIF_FPS_DEFAULT = 12
 PREVIEW_SIZE_DEFAULT = 256
@@ -85,13 +88,16 @@ def build_geometry(shape: str, w: int, h: int) -> dict[str, Any]:
     verts: list[tuple[float, float, float]] = []
     uvs: list[tuple[float, float]] = []
     tris: list[tuple[int, int, int, int, int, int]] = []  # (vi*, uvi*) per corner
+    tri_faces: list[str | None] = []   # v2.5 re-check 9: face name per triangle
 
-    def add(corners: list[tuple[float, float, float]], uv: list[tuple[float, float]]):
+    def add(corners: list[tuple[float, float, float]], uv: list[tuple[float, float]],
+            face: str | None = None):
         base = len(verts)
         verts.extend(corners)
         uvs.extend(uv)
         for a, b, c in ((0, 1, 2), (0, 2, 3)):
             tris.append((base + a, base + b, base + c, base + a, base + b, base + c))
+            tri_faces.append(face)
 
     if shape == "plane":
         add([(x0, y0, 0.0), (x1, y0, 0.0), (x1, y1, 0.0), (x0, y1, 0.0)],
@@ -114,19 +120,22 @@ def build_geometry(shape: str, w: int, h: int) -> dict[str, Any]:
                 ub = len(uvs)
                 uvs.extend([(0.5, 1.0), (1.0, 0.0), (0.0, 0.0)])
                 tris.append((top, rb + j, rb + i, ub, ub + 1, ub + 2))
+                tri_faces.append(None)
                 ub = len(uvs)
                 uvs.extend([(0.5, 0.0), (0.0, 1.0), (1.0, 1.0)])
                 tris.append((top + 1, rb + i, rb + j, ub, ub + 1, ub + 2))
+                tri_faces.append(None)
         else:
             quad_uv = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
             # front (+z), back (-z), right (+x), left (-x), top (+y), bottom (-y)
-            add([(x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)], quad_uv)
-            add([(x1, y0, z0), (x0, y0, z0), (x0, y1, z0), (x1, y1, z0)], quad_uv)
-            add([(x1, y0, z1), (x1, y0, z0), (x1, y1, z0), (x1, y1, z1)], quad_uv)
-            add([(x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0)], quad_uv)
-            add([(x0, y1, z1), (x1, y1, z1), (x1, y1, z0), (x0, y1, z0)], quad_uv)
-            add([(x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1)], quad_uv)
-    return {"verts": verts, "uvs": uvs, "tris": tris, "w": int(w), "h": int(h)}
+            add([(x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)], quad_uv, "front")
+            add([(x1, y0, z0), (x0, y0, z0), (x0, y1, z0), (x1, y1, z0)], quad_uv, "back")
+            add([(x1, y0, z1), (x1, y0, z0), (x1, y1, z0), (x1, y1, z1)], quad_uv, "right")
+            add([(x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0)], quad_uv, "left")
+            add([(x0, y1, z1), (x1, y1, z1), (x1, y1, z0), (x0, y1, z0)], quad_uv, "top")
+            add([(x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1)], quad_uv, "bottom")
+    return {"verts": verts, "uvs": uvs, "tris": tris, "tri_faces": tri_faces,
+            "w": int(w), "h": int(h)}
 
 
 # --- rasteriser -------------------------------------------------------------
@@ -151,8 +160,14 @@ def render_view(
     size: int = PREVIEW_SIZE_DEFAULT,
     bg: tuple[int, int, int, int] = (0, 0, 0, 0),
     fixed_scale: float | None = None,
+    face_tex: dict[str, dict[str, Any]] | None = None,
 ) -> np.ndarray:
-    """Render one view: RGBA uint8 array ``(size, size, 4)``, Nearest sampling."""
+    """Render one view: RGBA uint8 array ``(size, size, 4)``, Nearest sampling.
+
+    v2.5 re-check 9: ``face_tex`` maps a face name (front/back/left/right/top/
+    bottom, cube/box only) to ``{"idx": 2-D index array, "palette": [hex, ...]}``.
+    A face without an entry uses the sprite itself (unchanged behaviour).
+    """
     idx = np.asarray(idx)
     h, w = int(idx.shape[0]), int(idx.shape[1])
     size = int(size)
@@ -161,12 +176,26 @@ def render_view(
     if size > MAX_SIZE:
         raise ValueError("E_BAD_SIZE: size must be <= 1024")
     _check_angles(yaw, pitch)
-    pal = np.zeros((256, 4), dtype=np.uint8)
-    pal[0] = (0, 0, 0, 0)
-    for i, hx in enumerate(palette_hex[:255], start=1):
-        hx = hx.lstrip("#")
-        pal[i] = (int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16), 255)
-    pal[idx.astype(np.uint8)] = pal[idx.astype(np.uint8)]  # keep pal as table
+
+    def _pal_table(hexes: list[str]) -> np.ndarray:
+        p = np.zeros((256, 4), dtype=np.uint8)
+        p[0] = (0, 0, 0, 0)
+        for i, hx in enumerate(hexes[:255], start=1):
+            hx = hx.lstrip("#")
+            p[i] = (int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16), 255)
+        return p
+
+    pal = _pal_table(palette_hex)
+    # face textures are only meaningful on the flat quads of cube/box
+    ftab: dict[str, dict[str, Any]] = {}
+    if face_tex and shape in FACE_SHAPES:
+        for fname, ft in face_tex.items():
+            if fname not in FACES or ft is None:
+                continue
+            fidx = np.asarray(ft["idx"])
+            ftab[fname] = {"idx": fidx.astype(np.uint8),
+                           "pal": _pal_table(list(ft.get("palette") or [])),
+                           "w": int(fidx.shape[1]), "h": int(fidx.shape[0])}
 
     geo = build_geometry(shape, w, h)
     V = np.asarray(geo["verts"], dtype=np.float64)
@@ -202,8 +231,9 @@ def render_view(
     light /= np.linalg.norm(light)
 
     tris = geo["tris"]
+    tri_faces = geo.get("tri_faces") or [None] * len(tris)
     order = []
-    for t in tris:
+    for ti, t in enumerate(tris):
         a, b, c = t[0], t[1], t[2]
         depth = (zc[a] + zc[b] + zc[c]) / 3.0
         n = np.cross(P[b] - P[a], P[c] - P[a])
@@ -215,10 +245,16 @@ def render_view(
         if n[2] <= 0.0 and shape != "plane":
             continue
         shade = 0.55 + 0.45 * max(0.0, float(n @ light))
-        order.append((depth, shade, t))
+        order.append((depth, shade, ti, t))
     order.sort(key=lambda x: -x[0])   # far → near (painter's algorithm)
 
-    for depth, shade, t in order:
+    for depth, shade, ti, t in order:
+        face_name = tri_faces[ti]
+        ft = ftab.get(face_name) if face_name else None
+        if ft is not None:
+            idx_u, pal_u, w_u, h_u = ft["idx"], ft["pal"], ft["w"], ft["h"]
+        else:
+            idx_u, pal_u, w_u, h_u = idx, pal, w, h
         i0, i1, i2, u0, u1, u2 = t
         x = np.array([sx[i0], sx[i1], sx[i2]])
         y = np.array([sy[i0], sy[i1], sy[i2]])
@@ -252,10 +288,10 @@ def render_view(
         if not better.any():
             continue
         zbuf[sub][better] = zz[better]
-        cols = np.clip(np.floor(u * w).astype(int), 0, w - 1)
-        rows = np.clip(np.floor((1.0 - v) * h).astype(int), 0, h - 1)
-        tex = idx[rows, cols].astype(np.uint8)
-        rgba = pal[tex]
+        cols = np.clip(np.floor(u * w_u).astype(int), 0, w_u - 1)
+        rows = np.clip(np.floor((1.0 - v) * h_u).astype(int), 0, h_u - 1)
+        tex = idx_u[rows, cols].astype(np.uint8)
+        rgba = pal_u[tex]
         opaque = better & (rgba[..., 3] > 0)
         if not opaque.any():
             continue
@@ -275,6 +311,7 @@ def render_gif(
     size: int = PREVIEW_SIZE_DEFAULT,
     frames: int = GIF_FRAMES_DEFAULT,
     fps: float = GIF_FPS_DEFAULT,
+    face_tex: dict[str, dict[str, Any]] | None = None,
 ) -> bytes:
     """Full yaw turn as an animated GIF (loops forever)."""
     from PIL import Image
@@ -315,7 +352,8 @@ def render_gif(
     imgs = []
     for i in range(frames):
         rgba = render_view(idx, palette_hex, shape=shape, yaw=360.0 * i / frames,
-                           pitch=pitch, size=size, fixed_scale=k_shared)
+                           pitch=pitch, size=size, fixed_scale=k_shared,
+                           face_tex=face_tex)
         imgs.append(Image.fromarray(rgba, mode="RGBA"))
 
     def _encode(dur_ms: int) -> bytes:
@@ -340,18 +378,36 @@ def render_gif(
 
 def export_obj(idx: np.ndarray, palette_hex: list[str], *, shape: str = "cube",
                png_bytes: bytes | None = None,
-               texture_name: str = "texture.png") -> dict[str, bytes]:
-    """Return ``{"<base>.obj": ..., "<base>.mtl": ..., "texture.png": png}``."""
+               texture_name: str = "texture.png",
+               face_tex: dict[str, dict[str, Any]] | None = None) -> dict[str, bytes]:
+    """Return ``{"<base>.obj": ..., "<base>.mtl": ..., "texture.png": png}``.
+
+    v2.5 re-check 9: ``face_tex`` (cube/box only) adds one texture file per
+    assigned face (``texture_<face>.png``) and a material per face in the .mtl;
+    the .obj switches ``usemtl`` per face.  With no face texture the output is
+    byte-for-byte the old export (sprite.obj / sprite.mtl / texture.png).
+    """
     from .png_io import encode_indexed_png
 
     idx = np.asarray(idx)
     h, w = int(idx.shape[0]), int(idx.shape[1])
     geo = build_geometry(shape, w, h)
+    pal_rgb = [tuple(int(hx.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
+               for hx in palette_hex]
     if png_bytes is None:
-        pal_rgb = [tuple(int(hx.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
-                   for hx in palette_hex]
         png_bytes = encode_indexed_png(w, h, pal_rgb, idx.astype(np.uint8).tobytes(),
                                        deterministic=True)
+    faces = {}
+    if face_tex and shape in FACE_SHAPES:
+        for fname in FACES:
+            ft = face_tex.get(fname)
+            if ft is None:
+                continue
+            fidx = np.asarray(ft["idx"]).astype(np.uint8)
+            fpal = [tuple(int(hx.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
+                    for hx in list(ft.get("palette") or [])]
+            faces[fname] = encode_indexed_png(int(fidx.shape[1]), int(fidx.shape[0]),
+                                              fpal, fidx.tobytes(), deterministic=True)
     lines = ["# GridLock 3D face-mapping export (v2.5)",
              "# sampler: nearest — set the texture filter to Nearest in your engine",
              f"mtllib sprite.mtl", "o gridlock_sprite"]
@@ -360,13 +416,34 @@ def export_obj(idx: np.ndarray, palette_hex: list[str], *, shape: str = "cube",
     for u, v in geo["uvs"]:
         lines.append(f"vt {u:.6f} {v:.6f}")
     lines.append("vn 0.0000 0.0000 1.0000")
-    lines.append("usemtl gridlock_sprite")
-    lines.append("s off")
-    for i0, i1, i2, u0, u1, u2 in geo["tris"]:
-        lines.append(f"f {i0 + 1}/{u0 + 1} {i1 + 1}/{u1 + 1} {i2 + 1}/{u2 + 1}")
+    tri_faces = geo.get("tri_faces") or [None] * len(geo["tris"])
+    if not faces:
+        lines.append("usemtl gridlock_sprite")
+        lines.append("s off")
+        for i0, i1, i2, u0, u1, u2 in geo["tris"]:
+            lines.append(f"f {i0 + 1}/{u0 + 1} {i1 + 1}/{u1 + 1} {i2 + 1}/{u2 + 1}")
+    else:
+        lines.append("s off")
+        cur_mat = None
+        for ti, (i0, i1, i2, u0, u1, u2) in enumerate(geo["tris"]):
+            fname = tri_faces[ti]
+            mat = f"gridlock_sprite_{fname}" if (fname and fname in faces) else "gridlock_sprite"
+            if mat != cur_mat:
+                lines.append(f"usemtl {mat}")
+                cur_mat = mat
+            lines.append(f"f {i0 + 1}/{u0 + 1} {i1 + 1}/{u1 + 1} {i2 + 1}/{u2 + 1}")
     obj = ("\n".join(lines) + "\n").encode("utf-8")
-    mtl = ("# GridLock material (v2.5)\n"
-           "newmtl gridlock_sprite\n"
-           "Ka 0.0 0.0 0.0\nKd 1.0 1.0 1.0\nKs 0.0 0.0 0.0\n"
-           f"map_Kd {texture_name}\n").encode("utf-8")
-    return {"sprite.obj": obj, "sprite.mtl": mtl, texture_name: bytes(png_bytes)}
+    mtl_parts = ["# GridLock material (v2.5)\n",
+                 "newmtl gridlock_sprite\n",
+                 "Ka 0.0 0.0 0.0\nKd 1.0 1.0 1.0\nKs 0.0 0.0 0.0\n",
+                 f"map_Kd {texture_name}\n"]
+    out: dict[str, bytes] = {"sprite.obj": obj}
+    for fname, data in faces.items():
+        tname = f"texture_{fname}.png"
+        mtl_parts.append(f"\nnewmtl gridlock_sprite_{fname}\n"
+                         "Ka 0.0 0.0 0.0\nKd 1.0 1.0 1.0\nKs 0.0 0.0 0.0\n"
+                         f"map_Kd {tname}\n")
+        out[tname] = bytes(data)
+    out["sprite.mtl"] = "".join(mtl_parts).encode("utf-8")
+    out[texture_name] = bytes(png_bytes)
+    return out

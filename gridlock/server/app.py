@@ -557,7 +557,9 @@ def create_app(project_root: str | Path, security: Security | None = None,
         job = await asyncio.to_thread(compute_mod.run, pid, "preview", _do, None, None, fid)
         if job["status"] != "done":
             code = job.get("error_code") or "E_BAD_REQUEST"
-            return JSONResponse(status_code=400, content=upload_error_body(code, job.get("error") or ""))
+            return JSONResponse(status_code=400,
+                                content=upload_error_body(code, job.get("error") or "",
+                                                          budget=job.get("budget")))
         return JSONResponse(job["result"])
 
     @app.post("/api/projects/{pid}/frames/{fid}/a0-suggestions/ignore")
@@ -698,7 +700,9 @@ def create_app(project_root: str | Path, security: Security | None = None,
                 "message": "작업을 취소했어요."})
         if job["status"] != "done":
             code = job.get("error_code") or "E_BAD_REQUEST"
-            return JSONResponse(status_code=400, content=upload_error_body(code, job.get("error") or ""))
+            return JSONResponse(status_code=400,
+                                content=upload_error_body(code, job.get("error") or "",
+                                                          budget=job.get("budget")))
         res = dict(job["result"])
         res["job_id"] = job["job_id"]
         return JSONResponse(res)
@@ -868,6 +872,55 @@ def create_app(project_root: str | Path, security: Security | None = None,
         buf = __import__("io").BytesIO()
         Image.fromarray(rgba, mode="RGBA").save(buf, format="PNG")
         return Response(content=buf.getvalue(), media_type=media)
+
+    @app.get("/api/projects/{pid}/frames/{fid}/view3d/faces")
+    async def view3d_faces_list(pid: str, fid: str):
+        from . import frames as frames_mod
+
+        if not frames_mod.valid_fid(fid):
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_FRAME_ID"})
+        return JSONResponse({"faces": studio.list_view3d_faces(store, pid, fid)})
+
+    @app.post("/api/projects/{pid}/frames/{fid}/view3d/faces/{face}")
+    async def view3d_face_upload(pid: str, fid: str, face: str, request: Request):
+        """v2.5 re-check 9: upload one per-face texture (Stage A snap → 1× dots)."""
+        import asyncio
+
+        from ..cancel import BudgetExceeded
+        from ..preprocess import InputError
+        from . import frames as frames_mod
+
+        if not frames_mod.valid_fid(fid):
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_FRAME_ID"})
+        data = await request.body()
+        if not data:
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_REQUEST",
+                                                          "message": "empty face image"})
+        fname = request.query_params.get("filename")
+        try:
+            meta = await asyncio.to_thread(studio.save_view3d_face, store, pid, fid,
+                                           face, data, fname)
+        except InputError as e:
+            return JSONResponse(status_code=400, content=upload_error_body(e.code, str(e)))
+        except BudgetExceeded as e:
+            return JSONResponse(status_code=400,
+                                content=upload_error_body("E_DENSE_GRID_BUDGET", str(e),
+                                                          budget=e.details()))
+        return JSONResponse(meta)
+
+    @app.delete("/api/projects/{pid}/frames/{fid}/view3d/faces/{face}")
+    async def view3d_face_clear(pid: str, fid: str, face: str):
+        from ..preprocess import InputError
+        from . import frames as frames_mod
+
+        if not frames_mod.valid_fid(fid):
+            return JSONResponse(status_code=400, content={"error_code": "E_BAD_FRAME_ID"})
+        try:
+            removed = studio.clear_view3d_face(store, pid, fid, face)
+        except InputError as e:
+            return JSONResponse(status_code=400, content={"error_code": e.code,
+                                                          "message": str(e)})
+        return JSONResponse({"face": face, "removed": bool(removed)})
 
     @app.post("/api/projects/{pid}/frames/{fid}/view3d/export")
     async def view3d_export(pid: str, fid: str, request: Request):
