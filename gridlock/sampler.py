@@ -230,89 +230,69 @@ def _leader_cluster(ok: np.ndarray, rr_o: np.ndarray, cc_o: np.ndarray, order: n
     centre is >= 0.04 opens a new centre and the rows after it are
     re-evaluated against the enlarged centre set, so the decisions and the
     cell->centre order are the same as the per-cell loop (same lexsort order,
-    same 0.04 test, same argmin ties).  Once the centre count passes
-    ``_LEADER_VEC_MAX`` (a noisy photo can open hundreds of leaders, where the
-    per-cell loop is already vectorised over centres) the remaining cells run
-    the original per-cell loop.
+    same 0.04 test, same argmin ties).
+
+    v2.5 speed pass: the per-cell fallback loop (a noisy dense grid opened 681
+    centres and spent ~6 s calling np.sqrt over the whole centre set for each
+    of 213k cells) is replaced by an incremental sweep.  Each remaining cell
+    keeps its nearest-centre distance (``dmin``) and centre index (``arg``);
+    when a cell opens a new centre, only that new centre's column is evaluated
+    for the remaining cells and a strictly smaller distance replaces the old
+    one (a tie keeps the lower centre index, like np.argmin).  Same order, same
+    0.04 test, same ties — the cell->centre map is bit-identical.
     """
     centers_cap = np.zeros((256, 3), dtype=np.float64)
-    n_centers = 0
     cell_index = np.full((rows, cols), -1, dtype=int)
     flat_idx = cell_index.reshape(-1)
     pts_ord = ok[rr_o[order], cc_o[order]]                # (N, 3) processing order
     cells_ord = rr_o[order].astype(np.int64) * cols + cc_o[order].astype(np.int64)
     n_pts_total = len(order)
-    i = 0
-    _CHUNK = 4096
-    _LEADER_VEC_MAX = 128
-    while i < n_pts_total:
-        if n_centers > _LEADER_VEC_MAX:
-            break
-        j = min(n_pts_total, i + _CHUNK)
-        chunk = pts_ord[i:j]
-        m = len(chunk)
+    if n_pts_total == 0:
+        return cell_index, centers_cap[:0].copy()
+
+    centers_cap[0] = pts_ord[0]
+    flat_idx[cells_ord[0]] = 0
+    n_centers = 1
+    if n_pts_total > 1:
+        tail = pts_ord[1:]
+        dmin = np.sqrt(((tail - centers_cap[0]) ** 2).sum(axis=1))
+        arg = np.zeros(tail.shape[0], dtype=np.int64)
+        n_tail = tail.shape[0]
         pos = 0
-        if n_centers == 0:
-            centers_cap[0] = chunk[0]
-            flat_idx[cells_ord[i]] = 0
-            n_centers = 1
-            pos = 1
-            d = None
-        else:
-            # distances to every centre opened so far (earlier chunks too)
-            d = np.sqrt(((chunk[:, None, :] - centers_cap[:n_centers][None, :, :]) ** 2).sum(axis=2))
-        while pos < m:
-            col = np.sqrt(((chunk - centers_cap[n_centers - 1]) ** 2).sum(axis=1))
-            if d is None:
-                d = col[:, None]
-            else:
-                d = np.concatenate([d, col[:, None]], axis=1)
-            if n_centers > _LEADER_VEC_MAX:
-                break
-            sub = d[pos:]
-            am = np.argmin(sub, axis=1)
-            dm = sub[np.arange(len(sub)), am]
-            bad = np.flatnonzero(dm >= 0.04)
+        while pos < n_tail:
+            bad = np.flatnonzero(dmin[pos:] >= 0.04)
             if bad.size == 0:
-                flat_idx[cells_ord[i + pos:j]] = am
-                pos = m
+                flat_idx[cells_ord[1 + pos:]] = arg[pos:]
                 break
-            k = int(bad[0])
-            if k:
-                flat_idx[cells_ord[i + pos:i + pos + k]] = am[:k]
-            g = pos + k
+            k = pos + int(bad[0])
+            if k > pos:
+                flat_idx[cells_ord[1 + pos:1 + k]] = arg[pos:k]
             if n_centers == centers_cap.shape[0]:
                 nxt = np.zeros((centers_cap.shape[0] * 2, 3), dtype=np.float64)
                 nxt[:n_centers] = centers_cap
                 centers_cap = nxt
-            centers_cap[n_centers] = chunk[g]
-            flat_idx[cells_ord[i + g]] = n_centers
+            centers_cap[n_centers] = tail[k]
+            flat_idx[cells_ord[1 + k]] = n_centers
+            rest = tail[k + 1:]
+            if rest.shape[0]:
+                # v2.5 speed pass: distance >= |dL| in OKLab, so a point whose
+                # L differs by >= 0.04 cannot be within 0.04 of the new centre
+                # and cannot lower a dmin that is already < 0.04.  Points with
+                # dmin >= 0.04 keep opening a centre either way (a skipped
+                # distance is still >= 0.04).  Only the |dL| < 0.04 candidates
+                # get the exact 3-D distance — same decisions, same argmin.
+                dl = np.abs(rest[:, 0] - centers_cap[n_centers, 0])
+                ci = np.flatnonzero(dl < 0.04)
+                if ci.size:
+                    dj = np.sqrt(((rest[ci] - centers_cap[n_centers]) ** 2).sum(axis=1))
+                    base = k + 1
+                    better = dj < dmin[base + ci]
+                    if better.any():
+                        upd = ci[better]
+                        dmin[base + upd] = dj[better]
+                        arg[base + upd] = n_centers
             n_centers += 1
-            pos = g + 1
-        if pos < m:
-            # centre cap reached inside this chunk: finish from row pos
-            i = i + pos
-            break
-        i = j
-    if i < n_pts_total:
-        for oi in range(i, n_pts_total):
-            r = int(rr_o[order[oi]]); c = int(cc_o[order[oi]])
-            lab_c = ok[r, c]
-            best = -1
-            if n_centers:
-                d = np.sqrt(((centers_cap[:n_centers] - lab_c) ** 2).sum(axis=1))
-                jj = int(np.argmin(d))
-                if d[jj] < 0.04:
-                    best = jj
-            if best < 0:
-                if n_centers == centers_cap.shape[0]:
-                    nxt = np.zeros((centers_cap.shape[0] * 2, 3), dtype=np.float64)
-                    nxt[:n_centers] = centers_cap
-                    centers_cap = nxt
-                centers_cap[n_centers] = lab_c
-                best = n_centers
-                n_centers += 1
-            cell_index[r, c] = best
+            pos = k + 1
     return cell_index, centers_cap[:n_centers].copy()
 
 
@@ -454,22 +434,38 @@ def _minority_pass_batch(
         far = np.argmax(d2, axis=1)
         c = np.stack([mu, ll[np.arange(B), far]], axis=1)
         labl = np.zeros((B, n), dtype=np.int64)
-        active = valid.copy()
+        # v2.5 speed pass: only the cells that have not converged are evaluated
+        # in each iteration (the old loop re-evaluated the full batch for all 12
+        # iterations — 53k cells x 16 px on a 336x189 grid).  A converged cell
+        # keeps its labels and centroids, so the result is bit-identical.
+        act = np.flatnonzero(valid)
         for it in range(12):
-            dd = ((ll[:, :, None, :] - c[:, None, :, :]) ** 2).sum(axis=-1)
+            if act.size == 0:
+                break
+            la = ll[act]
+            wa = wwv[act]
+            ca = c[act]
+            dd = ((la[:, :, None, :] - ca[:, None, :, :]) ** 2).sum(axis=-1)
             new_lab = np.argmin(dd, axis=-1)
-            conv = np.all(new_lab == labl, axis=1) & (it > 0)
-            upd = active & ~conv
-            lab_new = np.where(upd[:, None], new_lab, labl)
-            for kk in range(2):
-                m = (lab_new == kk)
-                wsum = (wwv * m).sum(axis=1)
-                good = upd & m.any(axis=1) & (wsum > 0)
-                num = (ll * (wwv * m)[:, :, None]).sum(axis=1)
-                c[:, kk] = np.where(good[:, None],
-                                    num / np.where(good, wsum, 1.0)[:, None], c[:, kk])
-            labl = lab_new
-            active = active & ~conv
+            old_lab = labl[act]
+            conv = np.all(new_lab == old_lab, axis=1) & (it > 0)
+            upd = ~conv
+            if upd.any():
+                ui = np.flatnonzero(upd)
+                la_u = la[ui]
+                wa_u = wa[ui]
+                lab_u = new_lab[ui]
+                ca_u = ca[ui].copy()
+                for kk in range(2):
+                    m = (lab_u == kk)
+                    wsum = (wa_u * m).sum(axis=1)
+                    good = m.any(axis=1) & (wsum > 0)
+                    num = (la_u * (wa_u * m)[:, :, None]).sum(axis=1)
+                    ca_u[:, kk] = np.where(good[:, None],
+                                           num / np.where(good, wsum, 1.0)[:, None], ca_u[:, kk])
+                c[act[ui]] = ca_u
+                labl[act[ui]] = lab_u
+            act = act[upd]
         w0 = (wwv * (labl == 0)).sum(axis=1)
         w1 = (wwv * (labl == 1)).sum(axis=1)
         dom = np.where((w0 >= w1)[:, None], c[:, 0], c[:, 1])
@@ -478,23 +474,37 @@ def _minority_pass_batch(
         ratio = np.where(w0 >= w1, w1 / denom, w0 / denom)
         de = np.sqrt(((mino - dom) ** 2).sum(axis=1))
         okc = valid & (ratio >= ratio_lo) & (ratio <= ratio_hi) & (de >= delta_e)
-        for i in np.flatnonzero(okc):
-            r = int(r_sel[i]); c_ = int(c_sel[i]); mi = mino[i]
-            hit = False
+        # v2.5 speed pass: the neighbour test is evaluated for every candidate
+        # at once (8 offset passes) instead of one Python loop + up to 8 tiny
+        # numpy sums per cell (316k sum calls, 1.7 s on a 336x189 grid).  The
+        # test reads the pre-adoption snapshot ``means`` only, so the result
+        # does not depend on the order cells are adopted.
+        sel_ok = np.flatnonzero(okc)
+        if sel_ok.size:
+            rs = r_sel[sel_ok]
+            cs = c_sel[sel_ok]
+            mis = mino[sel_ok]
+            hit = np.zeros(sel_ok.size, dtype=bool)
             for dr in (-1, 0, 1):
                 for dc in (-1, 0, 1):
                     if dr == 0 and dc == 0:
                         continue
-                    r2, c2 = r + dr, c_ + dc
-                    if 0 <= r2 < rows and 0 <= c2 < cols and opaque[r2, c2]:
-                        if float(np.sqrt(((means[r2, c2] - mi) ** 2).sum())) < _MINORITY_NEIGHBOUR_RADIUS:
-                            hit = True
-                            break
-                if hit:
-                    break
-            if hit:
-                ok[r, c_] = mi
-                adopted += 1
+                    r2 = rs + dr
+                    c2 = cs + dc
+                    inb = (r2 >= 0) & (r2 < rows) & (c2 >= 0) & (c2 < cols)
+                    if not inb.any():
+                        continue
+                    r2c = np.clip(r2, 0, rows - 1)
+                    c2c = np.clip(c2, 0, cols - 1)
+                    test = inb & opaque[r2c, c2c] & ~hit
+                    if not test.any():
+                        continue
+                    ti = np.flatnonzero(test)
+                    d = np.sqrt(((means[r2c[ti], c2c[ti]] - mis[ti]) ** 2).sum(axis=1))
+                    hit[ti[d < _MINORITY_NEIGHBOUR_RADIUS]] = True
+            for i in sel_ok[hit]:
+                ok[int(r_sel[i]), int(c_sel[i])] = mino[i]
+            adopted += int(hit.sum())
     return adopted
 
 

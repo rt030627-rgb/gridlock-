@@ -71,6 +71,17 @@ def kmeans_pp(
     centers = np.array(centers)
 
     labels = np.zeros(n, dtype=int)
+    # v2.5 speed pass: the distance matrix is built in 4096-row chunks (a full
+    # 210k x 16 float64 matrix is 27 MB and every pass over it misses cache;
+    # the chunk stays in cache) and in place (dc = P @ C.T; dc *= -2;
+    # dc += p2; dc += c2 — the same arithmetic in the same order, bit-identical
+    # to p2[:, None] - 2.0 * (P @ C.T) + c2[None, :]).  p2 is constant across
+    # iterations and is computed once.  The cluster update groups by a stable
+    # argsort (same index order inside each cluster as the boolean mask, so the
+    # weighted sums are bit-identical).
+    p2 = np.einsum("ij,ij->i", points, points)
+    _CH = 4096
+    rows_all = np.arange(_CH)
     for _ in range(max_iter):
         if budget_check is not None:
             budget_check()   # v2.5 item 3: dense-grid time cap (raises BudgetExceeded)
@@ -78,31 +89,42 @@ def kmeans_pp(
         # iteration at 30,916 points x 16 centres).  Near-ties (gap < 1e-9 in
         # the dot form) are re-evaluated with the exact broadcast expression so
         # argmin picks the same centre as before.
-        p2 = np.einsum("ij,ij->i", points, points)
         c2 = np.einsum("ij,ij->i", centers, centers)
-        d = p2[:, None] - 2.0 * (points @ centers.T) + c2[None, :]
-        new_labels = np.argmin(d, axis=1)
-        if d.shape[1] > 1:
-            # v0.5.6: near-tie test without np.partition (12.3 ms -> 8.9 ms per
-            # call): distance to the chosen centre, then count how many centres
-            # are within 1e-9 of it.
-            rows = np.arange(d.shape[0])
-            mn = d[rows, new_labels]
-            amb = (d <= (mn + 1e-9)[:, None]).sum(axis=1) > 1
-            if amb.any():
-                for i in np.nonzero(amb)[0]:
-                    ex = np.sum((points[i][None, :] - centers) ** 2, axis=1)
-                    new_labels[i] = int(np.argmin(ex))
+        new_labels = np.empty(n, dtype=np.int64)
+        amb_idx: list[np.ndarray] = []
+        for s in range(0, n, _CH):
+            e = min(n, s + _CH)
+            dc = points[s:e] @ centers.T
+            dc *= -2.0
+            dc += p2[s:e, None]
+            dc += c2[None, :]
+            labc = np.argmin(dc, axis=1)
+            new_labels[s:e] = labc
+            if dc.shape[1] > 1:
+                # v0.5.6: near-tie test without np.partition (12.3 ms -> 8.9 ms
+                # per call): distance to the chosen centre, then count how many
+                # centres are within 1e-9 of it.
+                mc = dc[rows_all[:e - s], labc]
+                amb = (dc <= (mc + 1e-9)[:, None]).sum(axis=1) > 1
+                if amb.any():
+                    amb_idx.append(np.flatnonzero(amb) + s)
+        if amb_idx:
+            for i in np.concatenate(amb_idx):
+                ex = np.sum((points[i][None, :] - centers) ** 2, axis=1)
+                new_labels[i] = int(np.argmin(ex))
         moved = 0.0
+        order = np.argsort(new_labels, kind="stable")
+        bounds = np.searchsorted(new_labels[order], np.arange(k + 1))
         for j in range(k):
-            m = new_labels == j
-            if not m.any():
+            a, b = int(bounds[j]), int(bounds[j + 1])
+            if a == b:
                 # re-initialise empty cluster at the farthest point
                 far = int(np.argmax(np.sum((points[:, None, :] - centers[None, :, :]) ** 2, axis=2).min(axis=1)))
                 centers[j] = points[far].copy()
                 continue
-            w = weights[m]
-            new_c = (points[m] * w[:, None]).sum(axis=0) / max(1e-12, w.sum())
+            idx = order[a:b]
+            w = weights[idx]
+            new_c = (points[idx] * w[:, None]).sum(axis=0) / max(1e-12, w.sum())
             moved = max(moved, float(np.linalg.norm(new_c - centers[j])))
             centers[j] = new_c
         labels = new_labels
