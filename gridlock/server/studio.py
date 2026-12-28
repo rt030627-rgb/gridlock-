@@ -657,18 +657,10 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
             "cols": int(pair["cols"]), "rows": int(pair["rows"]),
             "score": float(pair.get("score", 0.0)),
         }
-        if entry.get("skipped") or int(pair["cols"]) * int(pair["rows"]) >= DENSE_CELL_THRESHOLD:
-            # v2.5 owner re-check 9: a dense grid (>= 65,536 cells) runs under
-            # the 20 s budget; do not burn 20 s on it in the auto flow — list it
-            # as skipped with its reason and let the escalated candidate below
-            # the threshold be the one that actually renders.
-            # v2.5 re-check 10: skipped by cell count BEFORE running — 0 ms.
-            cand_skip = {**base, "thumb_b64": None, "failed": True,
-                         "reason": "dense_grid_budget", "skipped": True, "ms": 0.0}
-            if entry.get("escalated"):
-                cand_skip["escalated"] = True
-            candidates.append(cand_skip)
-            continue
+        # v2.5 speed pass (owner direction): a dense candidate (>= 65,536 cells)
+        # is attempted like any other — the 20 s dense-grid budget is the
+        # safety net, not a pre-filter.  A grid that does hit the budget is
+        # recorded as failed (reason dense_grid_budget) and the loop moves on.
         try:
             res = run_stage_a(rgba, palette_size=ps, a0_result=a0,
                               grid_override=_grid_override(pair),
