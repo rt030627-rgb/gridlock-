@@ -301,3 +301,19 @@ button.danger { color: #ffb3ab; border-color: #7a3d38; }
 .parts-spinner[hidden] { display: none; }
 .parts-status { color: #f0b45a; margin: 4px 0 0; }
 #parts-section.busy #parts-list { opacity: 0.5; pointer-events: none; }
+
+/* v2.5 weekend check 8: large 3D preview modal (double-click the panel image) */
+.view3d-modal {
+  position: fixed; inset: 0; z-index: 60; display: flex;
+  align-items: center; justify-content: center;
+  background: rgba(11, 13, 16, .78); backdrop-filter: blur(2px);
+}
+.view3d-modal[hidden] { display: none !important; }
+.view3d-modal-card {
+  width: min(560px, 94vw); max-height: 94vh; overflow: auto;
+  background: #161a21; border: 1px solid var(--line); border-radius: 12px;
+  padding: 14px 16px 16px; box-shadow: 0 12px 40px #000a;
+}
+.view3d-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+.view3d-modal-img { display: block; width: 100%; max-width: 512px; height: auto; margin: 8px auto; image-rendering: pixelated; }
+.view3d-modal-img:not([src]) { display: none; }

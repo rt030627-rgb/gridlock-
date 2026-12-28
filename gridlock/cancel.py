@@ -23,13 +23,15 @@ class BudgetExceeded(Exception):
     def __init__(self, reason: str = "snap_a1_budget_exceeded", *,
                  phase: str | None = None, budget_s: float | None = None,
                  elapsed_s: float | None = None,
-                 grid: dict | None = None) -> None:
+                 grid: dict | None = None,
+                 hint: str | None = None) -> None:
         super().__init__(reason)
         self.reason = str(reason)
         self.phase = phase
         self.budget_s = budget_s
         self.elapsed_s = elapsed_s
         self.grid = grid
+        self.hint = hint
 
     def details(self) -> dict:
         out: dict = {"reason": self.reason}
@@ -41,6 +43,8 @@ class BudgetExceeded(Exception):
             out["elapsed_s"] = round(float(self.elapsed_s), 3)
         if self.grid is not None:
             out["grid"] = dict(self.grid)
+        if self.hint:
+            out["hint"] = self.hint
         return out
 
 

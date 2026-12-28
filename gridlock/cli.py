@@ -241,8 +241,10 @@ def cmd_snap(args) -> int:
     except InputError as e:
         return _fail(args, e.code, e, EXIT_INPUT, input=str(args.input))
     except BudgetExceeded as e:
-        return _fail(args, "E_SNAP_BUDGET", e, EXIT_CONVERT, input=str(args.input),
-                     budget=e.details())
+        det = e.details()
+        msg = f"{e} — {det['hint']}" if det.get("hint") else str(e)
+        return _fail(args, "E_SNAP_BUDGET", msg, EXIT_CONVERT, input=str(args.input),
+                     budget=det)
 
     ambiguous = bool(res.grid.ambiguous or res.report.warnings.count("bg_needs_hitl") > 0)
     # still produce output but signal low confidence
@@ -314,8 +316,10 @@ def cmd_pixelize(args) -> int:
     except InputError as e:
         return _fail(args, e.code, e, EXIT_INPUT, input=str(args.input))
     except BudgetExceeded as e:
-        return _fail(args, "E_SNAP_BUDGET", e, EXIT_CONVERT, input=str(args.input),
-                     budget=e.details())
+        det = e.details()
+        msg = f"{e} — {det['hint']}" if det.get("hint") else str(e)
+        return _fail(args, "E_SNAP_BUDGET", msg, EXIT_CONVERT, input=str(args.input),
+                     budget=det)
     out_png = args.output or (str(Path(args.input).with_suffix("")) + ".pixelize.png")
     data = encode_indexed_png(
         res.idx.shape[1], res.idx.shape[0],
@@ -555,8 +559,10 @@ def cmd_sheet(args) -> int:
             # (e.g. pitch larger than the image) is an input error, not E_INTERNAL.
             return _fail(args, e.code, e, EXIT_INPUT, input=str(src))
         except BudgetExceeded as e:
-            return _fail(args, "E_SNAP_BUDGET", e, EXIT_CONVERT, input=str(src),
-                         budget=e.details())
+            det = e.details()
+            msg = f"{e} — {det['hint']}" if det.get("hint") else str(e)
+            return _fail(args, "E_SNAP_BUDGET", msg, EXIT_CONVERT, input=str(src),
+                         budget=det)
         if pitch_lock_sheet and sheet_pitch is None:
             sheet_pitch = (float(res.grid.pitch_x), float(res.grid.pitch_y))
         if lock_grid and grid0 is None:
@@ -618,7 +624,14 @@ def cmd_sheet(args) -> int:
     summary = {"output": str(out), "frames": len(frames), "scale": scale,
                "atlas_palette_mode": mode, "lock_grid": lock_grid}
     if pitch_lock_sheet or sheet_pitch is not None:
-        summary["pitch_lock"] = bool(pitch_lock_sheet)
+        # v2.5 weekend check 8: "pitch_locked" (the sheet.json meta name) is the
+        # canonical field and is true for both --pitch and --pitch-lock.  The old
+        # "pitch_lock" name stays as an alias with the same value so readers do
+        # not break; it used to be false for an explicit --pitch while meta said
+        # pitch_locked: true.
+        _locked = bool(pitch_lock_sheet or sheet_pitch is not None)
+        summary["pitch_locked"] = _locked
+        summary["pitch_lock"] = _locked
         summary["pitch"] = [round(float(sheet_pitch[0]), 6), round(float(sheet_pitch[1]), 6)] if sheet_pitch else None
         summary["pitch_source"] = "explicit" if getattr(args, "pitch", None) else "first_frame"
     if engine_name:
@@ -762,8 +775,10 @@ def cmd_view3d(args) -> int:
     except InputError as e:
         return _fail(args, e.code, e, EXIT_INPUT, input=str(args.input))
     except BudgetExceeded as e:
-        return _fail(args, "E_SNAP_BUDGET", e, EXIT_CONVERT, input=str(args.input),
-                     budget=e.details())
+        det = e.details()
+        msg = f"{e} — {det['hint']}" if det.get("hint") else str(e)
+        return _fail(args, "E_SNAP_BUDGET", msg, EXIT_CONVERT, input=str(args.input),
+                     budget=det)
     pal_hex = list(res.palette.hexes)
     ext = "zip" if fmt == "obj" else fmt
     out = Path(args.output) if args.output else Path(

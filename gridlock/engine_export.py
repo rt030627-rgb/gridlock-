@@ -59,10 +59,11 @@ def godot_sprite_frames_tres(
         ]
     out.append("[resource]")
     out.append("animations = [{")
-    out.append('"frames": [{')
+    out.append('"frames": [')
     for i, sid in enumerate(ids):
         sep = "," if i < n - 1 else ""
         out += [
+            "{",
             f'"duration": 1.0,',
             f'"texture": SubResource("{sid}")',
             "}" + sep,

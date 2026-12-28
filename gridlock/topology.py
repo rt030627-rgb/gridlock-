@@ -407,6 +407,7 @@ def clean_topology(
     max_rounds: int = 3,
     fixes_log: list | None = None,
     orphan_max_delta_e: float = 0.15,
+    budget_check=None,
 ) -> np.ndarray:
     """Apply isolated-alpha / orphan / double-pixel rules with post-recolour invariants.
 
@@ -427,7 +428,15 @@ def clean_topology(
     n4 = ((-1, 0), (1, 0), (0, -1), (0, 1))
     luma = np.concatenate([[0.0], np.asarray(palette_lab, dtype=np.float64)[:, 0]])
 
+    def _budget() -> None:
+        # v2.5 weekend check 8: the dense-grid Stage A budget used to be checked
+        # only at stage boundaries, so a long A4 (clean_topology) on a dense grid
+        # ran to completion (36.8 s on a 260x260 pixelize) and succeeded silently.
+        if budget_check is not None:
+            budget_check()
+
     for _round in range(max_rounds):
+        _budget()
         changed = False
 
         # 1. Isolated Alpha: >=3 of 4 neighbours background and <=1 opaque 8-neighbour.
@@ -451,7 +460,11 @@ def clean_topology(
             heap1 = [(int(y), int(x)) for y, x in zip(ys1, xs1)]
             heapq.heapify(heap1)
             queued1 = set(heap1)
+            pops1 = 0
             while heap1:
+                pops1 += 1
+                if pops1 % 1024 == 0:
+                    _budget()
                 y, x = heapq.heappop(heap1)
                 if idx[y, x] == 0 or prot[y, x]:
                     continue
@@ -562,7 +575,11 @@ def clean_topology(
             heap = [(int(y) + 1, int(x) + 1) for y, x in zip(ys3, xs3)]
             heapq.heapify(heap)
             queued = set(heap)
+            pops3 = 0
             while heap:
+                pops3 += 1
+                if pops3 % 256 == 0:
+                    _budget()
                 y, x = heapq.heappop(heap)
                 if not _dp_cond(y, x):
                     continue

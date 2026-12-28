@@ -171,7 +171,9 @@ def test_sheet_pitch_explicit_locks_every_frame(tmp_path, capsys):
     out = tmp_path / "s.zip"
     rc, j = _run_json(["sheet", str(src), "-o", str(out), "--pitch", "4",
                        "--json"], capsys)
-    assert rc == 0 and j["pitch_lock"] is False
+    # v2.5 weekend check 8: pitch_lock / pitch_locked both mean "one pitch for
+    # the whole set" and agree with sheet.json meta for an explicit --pitch.
+    assert rc == 0 and j["pitch_lock"] is True and j["pitch_locked"] is True
     assert j["pitch"] == [4.0, 4.0] and j["pitch_source"] == "explicit"
     assert all(fd["pitch"] == {"x": 4.0, "y": 4.0} for fd in j["frames_detail"])
     meta, _ = _sheet_pitches(out)
@@ -680,7 +682,10 @@ def test_view3d_camera_scales_with_sprite_and_never_crashes():
         idx = np.ones((n, n), dtype=np.uint8)
         im = render_view(idx, ["#ffffff"], shape="cube", yaw=0, pitch=0, size=64)
         f = float((im[..., 3] > 0).mean())
-        assert 0.15 < f < 0.4, (n, f)
+        # v2.5 weekend check 8: the camera now fits the projected bounding box
+        # to FILL_FRACTION (0.90) of the canvas, so a front-facing cube fills
+        # ~0.82 of the frame instead of ~0.3 (it looked tiny in the panel).
+        assert 0.7 < f < 0.95, (n, f)
         if frac is None:
             frac = f
         assert abs(f - frac) < 0.02, (n, f, frac)

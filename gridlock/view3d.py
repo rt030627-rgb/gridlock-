@@ -47,6 +47,9 @@ GIF_FRAMES_DEFAULT = 24
 GIF_FPS_DEFAULT = 12
 PREVIEW_SIZE_DEFAULT = 256
 CAMERA_DISTANCE = 5.0
+# v2.5 weekend check 8: projected bounding-box fit — the solid fills this share
+# of the preview canvas (5 % margin on each side of the tighter axis).
+FILL_FRACTION = 0.90
 # v2.5 weekend check: one size range for CLI, Studio preview and export
 MIN_SIZE = 8
 MAX_SIZE = 1024
@@ -147,6 +150,7 @@ def render_view(
     pitch: float = 20.0,
     size: int = PREVIEW_SIZE_DEFAULT,
     bg: tuple[int, int, int, int] = (0, 0, 0, 0),
+    fixed_scale: float | None = None,
 ) -> np.ndarray:
     """Render one view: RGBA uint8 array ``(size, size, 4)``, Nearest sampling."""
     idx = np.asarray(idx)
@@ -174,6 +178,21 @@ def render_view(
     zc = cam - P[:, 2]                             # distance from camera (>0)
     sx = size * 0.5 + f * P[:, 0] / zc
     sy = size * 0.5 - f * P[:, 1] / zc             # image y goes down
+    # v2.5 weekend check 8: the fixed camera distance left the solid in a small
+    # part of the frame (a 256 px cube covered only ~1/3 of it and looked tiny).
+    # Fit the projected bounding box to FILL_FRACTION of the canvas instead, so
+    # the shape fills the preview area; the scale is shared across a GIF's frames
+    # so a rotation does not pulse in size.
+    bx0, bx1 = float(sx.min()), float(sx.max())
+    by0, by1 = float(sy.min()), float(sy.max())
+    bw = max(bx1 - bx0, 1e-9)
+    bh = max(by1 - by0, 1e-9)
+    k_fit = min(size * FILL_FRACTION / bw, size * FILL_FRACTION / bh)
+    if fixed_scale is not None:
+        k_fit = float(fixed_scale)
+    cx, cy = (bx0 + bx1) * 0.5, (by0 + by1) * 0.5
+    sx = (sx - cx) * k_fit + size * 0.5
+    sy = (sy - cy) * k_fit + size * 0.5
 
     out = np.zeros((size, size, 4), dtype=np.uint8)
     out[:, :] = bg
@@ -274,10 +293,29 @@ def render_gif(
     centis = 65535 if not math.isfinite(delay_cs) or delay_cs >= 65535.0 \
         else max(1, int(round(delay_cs)))
     duration = centis * 10
+    # v2.5 weekend check 8: one shared fit scale for all frames so the solid
+    # does not pulse in size as it turns (the bbox is widest at 45 deg).
+    h_i, w_i = int(idx.shape[0]), int(idx.shape[1])
+    geo = build_geometry(shape, w_i, h_i)
+    V = np.asarray(geo["verts"], dtype=np.float64)
+    span = max(w_i, h_i) * 1.15
+    cam = CAMERA_DISTANCE * span
+    f = (size * 0.5) * (cam / span)
+    k_shared = None
+    for i in range(frames):
+        R = _rot_matrix(360.0 * i / frames, pitch)
+        P = V @ R.T
+        zc = cam - P[:, 2]
+        sx = size * 0.5 + f * P[:, 0] / zc
+        sy = size * 0.5 - f * P[:, 1] / zc
+        bw = max(float(sx.max() - sx.min()), 1e-9)
+        bh = max(float(sy.max() - sy.min()), 1e-9)
+        k = min(size * FILL_FRACTION / bw, size * FILL_FRACTION / bh)
+        k_shared = k if k_shared is None else min(k_shared, k)
     imgs = []
     for i in range(frames):
         rgba = render_view(idx, palette_hex, shape=shape, yaw=360.0 * i / frames,
-                           pitch=pitch, size=size)
+                           pitch=pitch, size=size, fixed_scale=k_shared)
         imgs.append(Image.fromarray(rgba, mode="RGBA"))
 
     def _encode(dur_ms: int) -> bytes:

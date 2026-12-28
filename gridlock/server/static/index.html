@@ -265,8 +265,9 @@
         </div>
         <label class="slider-row">Yaw <input id="view3d-yaw" type="range" min="0" max="360" step="5" value="30"><span id="view3d-yaw-val">30</span></label>
         <label class="slider-row">Pitch <input id="view3d-pitch" type="range" min="-80" max="80" step="5" value="20"><span id="view3d-pitch-val">20</span></label>
-        <img id="view3d-img" class="view3d-canvas" alt="3D preview">
+        <img id="view3d-img" class="view3d-canvas" alt="3D preview" title="더블클릭하면 크게 봅니다" data-i18n-title="view3d.bigTitle">
         <div class="row">
+          <button id="view3d-big" class="mini" data-i18n="view3d.openBig">크게 보기</button>
           <button id="view3d-png" class="export" data-i18n="view3d.exportPng">PNG 미리보기</button>
           <button id="view3d-gif" class="export" data-i18n="view3d.exportGif">회전 GIF</button>
           <button id="view3d-obj" class="export" data-i18n="view3d.exportObj">OBJ ZIP</button>
@@ -317,6 +318,39 @@
       </dl>
     </section>
   </aside>
+</div>
+<div id="view3d-modal" class="view3d-modal" hidden role="dialog" aria-modal="true" aria-labelledby="view3d-modal-title">
+  <div class="view3d-modal-card">
+    <div class="view3d-modal-head">
+      <span id="view3d-modal-title" data-i18n="view3d.bigTitle">3D 미리보기 (크게)</span>
+      <button id="view3d-modal-close" class="mini" data-i18n="view3d.close">닫기</button>
+    </div>
+    <div class="row">
+      <label class="tb-field"><span data-i18n="view3d.shape">도형</span>
+        <select id="view3d-m-shape">
+          <option value="cube" selected data-i18n="view3d.shapeCube">Cube</option>
+          <option value="box" data-i18n="view3d.shapeBox">Box</option>
+          <option value="plane" data-i18n="view3d.shapePlane">Plane</option>
+          <option value="octa" data-i18n="view3d.shapeOcta">Octa (low-poly)</option>
+        </select>
+      </label>
+      <label class="tb-field"><span data-i18n="view3d.size">크기</span>
+        <select id="view3d-m-size">
+          <option value="128">128</option>
+          <option value="256">256</option>
+          <option value="512" selected>512</option>
+        </select>
+      </label>
+    </div>
+    <label class="slider-row">Yaw <input id="view3d-m-yaw" type="range" min="0" max="360" step="5" value="30"><span id="view3d-m-yaw-val">30</span></label>
+    <label class="slider-row">Pitch <input id="view3d-m-pitch" type="range" min="-80" max="80" step="5" value="20"><span id="view3d-m-pitch-val">20</span></label>
+    <img id="view3d-m-img" class="view3d-modal-img" alt="3D preview">
+    <div class="row">
+      <button id="view3d-m-png" class="export" data-i18n="view3d.exportPng">PNG 미리보기</button>
+      <button id="view3d-m-gif" class="export" data-i18n="view3d.exportGif">회전 GIF</button>
+      <button id="view3d-m-obj" class="export" data-i18n="view3d.exportObj">OBJ ZIP</button>
+    </div>
+  </div>
 </div>
 <div id="toast" class="toast hidden"></div>
 <input id="color-input" type="color" hidden>

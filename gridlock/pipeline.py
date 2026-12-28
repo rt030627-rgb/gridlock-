@@ -116,6 +116,23 @@ def run_stage_a(
     t0 = time.perf_counter()
     _dense_deadline = None
 
+    def _dense_hint() -> str:
+        # v2.5 weekend check 8: tell the user how to get under the cap instead of
+        # only saying it timed out.  The cap applies to cols*rows >= 65,536, so a
+        # larger pitch (smaller grid) or a smaller Pixelize size clears it.
+        import math
+
+        from .cancel import DENSE_CELL_THRESHOLD
+
+        h_im, w_im = rgba.shape[:2]
+        need = math.sqrt((w_im * h_im) / float(DENSE_CELL_THRESHOLD))
+        min_pitch = int(math.floor(need)) + 1
+        pz_side = int(math.isqrt(DENSE_CELL_THRESHOLD - 1))
+        return (f"격자 {int(grid.cols)}x{int(grid.rows)}칸이 빽빽해 분석 시간 상한"
+                f"({dense_budget_s:g}초)을 넘었어요. pitch를 키워 칸 수를 65,536 미만으로"
+                f"(이 이미지는 pitch {min_pitch} 이상) 줄이거나, Pixelize 크기를"
+                f" {pz_side} 이하로 낮춰 보세요.")
+
     def _dense(check_phase: str) -> None:
         # v2.5 item 3: dense-grid time cap.  Dense noise/periodic textures have no
         # natural stopping point; when the grid is dense enough
@@ -128,6 +145,7 @@ def run_stage_a(
                 "dense_grid_budget_exceeded", phase=check_phase,
                 budget_s=dense_budget_s, elapsed_s=time.perf_counter() - t0,
                 grid={"cols": int(grid.cols), "rows": int(grid.rows)},
+                hint=_dense_hint(),
             )
 
     def _tick(step: str) -> None:
@@ -172,7 +190,8 @@ def run_stage_a(
             w_alpha=p["w_alpha"], w_e=p["w_e"], w_w=p["w_w"],
             lambda_cell=p["lambda_cell"],
         )
-        warnings.extend(grid.warnings)
+        # v2.5 weekend check 8: grid.warnings is appended once at report time
+        # (warnings + grid.warnings); extending it here duplicated "manual_grid".
     elif grid_override:
         # A-17 studio: render an explicit candidate grid (A1 skipped)
         from .grid_recover import GridResult
@@ -286,7 +305,9 @@ def run_stage_a(
     if prot is not None and (prot.shape != idx.shape or not prot.any()):
         prot = None
     idx = clean_topology(idx, pal.oklab, protected=prot, max_rounds=3, fixes_log=fixes,
-                         orphan_max_delta_e=orphan_max_delta_e)
+                         orphan_max_delta_e=orphan_max_delta_e,
+                         budget_check=((lambda: _dense("a4")) if _dense_deadline is not None else None))
+    _dense("a4")
     timings["a4_ms"] = (time.perf_counter() - t4) * 1000
 
     # A5
@@ -298,6 +319,7 @@ def run_stage_a(
         )
         idx = apply_outline_to_grid(idx, mapping, outline_mode)
     timings["a5_ms"] = (time.perf_counter() - t5) * 1000
+    _dense("a5")
 
     # v0.6.5: diagnostic only — mixed-pixel-size (mixel) warning; never alters idx
     try:

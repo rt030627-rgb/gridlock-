@@ -1933,9 +1933,44 @@
   let view3dSeq = 0;
   let view3dUrl = null;
 
+  // v2.5 weekend check 8: the panel preview is small, so a modal shows the
+  // same 3D preview large.  The panel controls stay the single source of truth;
+  // the modal's controls write back to them and refresh the image.
+  function view3dModalOpen() {
+    const m = $("view3d-modal");
+    return !!(m && !m.hidden);
+  }
+
+  function syncView3dModal() {
+    const pairs = [["view3d-shape", "view3d-m-shape"], ["view3d-size", "view3d-m-size"],
+                   ["view3d-yaw", "view3d-m-yaw"], ["view3d-pitch", "view3d-m-pitch"]];
+    pairs.forEach(function (pr) {
+      const a = $(pr[0]), b = $(pr[1]);
+      if (a && b) b.value = a.value;
+    });
+    if ($("view3d-m-yaw-val") && $("view3d-yaw")) $("view3d-m-yaw-val").textContent = $("view3d-yaw").value;
+    if ($("view3d-m-pitch-val") && $("view3d-pitch")) $("view3d-m-pitch-val").textContent = $("view3d-pitch").value;
+  }
+
+  function openView3dModal() {
+    const m = $("view3d-modal");
+    if (!m) return;
+    // default the big preview to the crispest size the panel offers
+    if ($("view3d-size") && $("view3d-size").value !== "512") $("view3d-size").value = "512";
+    syncView3dModal();
+    m.hidden = false;
+    refreshView3d();
+  }
+
+  function closeView3dModal() {
+    const m = $("view3d-modal");
+    if (m) m.hidden = true;
+  }
+
   async function refreshView3d() {
     const img = $("view3d-img");
-    if (!img || !state.pid || !state.result) return;
+    const mimg = $("view3d-m-img");
+    if ((!img && !mimg) || !state.pid || !state.result) return;
     const p = view3dParams();
     const fid = (state.activeFid && state.activeFid !== "0") ? state.activeFid : "0";
     const seq = ++view3dSeq;
@@ -1948,7 +1983,8 @@
       if (seq !== view3dSeq) return;
       if (view3dUrl) URL.revokeObjectURL(view3dUrl);
       view3dUrl = URL.createObjectURL(blob);
-      img.src = view3dUrl;
+      if (img) img.src = view3dUrl;
+      if (mimg) mimg.src = view3dUrl;
     } catch (e) { /* preview only: keep the last image */ }
   }
 
@@ -1992,15 +2028,43 @@
       el.addEventListener("input", function () {
         if (id === "view3d-yaw" && $("view3d-yaw-val")) $("view3d-yaw-val").textContent = el.value;
         if (id === "view3d-pitch" && $("view3d-pitch-val")) $("view3d-pitch-val").textContent = el.value;
+        if (view3dModalOpen()) syncView3dModal();
         refreshView3d();
       });
       el.addEventListener("change", refreshView3d);
     });
-    ["view3d-png", "view3d-gif", "view3d-obj"].forEach(function (id) {
+    ["view3d-png", "view3d-gif", "view3d-obj", "view3d-m-png", "view3d-m-gif", "view3d-m-obj"].forEach(function (id) {
       const btn = $(id);
       if (!btn) return;
       btn.addEventListener("click", function () {
-        view3dExport(id === "view3d-png" ? "png" : (id === "view3d-gif" ? "gif" : "obj"));
+        view3dExport(id.indexOf("-png") > 0 ? "png" : (id.indexOf("-gif") > 0 ? "gif" : "obj"));
+      });
+    });
+    // large preview: button, double-click on the panel image, Esc / backdrop
+    const big = $("view3d-big");
+    if (big) big.addEventListener("click", openView3dModal);
+    const pimg = $("view3d-img");
+    if (pimg) pimg.addEventListener("dblclick", openView3dModal);
+    const mclose = $("view3d-modal-close");
+    if (mclose) mclose.addEventListener("click", closeView3dModal);
+    const modal = $("view3d-modal");
+    if (modal) modal.addEventListener("click", function (e) {
+      if (e.target === modal) closeView3dModal();
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && view3dModalOpen()) closeView3dModal();
+    });
+    [["view3d-m-shape", "view3d-shape"], ["view3d-m-size", "view3d-size"],
+     ["view3d-m-yaw", "view3d-yaw"], ["view3d-m-pitch", "view3d-pitch"]].forEach(function (pr) {
+      const el = $(pr[0]), src = $(pr[1]);
+      if (!el || !src) return;
+      el.addEventListener("input", function () {
+        src.value = el.value;
+        if (pr[0] === "view3d-m-yaw" && $("view3d-m-yaw-val")) $("view3d-m-yaw-val").textContent = el.value;
+        if (pr[0] === "view3d-m-yaw" && $("view3d-yaw-val")) $("view3d-yaw-val").textContent = el.value;
+        if (pr[0] === "view3d-m-pitch" && $("view3d-m-pitch-val")) $("view3d-m-pitch-val").textContent = el.value;
+        if (pr[0] === "view3d-m-pitch" && $("view3d-pitch-val")) $("view3d-pitch-val").textContent = el.value;
+        refreshView3d();
       });
     });
   }
