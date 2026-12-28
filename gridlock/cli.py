@@ -742,7 +742,7 @@ def cmd_view3d(args) -> int:
     """v2.5 (2.0 Step 5): 3D face-mapping preview / export (nearest texture)."""
     from .preprocess import InputError, load_rgba
     from .pipeline import run_stage_a
-    from .view3d import SHAPES, export_obj, render_gif, render_view
+    from .view3d import FACES, FACE_SHAPES, SHAPES, export_obj, render_gif, render_view
 
     from .cancel import BudgetExceeded  # v2.5 weekend check 3: except clause needs it
 
@@ -770,6 +770,42 @@ def cmd_view3d(args) -> int:
             return _fail(args, "E_BAD_FRAMES", "frames must be >= 1", EXIT_INPUT)
         if not math.isfinite(float(args.fps)) or float(args.fps) <= 0:
             return _fail(args, "E_BAD_FPS", "fps must be a finite number > 0", EXIT_INPUT)
+    # v2.5 re-check 9: per-face textures (cube/box only)
+    face_paths = {f: getattr(args, f"face_{f}", None) for f in FACES}
+    face_paths = {f: p for f, p in face_paths.items() if p}
+    face_tex = None
+    faces_summary: dict[str, dict] = {}
+    if face_paths:
+        if args.shape not in FACE_SHAPES:
+            return _fail(args, "E_FACE_NOT_SUPPORTED",
+                         f"per-face textures need --shape cube or box (not {args.shape})",
+                         EXIT_INPUT)
+        face_tex = {}
+        for fname in FACES:
+            p = face_paths.get(fname)
+            if not p:
+                continue
+            if not Path(p).exists():
+                return _fail(args, "E_INPUT_NOT_FOUND", p, EXIT_NOT_FOUND, input=str(p))
+            try:
+                rgba_f = load_rgba(p)
+            except InputError as e:
+                return _fail(args, e.code, e, EXIT_INPUT, input=str(p))
+            except Exception as e:  # not an image / unreadable
+                return _fail(args, "E_INPUT_FORMAT", e, EXIT_INPUT, input=str(p))
+            try:
+                res_f = run_stage_a(rgba_f, palette_size=args.palette_size)
+            except InputError as e:
+                return _fail(args, e.code, e, EXIT_INPUT, input=str(p))
+            except BudgetExceeded as e:
+                det = e.details()
+                msg = f"{e} — {det['hint']}" if det.get("hint") else str(e)
+                return _fail(args, "E_SNAP_BUDGET", msg, EXIT_CONVERT, input=str(p),
+                             budget=det)
+            face_tex[fname] = {"idx": res_f.idx, "palette": list(res_f.palette.hexes)}
+            faces_summary[fname] = {"input": str(p),
+                                    "width": int(res_f.idx.shape[1]),
+                                    "height": int(res_f.idx.shape[0])}
     try:
         res = run_stage_a(rgba, palette_size=args.palette_size)
     except InputError as e:
@@ -785,7 +821,7 @@ def cmd_view3d(args) -> int:
         str(Path(args.input).with_suffix("")) + f"_3d_{args.shape}.{ext}")
     if fmt == "png":
         arr = render_view(res.idx, pal_hex, shape=args.shape, yaw=args.yaw,
-                          pitch=args.pitch, size=size)
+                          pitch=args.pitch, size=size, face_tex=face_tex)
         from PIL import Image
 
         buf = __import__("io").BytesIO()
@@ -794,11 +830,11 @@ def cmd_view3d(args) -> int:
     elif fmt == "gif":
         data = render_gif(res.idx, pal_hex, shape=args.shape, pitch=args.pitch,
                           size=size, frames=int(args.frames),
-                          fps=float(args.fps))
+                          fps=float(args.fps), face_tex=face_tex)
     else:
         from .server.studio import build_export_zip
 
-        members = export_obj(res.idx, pal_hex, shape=args.shape)
+        members = export_obj(res.idx, pal_hex, shape=args.shape, face_tex=face_tex)
         data = build_export_zip(sorted(members.items()))
     err = _write_bytes(str(out), data)
     if err is not None:
@@ -807,6 +843,8 @@ def cmd_view3d(args) -> int:
                "width": int(res.idx.shape[1]), "height": int(res.idx.shape[0]),
                "palette_count": len(pal_hex), "size": size, "yaw": args.yaw,
                "pitch": args.pitch}
+    if faces_summary:
+        summary["faces"] = faces_summary
     if _wants_json(args):
         payload = dict(summary)
         payload.update({"ok": True, "command": "view3d", "exit_code": EXIT_OK,
@@ -998,6 +1036,9 @@ def build_parser() -> argparse.ArgumentParser:
     v3.add_argument("--frames", type=int, default=24)
     v3.add_argument("--fps", type=float, default=12.0)
     v3.add_argument("--palette-size", type=int)
+    for _face in ("front", "back", "left", "right", "top", "bottom"):
+        v3.add_argument(f"--face-{_face}", dest=f"face_{_face}",
+                        help=f"per-face texture image for the {_face} face (cube/box only)")
     v3.set_defaults(func=cmd_view3d)
 
     mc = sub.add_parser("mcp", parents=[common],

@@ -499,6 +499,48 @@ def load_protected(store, pid: str, rows: int, cols: int, fid: str = "0") -> np.
     return arr[np.ix_(ry, rx)]
 
 
+def _candidate_plan(pairs: list[dict[str, Any]], img_w: int, img_h: int) -> list[dict[str, Any]]:
+    """v2.5 re-check 9: order the candidate grids to try.
+
+    A dense pair (>= DENSE_CELL_THRESHOLD cells) is kept as a skipped entry
+    (reason shown in the UI) and gets pitch-escalated variants: x1.5 and the
+    smallest integer scale whose cell count drops below the threshold.
+    """
+    from ..cancel import DENSE_CELL_THRESHOLD
+
+    def _pitch_key(p: dict[str, Any]) -> tuple[float, float]:
+        return (round(float(p["pitch_x"]), 4), round(float(p["pitch_y"]), 4))
+
+    def _scaled_pair(pair: dict[str, Any], scale: float) -> dict[str, Any]:
+        px = float(pair["pitch_x"]) * scale
+        py = float(pair["pitch_y"]) * scale
+        phx, phy = float(pair["phase_x"]), float(pair["phase_y"])
+        return {"score": float(pair.get("score", 0.0)), "pitch_x": px, "pitch_y": py,
+                "phase_x": phx, "phase_y": phy,
+                "cols": max(1, int(math.ceil((img_w - phx) / px))),
+                "rows": max(1, int(math.ceil((img_h - phy) / py)))}
+
+    plan: list[dict[str, Any]] = []
+    seen_pitch: set[tuple[float, float]] = set()
+    for pair in pairs[:3]:
+        cells = int(pair["cols"]) * int(pair["rows"])
+        if cells < DENSE_CELL_THRESHOLD:
+            if _pitch_key(pair) not in seen_pitch:
+                seen_pitch.add(_pitch_key(pair))
+                plan.append({"pair": pair, "escalated": False})
+            continue
+        plan.append({"pair": pair, "skipped": True})
+        k = 2
+        while cells / (k * k) >= DENSE_CELL_THRESHOLD:
+            k += 1
+        for sc in (1.5, float(k)):
+            ep = _scaled_pair(pair, sc)
+            if _pitch_key(ep) in seen_pitch:
+                continue
+            seen_pitch.add(_pitch_key(ep))
+            plan.append({"pair": ep, "escalated": True})
+    return plan
+
 # --- upload ------------------------------------------------------------------
 
 def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
@@ -575,7 +617,7 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
         cand = [{"index": 0, "pitch_x": float(res.grid.pitch_x), "pitch_y": float(res.grid.pitch_y),
                  "phase_x": float(res.grid.phase_x), "phase_y": float(res.grid.phase_y),
                  "cols": cols, "rows": rows, "score": float(res.grid.score_dp),
-                 "thumb_b64": thumb}]
+                 "thumb_b64": thumb, "fallback": True}]
         state = {"image": image, "ambiguous": False, "candidates": cand,
                  "selected": {"index": 0, "grid": _grid_dict(res)},
                  "params": params, "manual": None, "upload_mode": "pixelize",
@@ -624,36 +666,89 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
     ps = palette_size if palette_size in (8, 16, 32) else None
     candidates: list[dict[str, Any]] = []
     chosen_res: StageAResult | None = None
-    for i, pair in enumerate(pairs[:3]):
+    chosen_pair: dict[str, Any] | None = None
+    chosen_index = 0
+
+    # v2.5 owner re-check 9 (problem 1): a candidate grid with at least
+    # DENSE_CELL_THRESHOLD cells runs under the 20 s Stage-A budget and may time
+    # out.  One candidate's timeout must not fail the upload, and the auto
+    # candidates must include pitch-escalated variants (x1.5 and the smallest
+    # integer scale that drops below the threshold) so a dense image (e.g. a
+    # 1344x756 dragon at pitch 2) still opens without typing a pitch by hand.
+    from ..cancel import BudgetExceeded, DENSE_CELL_THRESHOLD
+
+    img_w, img_h = int(rgba.shape[1]), int(rgba.shape[0])
+    plan = _candidate_plan(pairs, img_w, img_h)
+
+    for entry in plan:
         check_cancel(cancel_event)
-        res = run_stage_a(rgba, palette_size=ps, a0_result=a0,
-                          grid_override=_grid_override(pair),
-                          orphan_max_delta_e=orphan_max_delta_e,
-                          progress_cb=lambda st: progress_mod.set_progress(pid, st),
-                          cancel_event=cancel_event)
-        candidates.append({
-            "index": i,
+        pair = entry["pair"]
+        idx = len(candidates)
+        base = {
+            "index": idx,
             "pitch_x": float(pair["pitch_x"]), "pitch_y": float(pair["pitch_y"]),
             "phase_x": float(pair["phase_x"]), "phase_y": float(pair["phase_y"]),
-            "cols": int(res.idx.shape[1]), "rows": int(res.idx.shape[0]),
+            "cols": int(pair["cols"]), "rows": int(pair["rows"]),
             "score": float(pair.get("score", 0.0)),
-            "thumb_b64": _thumb_b64(res),
-        })
-        if i == 0:
+        }
+        if entry.get("skipped") or int(pair["cols"]) * int(pair["rows"]) >= DENSE_CELL_THRESHOLD:
+            # v2.5 owner re-check 9: a dense grid (>= 65,536 cells) runs under
+            # the 20 s budget; do not burn 20 s on it in the auto flow — list it
+            # as skipped with its reason and let the escalated candidate below
+            # the threshold be the one that actually renders.
+            cand_skip = {**base, "thumb_b64": None, "failed": True,
+                         "reason": "dense_grid_budget", "skipped": True}
+            if entry.get("escalated"):
+                cand_skip["escalated"] = True
+            candidates.append(cand_skip)
+            continue
+        try:
+            res = run_stage_a(rgba, palette_size=ps, a0_result=a0,
+                              grid_override=_grid_override(pair),
+                              orphan_max_delta_e=orphan_max_delta_e,
+                              progress_cb=lambda st: progress_mod.set_progress(pid, st),
+                              cancel_event=cancel_event)
+        except BudgetExceeded as e:
+            det = e.details() if hasattr(e, "details") else {"reason": str(e)}
+            candidates.append({**base, "thumb_b64": None, "failed": True,
+                               "reason": "dense_grid_budget",
+                               "message": str(e), "budget": det})
+            continue
+        cand = {**base,
+                "cols": int(res.idx.shape[1]), "rows": int(res.idx.shape[0]),
+                "thumb_b64": _thumb_b64(res)}
+        if entry.get("escalated"):
+            cand["escalated"] = True
+        candidates.append(cand)
+        if chosen_res is None:
             chosen_res = res
+            chosen_pair = pair
+            chosen_index = idx
+        if sum(1 for c in candidates if not c.get("failed")) >= 3:
+            break
 
-    assert chosen_res is not None
+    if chosen_res is None:
+        # every candidate hit the dense-grid budget: surface the first recorded
+        # budget error (with its hint) so the upload fails with the real reason
+        first = next((c for c in candidates if c.get("budget")), None)
+        det = (first or {}).get("budget") or {}
+        raise BudgetExceeded(
+            str(det.get("reason") or "dense_grid_budget_exceeded"),
+            phase=det.get("phase"), budget_s=det.get("budget_s"),
+            elapsed_s=det.get("elapsed_s"), grid=det.get("grid"),
+            hint=det.get("hint"))
+
     chosen_res.report.timings_ms["a1_ms"] = round(a1_ms, 2)
     image = {"w": int(rgba.shape[1]), "h": int(rgba.shape[0]),
              "filename": filename, "url": f"/api/projects/{pid}/source"}
-    params = {"candidate_index": 0, "palette_size": ps, "outline": "none",
+    params = {"candidate_index": chosen_index, "palette_size": ps, "outline": "none",
               "dither": False, "phase_dx": 0.0, "phase_dy": 0.0,
               "orphan_max_delta_e": float(orphan_max_delta_e), "bg_remove": "auto"}
     state = {
         "image": image,
         "ambiguous": bool(grid.ambiguous) or _pair_gap_ambiguous(pairs),
         "candidates": candidates,
-        "selected": {"index": 0, "grid": _grid_override(pairs[0])},
+        "selected": {"index": chosen_index, "grid": _grid_override(chosen_pair)},
         "params": params,
         "manual": None,
     }
@@ -728,6 +823,11 @@ def handle_preview(store, pid: str, body: dict[str, Any], fid: str = "0",
         cand = state.get("candidates") or []
     ci = int(body.get("candidate_index", state.get("selected", {}).get("index", 0)))
     ci = max(0, min(ci, len(cand) - 1)) if cand else 0
+    # v2.5 owner re-check 9: a candidate that was skipped/failed (dense-grid
+    # budget) has no grid result — never run the preview on it; use the first
+    # candidate that actually succeeded instead.
+    if cand and cand[ci].get("failed"):
+        ci = next((i for i, c in enumerate(cand) if not c.get("failed")), ci)
     pair = cand[ci] if cand else state["result"]["grid"]
     pitch_x = float(body.get("pitch_x", pair["pitch_x"]))
     pitch_y = float(body.get("pitch_y", pair["pitch_y"]))
@@ -1096,6 +1196,83 @@ def state_summary(state: dict[str, Any]) -> dict[str, Any]:
 
 # --- v2.5 (2.0 Step 5): 3D face-mapping preview -------------------------------
 
+def _view3d_face_dir(store, pid: str, fid: str):
+    return store.project_dir(pid) / "frames" / f"faces_{fid}"
+
+
+def save_view3d_face(store, pid: str, fid: str, face: str, data: bytes,
+                     filename: str | None = None) -> dict[str, Any]:
+    """v2.5 re-check 9: store one per-face texture (Stage A snap → 1× dots).
+
+    The image goes through the same Snap pipeline as the sprite, so the face
+    texture is a 1× index map + palette (nearest sampling later, never a
+    stretched photo).
+    """
+    from ..cancel import BudgetExceeded
+    from ..pipeline import run_stage_a
+    from ..view3d import FACES
+
+    if face not in FACES:
+        raise InputError("E_BAD_FACE", f"unknown face {face!r}")
+    d = _view3d_face_dir(store, pid, fid)
+    d.mkdir(parents=True, exist_ok=True)
+    src = d / f"{face}.src"
+    src.write_bytes(data)
+    try:
+        rgba = load_rgba(src)
+    except InputError:
+        src.unlink(missing_ok=True)
+        raise
+    except Exception as e:  # noqa: BLE001 - not an image / unreadable
+        src.unlink(missing_ok=True)
+        raise InputError("E_INPUT_FORMAT", str(e)[:200]) from e
+    res = run_stage_a(rgba, palette_size=None)
+    np.save(d / f"{face}.npy", res.idx.astype(np.uint8))
+    meta = {"face": face, "filename": filename or f"{face}.png",
+            "cols": int(res.idx.shape[1]), "rows": int(res.idx.shape[0]),
+            "palette": list(res.palette.hexes)}
+    (d / f"{face}.json").write_text(json.dumps(meta, ensure_ascii=False),
+                                    encoding="utf-8")
+    return meta
+
+
+def load_view3d_faces(store, pid: str, fid: str) -> dict[str, dict[str, Any]]:
+    from ..view3d import FACES
+
+    d = _view3d_face_dir(store, pid, fid)
+    out: dict[str, dict[str, Any]] = {}
+    if not d.exists():
+        return out
+    for f in FACES:
+        jp, npth = d / f"{f}.json", d / f"{f}.npy"
+        if jp.exists() and npth.exists():
+            meta = json.loads(jp.read_text(encoding="utf-8"))
+            out[f] = {"idx": np.load(npth), "palette": list(meta.get("palette") or []),
+                      "filename": meta.get("filename", f"{f}.png"),
+                      "cols": int(meta.get("cols", 0)), "rows": int(meta.get("rows", 0))}
+    return out
+
+
+def list_view3d_faces(store, pid: str, fid: str) -> dict[str, dict[str, Any]]:
+    return {f: {"filename": v["filename"], "cols": v["cols"], "rows": v["rows"]}
+            for f, v in load_view3d_faces(store, pid, fid).items()}
+
+
+def clear_view3d_face(store, pid: str, fid: str, face: str) -> bool:
+    from ..view3d import FACES
+
+    if face not in FACES:
+        raise InputError("E_BAD_FACE", f"unknown face {face!r}")
+    d = _view3d_face_dir(store, pid, fid)
+    removed = False
+    for suffix in (".json", ".npy", ".src"):
+        p = d / f"{face}{suffix}"
+        if p.exists():
+            p.unlink()
+            removed = True
+    return removed
+
+
 def _frame_idx_and_palette(store, pid: str, fid: str):
     from . import frames as frames_mod
 
@@ -1118,7 +1295,7 @@ def view3d_render(store, pid: str, fid: str, *, shape: str = "cube",
                   yaw: float = 0.0, pitch: float = 20.0,
                   size: int = 256) -> tuple[np.ndarray, str]:
     """One 3D preview frame as RGBA (v2.5)."""
-    from ..view3d import SHAPES, render_view
+    from ..view3d import FACE_SHAPES, SHAPES, render_view
 
     if shape not in SHAPES:
         raise ValueError("E_BAD_SHAPE")
@@ -1128,7 +1305,9 @@ def view3d_render(store, pid: str, fid: str, *, shape: str = "cube",
     if size < 8 or size > 1024:
         raise ValueError("E_BAD_SIZE")
     idx, pal_hex = _frame_idx_and_palette(store, pid, fid)
-    rgba = render_view(idx, pal_hex, shape=shape, yaw=yaw, pitch=pitch, size=size)
+    face_tex = load_view3d_faces(store, pid, fid) if shape in FACE_SHAPES else None
+    rgba = render_view(idx, pal_hex, shape=shape, yaw=yaw, pitch=pitch, size=size,
+                       face_tex=face_tex or None)
     return rgba, "image/png"
 
 
@@ -1138,7 +1317,7 @@ def view3d_bytes(store, pid: str, fid: str, fmt: str = "png", *,
     """v2.5: preview PNG / rotation GIF / OBJ ZIP for the 3D face mapping."""
     import io as _io
 
-    from ..view3d import SHAPES, export_obj, render_gif, render_view
+    from ..view3d import FACE_SHAPES, SHAPES, export_obj, render_gif, render_view
 
     if shape not in SHAPES:
         raise ValueError("E_BAD_SHAPE")
@@ -1148,12 +1327,15 @@ def view3d_bytes(store, pid: str, fid: str, fmt: str = "png", *,
 
     state = frames_mod.load_state(store, pid, fid) or {}
     idx, pal_hex = _frame_idx_and_palette(store, pid, fid)
+    face_tex = load_view3d_faces(store, pid, fid) if shape in FACE_SHAPES else None
+    face_tex = face_tex or None
     base = export_base_name(state, pid)
     size = int(size)
     if size < 8 or size > 1024:
         raise ValueError("E_BAD_SIZE")
     if fmt == "png":
-        rgba = render_view(idx, pal_hex, shape=shape, yaw=yaw, pitch=pitch, size=size)
+        rgba = render_view(idx, pal_hex, shape=shape, yaw=yaw, pitch=pitch, size=size,
+                           face_tex=face_tex)
         from PIL import Image
 
         buf = _io.BytesIO()
@@ -1165,10 +1347,10 @@ def view3d_bytes(store, pid: str, fid: str, fmt: str = "png", *,
         if not math.isfinite(float(fps)) or float(fps) <= 0:
             raise ValueError("E_BAD_FPS")
         data = render_gif(idx, pal_hex, shape=shape, pitch=pitch, size=size,
-                          frames=int(frames), fps=float(fps))
+                          frames=int(frames), fps=float(fps), face_tex=face_tex)
         return data, f"{base}_3d_{shape}.gif", "image/gif"
     if fmt == "obj":
-        members = export_obj(idx, pal_hex, shape=shape)
+        members = export_obj(idx, pal_hex, shape=shape, face_tex=face_tex)
         from .studio import build_export_zip  # same module; keep explicit
 
         data = build_export_zip(sorted(members.items()))

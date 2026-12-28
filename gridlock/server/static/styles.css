@@ -105,8 +105,18 @@ button.export { font-size: 11px; padding: 4px 8px; }
 /* v2.5 3D preview (weekend check 6: the img had a class but no CSS, so the
    256/512 px canvas overflowed the 248 px right panel and added a horizontal
    scrollbar; fit it to the panel and keep nearest sampling) */
-.view3d-canvas { display: block; max-width: 100%; height: auto; margin: 6px auto; image-rendering: pixelated; }
+.view3d-canvas { display: block; max-width: 100%; height: auto; margin: 6px auto; image-rendering: pixelated; touch-action: none; cursor: grab; }
 .view3d-canvas:not([src]) { display: none; }
+/* v2.5 re-check 9: per-face texture slots (cube/box) */
+.face-slots-wrap { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 6px; }
+.face-slots-title { font-size: 12px; font-weight: 600; margin-bottom: 2px; }
+.face-slots { display: grid; grid-template-columns: 1fr; gap: 4px; }
+.face-slot { display: flex; align-items: center; gap: 4px; font-size: 12px; }
+.face-slot .face-name { min-width: 38px; opacity: .85; }
+.face-slot input[type=file] { max-width: 118px; font-size: 11px; }
+.face-slot .face-file-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .8; }
+.face-slot.disabled { opacity: .45; }
+.face-slots-wrap .hint.warn { color: #f0b45a; }
 
 /* stage */
 .stage { grid-area: stage; position: relative; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
@@ -310,10 +320,10 @@ button.danger { color: #ffb3ab; border-color: #7a3d38; }
 }
 .view3d-modal[hidden] { display: none !important; }
 .view3d-modal-card {
-  width: min(560px, 94vw); max-height: 94vh; overflow: auto;
+  width: min(840px, 94vw); max-height: 94vh; overflow: auto;
   background: #161a21; border: 1px solid var(--line); border-radius: 12px;
   padding: 14px 16px 16px; box-shadow: 0 12px 40px #000a;
 }
 .view3d-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 600; margin-bottom: 8px; }
-.view3d-modal-img { display: block; width: 100%; max-width: 512px; height: auto; margin: 8px auto; image-rendering: pixelated; }
+.view3d-modal-img { display: block; width: min(768px, 100%, calc(94vh - 220px)); height: auto; margin: 8px auto; image-rendering: pixelated; touch-action: none; cursor: grab; }
 .view3d-modal-img:not([src]) { display: none; }

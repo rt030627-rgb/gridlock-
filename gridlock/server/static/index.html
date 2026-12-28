@@ -263,14 +263,20 @@
             </select>
           </label>
         </div>
-        <label class="slider-row">Yaw <input id="view3d-yaw" type="range" min="0" max="360" step="5" value="30"><span id="view3d-yaw-val">30</span></label>
-        <label class="slider-row">Pitch <input id="view3d-pitch" type="range" min="-80" max="80" step="5" value="20"><span id="view3d-pitch-val">20</span></label>
+        <label class="slider-row">Yaw <input id="view3d-yaw" type="range" min="0" max="360" step="1" value="30"><span id="view3d-yaw-val">30</span></label>
+        <label class="slider-row">Pitch <input id="view3d-pitch" type="range" min="-80" max="80" step="1" value="20"><span id="view3d-pitch-val">20</span></label>
         <img id="view3d-img" class="view3d-canvas" alt="3D preview" title="더블클릭하면 크게 봅니다" data-i18n-title="view3d.bigTitle">
         <div class="row">
           <button id="view3d-big" class="mini" data-i18n="view3d.openBig">크게 보기</button>
           <button id="view3d-png" class="export" data-i18n="view3d.exportPng">PNG 미리보기</button>
           <button id="view3d-gif" class="export" data-i18n="view3d.exportGif">회전 GIF</button>
           <button id="view3d-obj" class="export" data-i18n="view3d.exportObj">OBJ ZIP</button>
+        </div>
+        <div class="face-slots-wrap">
+          <div class="face-slots-title" data-i18n="view3d.facesTitle">면별 텍스처</div>
+          <p class="hint" id="view3d-faces-hint" data-i18n="view3d.facesHint"></p>
+          <p class="hint warn" id="view3d-faces-disabled" data-i18n="view3d.facesDisabled" hidden></p>
+          <div id="view3d-faces" class="face-slots"></div>
         </div>
       </div>
     </section>
@@ -342,13 +348,18 @@
         </select>
       </label>
     </div>
-    <label class="slider-row">Yaw <input id="view3d-m-yaw" type="range" min="0" max="360" step="5" value="30"><span id="view3d-m-yaw-val">30</span></label>
-    <label class="slider-row">Pitch <input id="view3d-m-pitch" type="range" min="-80" max="80" step="5" value="20"><span id="view3d-m-pitch-val">20</span></label>
+    <label class="slider-row">Yaw <input id="view3d-m-yaw" type="range" min="0" max="360" step="1" value="30"><span id="view3d-m-yaw-val">30</span></label>
+    <label class="slider-row">Pitch <input id="view3d-m-pitch" type="range" min="-80" max="80" step="1" value="20"><span id="view3d-m-pitch-val">20</span></label>
     <img id="view3d-m-img" class="view3d-modal-img" alt="3D preview">
     <div class="row">
       <button id="view3d-m-png" class="export" data-i18n="view3d.exportPng">PNG 미리보기</button>
       <button id="view3d-m-gif" class="export" data-i18n="view3d.exportGif">회전 GIF</button>
       <button id="view3d-m-obj" class="export" data-i18n="view3d.exportObj">OBJ ZIP</button>
+    </div>
+    <div class="face-slots-wrap">
+      <div class="face-slots-title" data-i18n="view3d.facesTitle">면별 텍스처</div>
+      <p class="hint warn" id="view3d-m-faces-disabled" data-i18n="view3d.facesDisabled" hidden></p>
+      <div id="view3d-m-faces" class="face-slots"></div>
     </div>
   </div>
 </div>
