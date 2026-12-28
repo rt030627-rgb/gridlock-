@@ -297,7 +297,7 @@ Since v0.5.7 export headers use RFC 5987 (`filename` ASCII fallback + UTF-8 `fil
 | phase_preview p95 | **29.43 ms** (budget 50 ms) |
 | Stage A 1024 px | **942.2 ms** (budget 2000 ms) |
 | Golden digests | **168 cases (0 diff)** |
-| Tests | **632 passed, 1 skipped** locally (with Playwright and the optional MCP extra; tests skip when either is absent) — `python3 -m pytest tests -q` |
+| Tests | **730 passed, 4 skipped** locally (with Playwright and the optional MCP extra; tests skip when either is absent) — `python3 -m pytest tests -q` |
 | Dependency licence audit | **0 copyleft** |
 | Packaged app smoke test | `--smoke-test` (static → exchange → Stage A → PNG export) |
 

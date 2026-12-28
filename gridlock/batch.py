@@ -113,7 +113,7 @@ def run_batch(
     """Process a folder of images; returns the JSON-serialisable report dict."""
     from .palette import parse_palette_file
     from .pipeline import run_stage_a
-    from .preprocess import load_rgba
+    from .preprocess import InputError, load_rgba
 
     if scale not in (1, 4, 8):
         raise ValueError("bad_scale")
@@ -174,7 +174,12 @@ def run_batch(
             counts["skipped"] += 1
             continue
         try:
-            rgba = load_rgba(src)
+            try:
+                rgba = load_rgba(src)
+            except InputError:
+                raise
+            except Exception as e:  # unreadable / unsupported file → same code as the CLI
+                raise InputError("E_INPUT_FORMAT", str(e)[:300]) from e
             res = run_stage_a(
                 rgba, palette_size=palette_size, palette_lock=locked,
                 orphan_max_delta_e=orphan_max_delta_e,
@@ -199,7 +204,8 @@ def run_batch(
             counts["ambiguous" if status == "ambiguous" else "ok"] += 1
             del rgba, res, idx
         except Exception as e:  # noqa: BLE001 - isolate per-file failures (InputError included)
-            code = getattr(e, "code", "") or type(e).__name__
+            code = (getattr(e, "code", "") or
+                    ("E_OUTPUT_WRITE" if isinstance(e, OSError) else type(e).__name__))
             entry.update({"status": "error", "error": str(code)[:200],
                           "error_code": str(code)[:200],
                           "error_message": str(e)[:300],

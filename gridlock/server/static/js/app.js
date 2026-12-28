@@ -1963,11 +1963,6 @@
   // ---- v2.5 (2.0 Step 5): 3D face-mapping preview --------------------------
   const VIEW3D_FACES = ["front", "back", "left", "right", "top", "bottom"];
   const VIEW3D_FACE_SHAPES = ["cube", "box"];
-  let view3dSeq = 0;
-  let view3dUrl = null;
-  let view3dAbort = null;
-  let view3dTimer = null;
-  let view3dLastAt = 0;
   let view3dDragEndedAt = 0;
   state.view3dFaces = state.view3dFaces || {};
 

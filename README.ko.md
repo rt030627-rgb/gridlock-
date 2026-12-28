@@ -277,7 +277,7 @@ v0.5.7부터 다운로드 헤더가 RFC 5987(`filename` ASCII 폴백 + UTF-8 `fi
 | phase_preview p95 | **29.43 ms** (예산 50 ms) |
 | Stage A 1024px | **942.2 ms** (예산 2000 ms) |
 | 골든 다이제스트 | **168 cases (0 diff)** |
-| 테스트 | 로컬 **632 passed · 1 skipped** (Playwright + 선택 설치 MCP extra 포함; 둘 중 없는 쪽은 skip) — `python3 -m pytest tests -q` |
+| 테스트 | 로컬 **730 passed · 4 skipped** (Playwright + 선택 설치 MCP extra 포함; 둘 중 없는 쪽은 skip) — `python3 -m pytest tests -q` |
 | 의존성 라이선스 감사 | **0 copyleft** |
 | 패키지 앱 스모크 테스트 | `--smoke-test` (정적 → 세션 교환 → Stage A → PNG 내보내기) |
 

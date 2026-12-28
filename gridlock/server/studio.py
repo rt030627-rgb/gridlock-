@@ -608,8 +608,8 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
             from . import sheet as sheet_mod
 
             sheet_mod.register_main(store, pid, filename)
-        except Exception:
-            pass
+        except Exception:  # noqa: BLE001 - record the failure instead of swallowing it
+            state["result"].setdefault("warnings", []).append("sheet_register_failed")
         progress_mod.set_progress(pid, "done")
         trim_heap()
         return state["result"]
@@ -736,15 +736,15 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
         frames_mod.save_state(store, pid, "0", state)
         try:
             save_a1(store, pid, "0", fkey0, candidates)
-        except Exception:
-            pass
+        except Exception:  # noqa: BLE001 - record the failure instead of swallowing it
+            state["result"].setdefault("warnings", []).append("a1_cache_save_failed")
     # v0.3.0 Step 3: the main upload is sheet frame "0"
     try:
         from . import sheet as sheet_mod
 
         sheet_mod.register_main(store, pid, filename)
-    except Exception:
-        pass
+    except Exception:  # noqa: BLE001 - record the failure instead of swallowing it
+        state["result"].setdefault("warnings", []).append("sheet_register_failed")
     progress_mod.set_progress(pid, "done")
     trim_heap()
     return state["result"]
@@ -955,8 +955,8 @@ def handle_preview(store, pid: str, body: dict[str, Any], fid: str = "0",
     if cand:
         try:
             save_a1(store, pid, fid, fkey, cand)
-        except Exception:
-            pass
+        except Exception:  # noqa: BLE001 - record the failure instead of swallowing it
+            payload.setdefault("warnings", []).append("a1_cache_save_failed")
     from . import compute as compute_mod
 
     if cancel_event is not None and cancel_event.is_set():
