@@ -93,11 +93,12 @@ def test_upload_candidate_budget_failure_does_not_fail_upload(tmp_path, monkeypa
     from gridlock.server.app import create_app
     from gridlock.server.security import Security
 
-    # 64x48 sprite; fake A1 reports one dense pair (300x300 cells) and one normal.
+    # 64x48 sprite; fake A1 reports one over-cap pair (400x400 = 160,000 cells,
+    # above the 150,000 auto-attempt cap) and one normal.
     src = _sprite(tmp_path / "s.png", cols=8, rows=6, k=4)
     real_recover = studio.recover_grid
     dense = {"score": 9.0, "pitch_x": 2.0, "pitch_y": 2.0, "phase_x": 0.0,
-             "phase_y": 0.0, "cols": 300, "rows": 300}
+             "phase_y": 0.0, "cols": 400, "rows": 400}
     normal = {"score": 1.0, "pitch_x": 4.0, "pitch_y": 4.0, "phase_x": 0.0,
               "phase_y": 0.0, "cols": 16, "rows": 12}
 
@@ -136,12 +137,12 @@ def test_upload_candidate_budget_failure_does_not_fail_upload(tmp_path, monkeypa
     assert r.status_code == 200, r.text
     j = r.json()
     cands = j["candidates"]
-    # v2.5 round 13: the dense pair (300x300 = 90,000 cells) is pre-judged by
-    # cell count — it stays pending (pending_reason dense_grid), never attempted
-    # (no 20 s budget burn), and the best-scoring non-dense candidate opens.
+    # v2.5 round 13: the pair (400x400 = 160,000 cells) is over the 150,000-cell
+    # auto cap — it stays pending (pending_reason dense_grid), never attempted
+    # (no 20 s budget burn), and the best-scoring eligible candidate opens.
     assert cands[0].get("pending") is True and not cands[0].get("failed")
     assert cands[0].get("pending_reason") == "dense_grid"
-    assert 90000 not in calls   # the dense pair was NOT attempted
+    assert 160000 not in calls   # the over-cap pair was NOT attempted
     assert j["params"]["candidate_index"] == 1
     assert j["size"] == [cands[1]["cols"], cands[1]["rows"]]
     # the chosen candidate was the escalated (non-dense) one and is rendered
@@ -152,7 +153,7 @@ def test_upload_candidate_budget_failure_does_not_fail_upload(tmp_path, monkeypa
                 json={"candidate_index": 1}, headers=h)
     assert pv.status_code == 200, pv.text
     retry = c.post("/api/projects/p1/stage-a/preview",
-                   json={"candidate_index": 0, "cols": 300, "rows": 300}, headers=h)
+                   json={"candidate_index": 0, "cols": 400, "rows": 400}, headers=h)
     assert retry.status_code == 400 and retry.json()["error_code"] == "E_DENSE_GRID_BUDGET"
 
 

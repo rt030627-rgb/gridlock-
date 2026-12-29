@@ -695,25 +695,25 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
     # candidates must include pitch-escalated variants (x1.5 and the smallest
     # integer scale that drops below the threshold) so a dense image (e.g. a
     # 1344x756 dragon at pitch 2) still opens without typing a pitch by hand.
-    from ..cancel import BudgetExceeded, DENSE_CELL_THRESHOLD
+    from ..cancel import BudgetExceeded, CANDIDATE_AUTO_MAX_CELLS
 
     img_w, img_h = int(rgba.shape[1]), int(rgba.shape[0])
     plan = _candidate_plan(pairs, img_w, img_h)
 
     # v2.5 round 13 (owner re-check 13): judge by cell count BEFORE rendering.
-    # A candidate at/above DENSE_CELL_THRESHOLD cells runs under the 20 s dense
-    # budget and can burn it for nothing (owner's dragon: pitch 2 673x379 failed
-    # after the budget, then pitch 3 took 6.7 s — total ~30 s).  Such a candidate
-    # is never attempted automatically: it stays pending
-    # (pending_reason="dense_grid") and is only computed when clicked.  The first
-    # screen renders the best-scoring non-dense candidate (plan is in score
-    # order); if every plan entry is dense, the least dense one is attempted as
-    # a last resort so the upload still opens.
+    # A candidate denser than CANDIDATE_AUTO_MAX_CELLS (150,000) can burn the
+    # 20 s dense budget for nothing (owner's dragon: pitch 2 673x379 = 255,067
+    # cells failed after the budget, then pitch 3 = 113,597 cells took 6.7 s).
+    # Only the best-scoring candidate at or below the cap is rendered on the
+    # first screen (dragon: pitch 3); denser ones stay pending
+    # (pending_reason="dense_grid") and are computed only when clicked.  If no
+    # candidate is at or below the cap, the least dense one is attempted so the
+    # first screen is never empty.
     def _cells(pair: dict[str, Any]) -> int:
         return int(pair["cols"]) * int(pair["rows"])
 
     attempt_order = [i for i, e in enumerate(plan)
-                     if _cells(e["pair"]) < DENSE_CELL_THRESHOLD]
+                     if _cells(e["pair"]) <= CANDIDATE_AUTO_MAX_CELLS]
     if not attempt_order and plan:
         attempt_order = [min(range(len(plan)), key=lambda i: _cells(plan[i]["pair"]))]
     pick_i: int | None = attempt_order[0] if attempt_order else None
@@ -729,11 +729,11 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
             "cols": int(pair["cols"]), "rows": int(pair["rows"]),
             "score": float(pair.get("score", 0.0)),
         }
-        dense = _cells(pair) >= DENSE_CELL_THRESHOLD
+        dense = _cells(pair) > CANDIDATE_AUTO_MAX_CELLS
         if i != pick_i or chosen_res is not None:
-            # pending candidates say WHY they are pending: "dense_grid" (cell
-            # count pre-judgment, never auto-attempted) or "click_to_compute"
-            # (rendered after the chosen one).
+            # pending candidates say WHY they are pending: "dense_grid" (over
+            # the auto-attempt cell cap, never auto-attempted) or
+            # "click_to_compute" (eligible, rendered after the chosen one).
             pending = {**base, "thumb_b64": None, "pending": True,
                        "pending_reason": "dense_grid" if dense else "click_to_compute"}
             if entry.get("escalated"):

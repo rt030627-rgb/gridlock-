@@ -1,9 +1,10 @@
 """v2.5 round 13 — dense candidates pre-judged by cell count (owner re-check 13).
 
-1. A candidate at/above DENSE_CELL_THRESHOLD (65,536) cells is never attempted
-   automatically: it stays pending with pending_reason="dense_grid".
-2. The first screen renders the best-scoring non-dense candidate only; the
-   remaining candidates are pending with pending_reason="click_to_compute".
+1. A candidate denser than CANDIDATE_AUTO_MAX_CELLS (150,000 cells) is never
+   attempted automatically: it stays pending with pending_reason="dense_grid".
+2. The first screen renders the best-scoring candidate at or below the cap
+   only; the remaining candidates are pending (pending_reason="click_to_compute").
+   If no candidate is at or below the cap, the least dense one is attempted.
 3. Clicking a pending candidate computes it (pending_reason cleared); a budget
    failure marks it failed with the reason.
 4. Sheet frame candidates carry the same pending_reason rule.
@@ -87,11 +88,13 @@ def test_dense_pair_is_pending_and_never_attempted(tmp_path, monkeypatch):
     cands = j["candidates"]
     assert cands[0].get("pending") is True and cands[0].get("pending_reason") == "dense_grid"
     assert cands[0].get("thumb_b64") is None and not cands[0].get("failed")
-    assert all(c_ < 65536 for c_ in cells_seen)
-    # the rendered candidate is the best-scoring non-dense one (escalated pitch 3)
+    assert all(c_ <= 150_000 for c_ in cells_seen)
+    # the rendered candidate is the best-scoring one at/below the 150,000 cap
+    # (escalated pitch 3: 448x252 = 112,896 cells)
     sel = j["params"]["candidate_index"]
     assert sel != 0 and cands[sel].get("thumb_b64") and not cands[sel].get("pending")
-    assert cands[sel]["cols"] * cands[sel]["rows"] < 65536
+    assert cands[sel]["cols"] * cands[sel]["rows"] <= 150_000
+    assert cands[sel]["pitch_x"] == 3.0
     # every other candidate says why it is pending
     for i, cand in enumerate(cands):
         if i == sel:
@@ -138,10 +141,17 @@ def test_sheet_frame_candidates_carry_pending_reason():
     assert out[0].get("thumb_b64") and not out[0].get("pending")
     assert out[1].get("pending") is True
     assert out[1].get("pending_reason") == "click_to_compute"
-    # dense alternate → dense_grid reason
+    # exactly at the cap (150,000) is eligible → click_to_compute
     res.grid.top_pairs = [res.grid.top_pairs[0],
                           {"score": 0.9, "pitch_x": 2.5, "pitch_y": 2.5,
                            "phase_x": 0.0, "phase_y": 0.0, "cols": 500, "rows": 300}]
+    assert 500 * 300 == 150_000
+    out3 = build_frame_candidates(np.zeros((4, 4, 4), dtype=np.uint8), res)
+    assert out3[1].get("pending_reason") == "click_to_compute"
+    # one cell over the cap → dense_grid reason
+    res.grid.top_pairs = [res.grid.top_pairs[0],
+                          {"score": 0.9, "pitch_x": 2.5, "pitch_y": 2.5,
+                           "phase_x": 0.0, "phase_y": 0.0, "cols": 500, "rows": 301}]
     out2 = build_frame_candidates(np.zeros((4, 4, 4), dtype=np.uint8), res)
     assert out2[1].get("pending_reason") == "dense_grid"
 
@@ -160,3 +170,60 @@ def test_dense_pending_card_and_i18n_parity():
     assert all(v == 4 for v in counts.values()), [k for k, v in counts.items() if v != 4]
     assert len(counts) == 285
     assert "건너뜀" not in i18n
+
+
+# --- 4) 150,000 cell cap boundary + empty-eligible fallback ------------------
+
+def test_auto_cap_boundary_and_least_dense_fallback():
+    from gridlock.cancel import CANDIDATE_AUTO_MAX_CELLS
+
+    assert CANDIDATE_AUTO_MAX_CELLS == 150_000
+    from gridlock.server.studio import _candidate_plan
+
+    # dragon-like plan: pitch 2 255,067 (>cap) · pitch 3 113,597 (<=cap) ·
+    # pitch 4 64,030 (<=cap)
+    pairs = [{"score": 4.99, "pitch_x": 2.0, "pitch_y": 2.0, "phase_x": 0.0,
+              "phase_y": 0.0, "cols": 673, "rows": 379}]
+    plan = _candidate_plan(pairs, 1344, 756)
+    cells = [e["pair"]["cols"] * e["pair"]["rows"] for e in plan]
+    assert cells[0] > 150_000
+    assert cells[1] == 448 * 253 or cells[1] <= 150_000
+    elig = [i for i, c in enumerate(cells) if c <= 150_000]
+    assert elig and elig[0] == 1        # pitch 3 is the first eligible
+
+
+def test_no_eligible_candidate_attempts_least_dense(tmp_path, monkeypatch):
+    from gridlock.server import studio
+
+    src = _sprite(tmp_path / "s.png")
+    c, h = _client(tmp_path)
+    # a plan where every entry is over the 150,000-cell auto cap (candidate_plan
+    # normally escalates below it, so fake the plan directly)
+    big = {"score": 9.0, "pitch_x": 1.0, "pitch_y": 1.0, "phase_x": 0.0,
+           "phase_y": 0.0, "cols": 400, "rows": 400}      # 160,000 cells
+    bigger = {"score": 8.0, "pitch_x": 0.8, "pitch_y": 0.8, "phase_x": 0.0,
+              "phase_y": 0.0, "cols": 500, "rows": 400}   # 200,000 cells
+    monkeypatch.setattr(studio, "recover_grid",
+                        lambda rgba, fg, **kw: SimpleNamespace(
+                            top_pairs=[bigger, big], ambiguous=False, score_dp=9.0,
+                            pitch_x=1.0, pitch_y=1.0, phase_x=0.0, phase_y=0.0,
+                            cols=400, rows=400, warnings=[], candidates=[]))
+    monkeypatch.setattr(studio, "_candidate_plan",
+                        lambda pairs, w, h: [{"pair": bigger, "escalated": False},
+                                             {"pair": big, "escalated": False}])
+    real_run = studio.run_stage_a
+    tried = []
+
+    def fake_run(rgba, **kw):
+        g = kw.get("grid_override") or {}
+        tried.append(int(g.get("cols", 0)) * int(g.get("rows", 0)))
+        return real_run(rgba, **kw)
+
+    monkeypatch.setattr(studio, "run_stage_a", fake_run)
+    r = _upload(c, h, src.read_bytes())
+    assert r.status_code == 200, r.text
+    j = r.json()
+    assert tried == [160000], "the least dense entry is the one attempted"
+    sel = j["params"]["candidate_index"]
+    assert sel == 1 and j["candidates"][sel].get("thumb_b64")
+    assert j["candidates"][0].get("pending_reason") == "dense_grid"
