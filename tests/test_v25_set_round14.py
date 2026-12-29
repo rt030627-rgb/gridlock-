@@ -61,7 +61,7 @@ def test_i18n_key_count_and_parity_after_round14():
     keys = re.findall(r'"([a-zA-Z0-9_]+\.[a-zA-Z0-9_]+)"\s*:', text)
     counts = Counter(keys)
     assert all(v == 4 for v in counts.values()), [k for k, v in counts.items() if v != 4]
-    assert len(counts) == 287  # 285 + failedShort + failedDetail
+    assert len(counts) == 297  # 285 + failedShort + failedDetail
     blocks = _i18n_blocks()
     assert set(blocks["en"]) == set(blocks["ko"]) == set(blocks["ja"]) == set(blocks["zh"])
 

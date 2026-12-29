@@ -16,7 +16,7 @@
     </div>
     <div id="status-badge" class="badge muted" data-i18n="badge.idle">이미지를 열어주세요</div>
     <div class="tb-spacer"></div>
-    <label class="tb-field lang-field" title="Language / 언어 / 言語 / 语言">
+    <label class="tb-field lang-field" title="Language" data-i18n-title="app.lang">
       <span class="sr-only" data-i18n="app.lang">언어</span>
       <select id="lang-select" aria-label="Language">
         <option value="en">English</option>
@@ -31,7 +31,7 @@
     <section>
       <h2 data-i18n="cand.title">격자 후보</h2>
       <div id="candidates" class="candidates">
-        <p class="hint" data-i18n="cand.hint">이미지를 업로드하면 상위 후보 3개가 보입니다.</p>
+        <p class="hint" data-i18n="cand.hintShort" data-i18n-title="cand.hint">이미지를 업로드하면 상위 후보 3개가 보입니다.</p>
       </div>
     </section>
     <section id="manual-section">
@@ -172,7 +172,7 @@
         <h2 class="acc-sub"><span data-i18n="app.palette">팔레트</span> <span id="pal-count" class="muted"></span></h2>
         <div id="palette" class="palette"></div>
         <p id="palette-selected" class="palette-selected" hidden></p>
-        <p class="hint" data-i18n="palette.hint">스와치를 클릭하면 색을 바꿀 수 있어요 (0번은 투명)</p>
+        <p class="hint" data-i18n="palette.hintShort" data-i18n-title="palette.hint">스와치를 클릭하면 색을 바꿀 수 있어요 (0번은 투명)</p>
         <div class="row">
           <button id="undo-btn" class="mini" data-i18n="tools.undo">Undo</button>
           <button id="redo-btn" class="mini" data-i18n="tools.redo">Redo</button>
@@ -200,7 +200,7 @@
     <section class="acc" id="parts-section">
       <button class="acc-head" type="button" aria-expanded="false" data-acc="parts"><span class="acc-caret">▸</span><span data-i18n="parts.title">파츠 분할 (베타)</span></button>
       <div class="acc-body" hidden>
-      <p class="hint" data-i18n="parts.hint">1× 스프라이트에서 파츠를 제안받고 경계를 고친 뒤 Aseprite용으로 내보내세요. 원본 스프라이트는 바뀌지 않습니다.</p>
+      <p class="hint" data-i18n="parts.hintShort" data-i18n-title="parts.hint">1× 스프라이트에서 파츠를 제안받고 경계를 고친 뒤 Aseprite용으로 내보내세요. 원본 스프라이트는 바뀌지 않습니다.</p>
       <div class="row parts-opts">
         <label class="tb-field"><span data-i18n="parts.targetParts">목표 파츠 수</span>
           <input id="parts-target-parts" type="number" min="2" max="16" value="8" class="mini-num">
@@ -233,8 +233,8 @@
       <p id="parts-target" class="hint" data-i18n="parts.targetNew">브러시 대상: 새 파츠</p>
       <p id="parts-count" class="hint muted"></p>
       <div id="parts-list" class="parts-list"></div>
-      <p id="parts-empty" class="hint" data-i18n="parts.empty">“파츠 제안”을 누르면 스프라이트를 레이어로 나눠 제안합니다.</p>
-      <p class="hint" data-i18n="parts.selectHint">병합할 파츠를 체크하고, 이름을 누르면 고칠 수 있어요.</p>
+      <p id="parts-empty" class="hint" data-i18n="parts.emptyShort" data-i18n-title="parts.empty">“파츠 제안”을 누르면 스프라이트를 레이어로 나눠 제안합니다.</p>
+      <p class="hint" data-i18n="parts.selectHintShort" data-i18n-title="parts.selectHint">병합할 파츠를 체크하고, 이름을 누르면 고칠 수 있어요.</p>
       <div class="row parts-actions">
         <button id="parts-select-all" class="mini" data-i18n="parts.selectAll">전체 선택</button>
         <button id="parts-merge" class="mini" disabled data-i18n="parts.merge">선택 병합</button>
@@ -245,7 +245,7 @@
     <section class="acc" id="acc-view3d">
       <button class="acc-head" type="button" aria-expanded="false" data-acc="view3d"><span class="acc-caret">▸</span><span data-i18n="view3d.title">3D 미리보기</span></button>
       <div class="acc-body" hidden>
-        <p class="hint" data-i18n="view3d.hint">1× 스프라이트를 도형 면에 Nearest로 얹어 회전 미리보기를 봅니다. .obj + .mtl + 1× PNG 또는 회전 GIF로 내보낼 수 있어요.</p>
+        <p class="hint" data-i18n="view3d.hintShort" data-i18n-title="view3d.hint">1× 스프라이트를 도형 면에 Nearest로 얹어 회전 미리보기를 봅니다. .obj + .mtl + 1× PNG 또는 회전 GIF로 내보낼 수 있어요.</p>
         <div class="row">
           <label class="tb-field"><span data-i18n="view3d.shape">도형</span>
             <select id="view3d-shape">
@@ -274,7 +274,7 @@
         </div>
         <div class="face-slots-wrap">
           <div class="face-slots-title" data-i18n="view3d.facesTitle">면별 텍스처</div>
-          <p class="hint" id="view3d-faces-hint" data-i18n="view3d.facesHint"></p>
+          <p class="hint" id="view3d-faces-hint" data-i18n="view3d.facesHintShort" data-i18n-title="view3d.facesHint"></p>
           <p class="hint warn" id="view3d-faces-disabled" data-i18n="view3d.facesDisabled" hidden></p>
           <div id="view3d-faces" class="face-slots"></div>
         </div>

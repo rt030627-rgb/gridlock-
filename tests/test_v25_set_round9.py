@@ -358,7 +358,7 @@ def test_i18n_parity_and_face_keys():
 
     counts = Counter(keys)
     assert all(v == 4 for v in counts.values()), [k for k, v in counts.items() if v != 4]
-    assert len(counts) == 287  # v2.5 round 14: 285 + failedShort + failedDetail
+    assert len(counts) == 297  # v2.5 round 14: 285 + failedShort + failedDetail
     for k in ("view3d.facesTitle", "view3d.facesHint", "view3d.facesDisabled",
               "view3d.faceFront", "view3d.faceBack", "view3d.faceLeft",
               "view3d.faceRight", "view3d.faceTop", "view3d.faceBottom",

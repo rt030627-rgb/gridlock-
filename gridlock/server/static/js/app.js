@@ -199,6 +199,12 @@
     });
     document.querySelectorAll("[data-i18n-title]").forEach(function (el) {
       el.title = t(el.getAttribute("data-i18n-title"));
+      if (el.classList.contains("hint") && !el.dataset.helpBound) {
+        // v2.5 round 15: the visible hint is one line; the full text is in the
+        // tooltip (title) and a click shows it as a toast.
+        el.dataset.helpBound = "1";
+        el.addEventListener("click", function () { toast(el.title, false, {sticky: true}); });
+      }
     });
     document.querySelectorAll("[data-i18n-aria]").forEach(function (el) {
       el.setAttribute("aria-label", t(el.getAttribute("data-i18n-aria")));
@@ -228,6 +234,7 @@
     renderFilmstrip();
     renderAtlasHint();
     renderPartsList();
+    renderFaceSlots();
   }
 
   let toastTimer = null;
@@ -1038,7 +1045,8 @@
     if (!state.candidates.length) {
       const hp = document.createElement("p");
       hp.className = "hint";
-      hp.textContent = t("cand.hint");
+      hp.textContent = t("cand.hintShort");
+      hp.title = t("cand.hint");
       el.appendChild(hp);
       return;
     }
@@ -1464,10 +1472,10 @@
     if (hint) {
       const perFrame = sel && (sel.value === "per_frame" || sel.value === "shared_order");
       hint.hidden = !perFrame;
-      hint.textContent = perFrame
-        ? ((sel.value === "per_frame" && state.paletteLockApplied) ? t("atlas.lockNotice") : t("atlas.hint"))
-        : "";
-      hint.classList.toggle("warn", !!(sel && sel.value === "per_frame" && state.paletteLockApplied));
+      const locked = !!(sel && sel.value === "per_frame" && state.paletteLockApplied);
+      hint.textContent = perFrame ? (locked ? t("atlas.lockNotice") : t("atlas.hintShort")) : "";
+      hint.title = perFrame ? (locked ? t("atlas.lockNotice") : t("atlas.hint")) : "";
+      hint.classList.toggle("warn", locked);
     }
     if (sel) {
       sel.title = (sel.value === "per_frame" && state.paletteLockApplied)
@@ -2115,15 +2123,28 @@
         inp.className = "face-file";
         inp.id = (modal ? "view3d-m-face-" : "view3d-face-") + f;
         inp.disabled = !ok;
+        inp.hidden = true;
+        inp.tabIndex = -1;
         inp.addEventListener("change", function () {
           if (inp.files && inp.files[0]) uploadView3dFace(f, inp.files[0]);
         });
         row.appendChild(inp);
+        // v2.5 round 15: the native file input's own text ("Choose file" /
+        // "No file chosen") follows the browser language, so use a custom
+        // button + localized placeholder instead.
+        const pick = document.createElement("button");
+        pick.type = "button";
+        pick.className = "mini face-pick";
+        pick.id = inp.id + "-pick";
+        pick.textContent = t("view3d.faceChoose");
+        pick.disabled = !ok;
+        pick.addEventListener("click", function () { inp.click(); });
+        row.appendChild(pick);
         const fn = document.createElement("span");
         fn.className = "face-file-name";
         fn.id = inp.id + "-name";
         const cur = (state.view3dFaces || {})[f];
-        fn.textContent = cur ? cur.filename : "—";
+        fn.textContent = cur ? cur.filename : t("view3d.faceNone");
         if (cur && cur.escalated) {
           const pt = document.createElement("span");
           pt.className = "face-pitch";
