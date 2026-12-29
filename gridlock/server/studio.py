@@ -700,11 +700,25 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
     img_w, img_h = int(rgba.shape[1]), int(rgba.shape[0])
     plan = _candidate_plan(pairs, img_w, img_h)
 
-    # v2.5 round 12 (owner direction 1): render ONLY the first candidate that
-    # succeeds; the rest of the top-3 list stays as "click to compute"
-    # placeholders (pending=True, no thumbnail).  Clicking one runs the same
-    # Stage A for its grid in handle_preview and caches the result.
-    for entry in plan:
+    # v2.5 round 13 (owner re-check 13): judge by cell count BEFORE rendering.
+    # A candidate at/above DENSE_CELL_THRESHOLD cells runs under the 20 s dense
+    # budget and can burn it for nothing (owner's dragon: pitch 2 673x379 failed
+    # after the budget, then pitch 3 took 6.7 s — total ~30 s).  Such a candidate
+    # is never attempted automatically: it stays pending
+    # (pending_reason="dense_grid") and is only computed when clicked.  The first
+    # screen renders the best-scoring non-dense candidate (plan is in score
+    # order); if every plan entry is dense, the least dense one is attempted as
+    # a last resort so the upload still opens.
+    def _cells(pair: dict[str, Any]) -> int:
+        return int(pair["cols"]) * int(pair["rows"])
+
+    attempt_order = [i for i, e in enumerate(plan)
+                     if _cells(e["pair"]) < DENSE_CELL_THRESHOLD]
+    if not attempt_order and plan:
+        attempt_order = [min(range(len(plan)), key=lambda i: _cells(plan[i]["pair"]))]
+    pick_i: int | None = attempt_order[0] if attempt_order else None
+
+    for i, entry in enumerate(plan):
         check_cancel(cancel_event)
         pair = entry["pair"]
         idx = len(candidates)
@@ -715,17 +729,17 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
             "cols": int(pair["cols"]), "rows": int(pair["rows"]),
             "score": float(pair.get("score", 0.0)),
         }
-        if chosen_res is not None:
-            pending = {**base, "thumb_b64": None, "pending": True}
+        dense = _cells(pair) >= DENSE_CELL_THRESHOLD
+        if i != pick_i or chosen_res is not None:
+            # pending candidates say WHY they are pending: "dense_grid" (cell
+            # count pre-judgment, never auto-attempted) or "click_to_compute"
+            # (rendered after the chosen one).
+            pending = {**base, "thumb_b64": None, "pending": True,
+                       "pending_reason": "dense_grid" if dense else "click_to_compute"}
             if entry.get("escalated"):
                 pending["escalated"] = True
             candidates.append(pending)
         else:
-            # v2.5 speed pass (owner direction): a dense candidate (>= 65,536
-            # cells) is attempted like any other — the 20 s dense-grid budget is
-            # the safety net, not a pre-filter.  A grid that does hit the budget
-            # is recorded as failed (reason dense_grid_budget) and the loop
-            # moves on to the next plan entry.
             t_cand = time.perf_counter()
             try:
                 res = run_stage_a(rgba, palette_size=ps, a0_result=a0,
@@ -739,6 +753,8 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
                                    "reason": "dense_grid_budget",
                                    "message": str(e), "budget": det,
                                    "ms": round((time.perf_counter() - t_cand) * 1000, 1)})
+                nxt = [j for j in attempt_order if j > i]
+                pick_i = nxt[0] if nxt else None
                 continue
             cand = {**base,
                     "cols": int(res.idx.shape[1]), "rows": int(res.idx.shape[0]),
@@ -750,7 +766,7 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
             chosen_res = res
             chosen_pair = pair
             chosen_index = idx
-        if sum(1 for c in candidates if not c.get("failed")) >= 3:
+        if chosen_res is not None and len(candidates) >= max(3, chosen_index + 1):
             break
 
     if chosen_res is None:
@@ -1018,6 +1034,7 @@ def handle_preview(store, pid: str, body: dict[str, Any], fid: str = "0",
                 if cand and ci < len(cand):
                     c = dict(cand[ci])
                     c.pop("pending", None)
+                    c.pop("pending_reason", None)
                     c.update({"thumb_b64": None, "failed": True,
                               "reason": "dense_grid_budget", "message": str(e),
                               "budget": det,
@@ -1037,6 +1054,7 @@ def handle_preview(store, pid: str, body: dict[str, Any], fid: str = "0",
                 c = dict(cand[ci])
                 if c.get("pending") or c.get("failed") or not c.get("thumb_b64"):
                     c.pop("pending", None)
+                    c.pop("pending_reason", None)
                     c.pop("failed", None)
                     c.pop("reason", None)
                     c.pop("message", None)
