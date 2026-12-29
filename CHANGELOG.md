@@ -45,6 +45,10 @@ byte-stable since v0.1.0 and every release keeps the golden corpus at 0 diff.
   (unreadable input → `E_INPUT_FORMAT` exit 2, non-finite angle/size/fps → `E_BAD_*`, GIF delay
   clamp, transparent-frame sheet remap skip, `.tres` name escaping), Studio records
   `sheet_register_failed` / `a1_cache_save_failed` warnings instead of swallowing them.
+- **Filename safety (path traversal)** — `GridLockSaveAssets` validates `filename_prefix` with
+  `_safe_prefix_parts`: absolute paths, drive letters and `.` / `..` components are rejected
+  (`E_BAD_PREFIX`), and each component is sanitized, so the node cannot write outside the
+  output directory.
 - **Known limits, honestly:** the macOS arm64 bundle is built by CI only (`continue-on-error`) and
   is not manually verified; the example ComfyUI workflow ships with default widget values (set
   `mode=snap`, `manual_pitch=3.0`, `bg_model=gradient`, `alpha_cutoff=200` and wire the mask for an

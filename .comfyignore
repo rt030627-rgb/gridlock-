@@ -29,3 +29,22 @@ gridlock/server/static/
 dist-web/
 
 # examples/ (the ComfyUI workflow JSON) is kept: it is tiny and useful to users.
+
+# Modules the two nodes never import (CLI / desktop app / MCP / Studio server only).
+# Kept in git for the desktop app and tests; not needed to run the two ComfyUI nodes.
+gridlock/cli.py
+gridlock/batch.py
+gridlock/aseprite_io.py
+gridlock/parts.py
+gridlock/parts_export.py
+gridlock/seam.py
+gridlock/mcp_server.py
+gridlock/mcp_tools.py
+gridlock/web_bridge.py
+gridlock/bench/
+gridlock/server/app.py
+gridlock/server/bridge.py
+gridlock/server/errors.py
+gridlock/server/parts_state.py
+gridlock/server/security.py
+gridlock/server/smoke.py
