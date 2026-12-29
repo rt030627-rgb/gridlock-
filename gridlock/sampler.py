@@ -710,6 +710,10 @@ def _mixel_scan(rgba: np.ndarray, fg: np.ndarray,
         labl = np.zeros((B, n), dtype=np.int64)
         active = valid.copy()
         for it in range(12):
+            # v2.5 round 12: every cell has converged → the remaining iterations
+            # change nothing (upd is all False), so stop early (bit-identical).
+            if not active.any():
+                break
             dd = ((ll[:, :, None, :] - c[:, None, :, :]) ** 2).sum(axis=-1)
             new_lab = np.argmin(dd, axis=-1)
             conv = np.all(new_lab == labl, axis=1) & (it > 0)

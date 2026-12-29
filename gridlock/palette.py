@@ -80,6 +80,10 @@ def kmeans_pp(
     # argsort (same index order inside each cluster as the boolean mask, so the
     # weighted sums are bit-identical).
     p2 = np.einsum("ij,ij->i", points, points)
+    # v2.5 round 12: the cluster update multiplies every point by its weight in
+    # every iteration; the weights never change, so the product is computed once
+    # (same elementwise product → bit-identical sums).
+    pw = points * weights[:, None]
     _CH = 4096
     rows_all = np.arange(_CH)
     for _ in range(max_iter):
@@ -124,7 +128,7 @@ def kmeans_pp(
                 continue
             idx = order[a:b]
             w = weights[idx]
-            new_c = (points[idx] * w[:, None]).sum(axis=0) / max(1e-12, w.sum())
+            new_c = pw[idx].sum(axis=0) / max(1e-12, w.sum())
             moved = max(moved, float(np.linalg.norm(new_c - centers[j])))
             centers[j] = new_c
         labels = new_labels
@@ -309,13 +313,21 @@ def palette_from_rgb(rgb: list[tuple[int, int, int]] | np.ndarray) -> PaletteRes
 
 
 def assign_indices(cell_lab: np.ndarray, opaque: np.ndarray, palette: PaletteResult) -> np.ndarray:
-    """Assign each opaque cell to nearest palette colour (idx1 = palette index + 1)."""
+    """Assign each opaque cell to nearest palette colour (idx1 = palette index + 1).
+
+    v2.5 round 12: only the opaque cells are measured (a transparent-heavy grid
+    like a 72 % alpha sprite has 28 % foreground cells).  The per-cell
+    arithmetic is unchanged, so the result is bit-identical.
+    """
     idx = np.zeros(cell_lab.shape[:2], dtype=np.uint8)
     if palette.k == 0:
         return idx
-    d = np.sqrt(((cell_lab[:, :, None, :] - palette.oklab[None, None, :, :]) ** 2).sum(axis=-1))
-    best = np.argmin(d, axis=-1).astype(np.uint8) + 1
-    idx = np.where(opaque, best, 0).astype(np.uint8)
+    m = np.asarray(opaque, dtype=bool)
+    if not m.any():
+        return idx
+    pts = cell_lab[m]
+    d = np.sqrt(((pts[:, None, :] - palette.oklab[None, :, :]) ** 2).sum(axis=-1))
+    idx[m] = np.argmin(d, axis=-1).astype(np.uint8) + 1
     return idx
 
 

@@ -451,6 +451,61 @@ def _thumb_b64(res: StageAResult) -> str:
     return _b64(png)
 
 
+def cand_cache_key(ci: int, ps, outline: str, dither: bool,
+                   pitch_x: float, pitch_y: float, phase_x: float, phase_y: float,
+                   cols: int, rows: int, orph: float, prot_cells: int,
+                   palette_lock: bool, fkey: dict) -> list:
+    """v2.5 round 12: the inputs a candidate render depends on (cache identity)."""
+    return [
+        "cand", int(ci), ps, outline, bool(dither),
+        round(float(pitch_x), 6), round(float(pitch_y), 6),
+        round(float(phase_x), 6), round(float(phase_y), 6),
+        int(cols), int(rows), round(float(orph), 6),
+        int(prot_cells), bool(palette_lock),
+        fkey.get("source_hash"), fkey.get("mask_version"),
+        fkey.get("hitl_version"), fkey.get("bg_remove"),
+    ]
+
+
+def _cand_cache_path(store, pid: str, fid: str, ci: int):
+    from .frames import state_dir
+
+    return state_dir(store, pid, fid) / "cand_cache" / f"{ci}.json"
+
+
+def load_cand_cache(store, pid: str, fid: str, ci: int, key: list) -> dict[str, Any] | None:
+    """v2.5 round 12: the rendered result of one candidate, keyed by its inputs."""
+    p = _cand_cache_path(store, pid, fid, ci)
+    if not p.exists():
+        return None
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if d.get("key") != key:
+        return None
+    payload = d.get("payload")
+    return payload if isinstance(payload, dict) else None
+
+
+def save_cand_cache(store, pid: str, fid: str, ci: int, key: list,
+                    payload: dict[str, Any]) -> None:
+    p = _cand_cache_path(store, pid, fid, ci)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    body = {k: v for k, v in payload.items() if k != "candidates"}
+    p.write_text(json.dumps({"key": key, "payload": body}, ensure_ascii=False),
+                 encoding="utf-8")
+
+
+def clear_cand_cache(store, pid: str, fid: str = "0") -> None:
+    from .frames import state_dir
+
+    d = state_dir(store, pid, fid) / "cand_cache"
+    if d.exists():
+        for f in d.glob("*.json"):
+            f.unlink(missing_ok=True)
+
+
 def _pair_gap_ambiguous(pairs: list[dict[str, Any]]) -> bool:
     """v0.3.0 Step 1: top-1 vs top-2 candidate score gap < 0.03 counts as ambiguous."""
     if len(pairs) < 2:
@@ -645,9 +700,12 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
     img_w, img_h = int(rgba.shape[1]), int(rgba.shape[0])
     plan = _candidate_plan(pairs, img_w, img_h)
 
+    # v2.5 round 12 (owner direction 1): render ONLY the first candidate that
+    # succeeds; the rest of the top-3 list stays as "click to compute"
+    # placeholders (pending=True, no thumbnail).  Clicking one runs the same
+    # Stage A for its grid in handle_preview and caches the result.
     for entry in plan:
         check_cancel(cancel_event)
-        t_cand = time.perf_counter()
         pair = entry["pair"]
         idx = len(candidates)
         base = {
@@ -657,31 +715,38 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
             "cols": int(pair["cols"]), "rows": int(pair["rows"]),
             "score": float(pair.get("score", 0.0)),
         }
-        # v2.5 speed pass (owner direction): a dense candidate (>= 65,536 cells)
-        # is attempted like any other — the 20 s dense-grid budget is the
-        # safety net, not a pre-filter.  A grid that does hit the budget is
-        # recorded as failed (reason dense_grid_budget) and the loop moves on.
-        try:
-            res = run_stage_a(rgba, palette_size=ps, a0_result=a0,
-                              grid_override=_grid_override(pair),
-                              orphan_max_delta_e=orphan_max_delta_e,
-                              progress_cb=lambda st: progress_mod.set_progress(pid, st),
-                              cancel_event=cancel_event)
-        except BudgetExceeded as e:
-            det = e.details() if hasattr(e, "details") else {"reason": str(e)}
-            candidates.append({**base, "thumb_b64": None, "failed": True,
-                               "reason": "dense_grid_budget",
-                               "message": str(e), "budget": det,
-                               "ms": round((time.perf_counter() - t_cand) * 1000, 1)})
-            continue
-        cand = {**base,
-                "cols": int(res.idx.shape[1]), "rows": int(res.idx.shape[0]),
-                "thumb_b64": _thumb_b64(res),
-                "ms": round((time.perf_counter() - t_cand) * 1000, 1)}
-        if entry.get("escalated"):
-            cand["escalated"] = True
-        candidates.append(cand)
-        if chosen_res is None:
+        if chosen_res is not None:
+            pending = {**base, "thumb_b64": None, "pending": True}
+            if entry.get("escalated"):
+                pending["escalated"] = True
+            candidates.append(pending)
+        else:
+            # v2.5 speed pass (owner direction): a dense candidate (>= 65,536
+            # cells) is attempted like any other — the 20 s dense-grid budget is
+            # the safety net, not a pre-filter.  A grid that does hit the budget
+            # is recorded as failed (reason dense_grid_budget) and the loop
+            # moves on to the next plan entry.
+            t_cand = time.perf_counter()
+            try:
+                res = run_stage_a(rgba, palette_size=ps, a0_result=a0,
+                                  grid_override=_grid_override(pair),
+                                  orphan_max_delta_e=orphan_max_delta_e,
+                                  progress_cb=lambda st: progress_mod.set_progress(pid, st),
+                                  cancel_event=cancel_event)
+            except BudgetExceeded as e:
+                det = e.details() if hasattr(e, "details") else {"reason": str(e)}
+                candidates.append({**base, "thumb_b64": None, "failed": True,
+                                   "reason": "dense_grid_budget",
+                                   "message": str(e), "budget": det,
+                                   "ms": round((time.perf_counter() - t_cand) * 1000, 1)})
+                continue
+            cand = {**base,
+                    "cols": int(res.idx.shape[1]), "rows": int(res.idx.shape[0]),
+                    "thumb_b64": _thumb_b64(res),
+                    "ms": round((time.perf_counter() - t_cand) * 1000, 1)}
+            if entry.get("escalated"):
+                cand["escalated"] = True
+            candidates.append(cand)
             chosen_res = res
             chosen_pair = pair
             chosen_index = idx
@@ -738,6 +803,18 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
             save_a1(store, pid, "0", fkey0, candidates)
         except Exception:  # noqa: BLE001 - record the failure instead of swallowing it
             state["result"].setdefault("warnings", []).append("a1_cache_save_failed")
+        try:
+            fkey_now = cache_mod.frame_key(store, pid, "0", bg_remove="auto")
+            save_cand_cache(
+                store, pid, "0", chosen_index,
+                cand_cache_key(chosen_index, ps, "none", False,
+                               chosen_pair["pitch_x"], chosen_pair["pitch_y"],
+                               chosen_pair["phase_x"], chosen_pair["phase_y"],
+                               int(chosen_res.idx.shape[1]), int(chosen_res.idx.shape[0]),
+                               float(orphan_max_delta_e), 0, False, fkey_now),
+                state["result"])
+        except Exception:  # noqa: BLE001
+            pass
     # v0.3.0 Step 3: the main upload is sheet frame "0"
     try:
         from . import sheet as sheet_mod
@@ -784,11 +861,9 @@ def handle_preview(store, pid: str, body: dict[str, Any], fid: str = "0",
         cand = state.get("candidates") or []
     ci = int(body.get("candidate_index", state.get("selected", {}).get("index", 0)))
     ci = max(0, min(ci, len(cand) - 1)) if cand else 0
-    # v2.5 owner re-check 9: a candidate that was skipped/failed (dense-grid
-    # budget) has no grid result — never run the preview on it; use the first
-    # candidate that actually succeeded instead.
-    if cand and cand[ci].get("failed"):
-        ci = next((i for i, c in enumerate(cand) if not c.get("failed")), ci)
+    # v2.5 round 12: a failed candidate (dense-grid budget) is retried when it
+    # is clicked — preview runs its grid again and clears the failure on
+    # success, or records it again on the next timeout.
     pair = cand[ci] if cand else state["result"]["grid"]
     pitch_x = float(body.get("pitch_x", pair["pitch_x"]))
     pitch_y = float(body.get("pitch_y", pair["pitch_y"]))
@@ -857,6 +932,8 @@ def handle_preview(store, pid: str, body: dict[str, Any], fid: str = "0",
     budget = snap_time_budget(rgba.shape[1], rgba.shape[0]) if mode == "snap" else None
 
     prot = None
+    cache_key = None
+    cached_payload = None
     if mode == "pixelize":
         target = int(body.get("target_size", 32) or 32)
         target = max(2, min(target, 1024))
@@ -915,16 +992,61 @@ def handle_preview(store, pid: str, body: dict[str, Any], fid: str = "0",
         )
     else:
         prot = load_protected(store, pid, rows, cols, fid)
-        res = run_stage_a(
-            rgba, palette_size=ps, a0_result=a0,
-            grid_override={"pitch_x": pitch_x, "pitch_y": pitch_y, "phase_x": phase_x,
-                           "phase_y": phase_y, "cols": cols, "rows": rows},
-            outline_mode=outline, dither=dither, orphan_max_delta_e=orph,
-            palette_lock=palette_lock, protected=prot, progress_cb=_pg,
-            cancel_event=cancel_event, time_budget_s=budget,
-        )
+        # v2.5 round 12: a candidate rendered once is cached per (grid, params,
+        # frame key) — clicking the same candidate again returns the cached
+        # result instead of re-running Stage A.
+        cache_key = cand_cache_key(
+            ci, ps, outline, dither, pitch_x, pitch_y, phase_x, phase_y,
+            cols, rows, orph, int(prot.sum()) if prot is not None else 0,
+            bool(palette_lock), fkey)
+        cached_payload = load_cand_cache(store, pid, fid, ci, cache_key)
+        if cached_payload is None:
+            from ..cancel import BudgetExceeded
 
-    g_ = res.grid
+            t_prev = time.perf_counter()
+            try:
+                res = run_stage_a(
+                    rgba, palette_size=ps, a0_result=a0,
+                    grid_override={"pitch_x": pitch_x, "pitch_y": pitch_y, "phase_x": phase_x,
+                                   "phase_y": phase_y, "cols": cols, "rows": rows},
+                    outline_mode=outline, dither=dither, orphan_max_delta_e=orph,
+                    palette_lock=palette_lock, protected=prot, progress_cb=_pg,
+                    cancel_event=cancel_event, time_budget_s=budget,
+                )
+            except BudgetExceeded as e:
+                det = e.details() if hasattr(e, "details") else {"reason": str(e)}
+                if cand and ci < len(cand):
+                    c = dict(cand[ci])
+                    c.pop("pending", None)
+                    c.update({"thumb_b64": None, "failed": True,
+                              "reason": "dense_grid_budget", "message": str(e),
+                              "budget": det,
+                              "ms": round((time.perf_counter() - t_prev) * 1000, 1)})
+                    cand[ci] = c
+                    state["candidates"] = cand
+                    try:
+                        from . import compute as compute_mod2
+
+                        with compute_mod2.commit_lock(pid):
+                            frames_mod.save_state(store, pid, fid, state)
+                        save_a1(store, pid, fid, fkey, cand)
+                    except Exception:  # noqa: BLE001
+                        pass
+                raise
+            if cand and ci < len(cand):
+                c = dict(cand[ci])
+                if c.get("pending") or c.get("failed") or not c.get("thumb_b64"):
+                    c.pop("pending", None)
+                    c.pop("failed", None)
+                    c.pop("reason", None)
+                    c.pop("message", None)
+                    c.pop("budget", None)
+                    c["thumb_b64"] = _thumb_b64(res)
+                    c["ms"] = round((time.perf_counter() - t_prev) * 1000, 1)
+                    cand[ci] = c
+                    state["candidates"] = cand
+
+    g_ = res.grid if cached_payload is None else None
     params = {"candidate_index": ci, "palette_size": ps, "outline": outline,
               "dither": dither, "phase_dx": float(body.get("phase_dx", 0.0)),
               "phase_dy": float(body.get("phase_dy", 0.0)),
@@ -934,24 +1056,57 @@ def handle_preview(store, pid: str, body: dict[str, Any], fid: str = "0",
               "protected_cells": int(prot.sum()) if prot is not None else 0,
               "manual": manual if mode == "snap" else None}
     rev = int(store.read_meta(pid).get("revision", 1))
-    payload = result_payload(res, revision=rev, image=state.get("image"),
-                             candidates=cand,
-                             ambiguous=bool(state.get("ambiguous")) and manual is None and mode == "snap",
-                             params=params)
-    payload["manual"] = manual if mode == "snap" else None
-    payload["frame_id"] = fid
-    payload["protected_keys"] = mask_keys(store, pid, res.idx.shape[0], res.idx.shape[1], fid)
-    # v0.5.5: suggestion list comes from the source-level A0 (cached by source_hash)
-    attach_hitl(payload, store, pid, fid, a0.rgba, a0)
-    state["result"] = payload
-    state["manual"] = manual if mode == "snap" else None
-    state["selected"] = {"index": ci, "grid": {
-        "pitch_x": float(g_.pitch_x), "pitch_y": float(g_.pitch_y),
-        "phase_x": float(g_.phase_x), "phase_y": float(g_.phase_y),
-        "cols": int(res.idx.shape[1]), "rows": int(res.idx.shape[0]),
-        "score": pair.get("score", 0.0)}}
-    state["params"] = params
-    state["cache_key"] = fkey
+    if cached_payload is not None:
+        payload = dict(cached_payload)
+        payload["candidates"] = cand
+        payload["revision"] = rev
+        payload["image"] = state.get("image")
+        payload["params"] = params
+        payload["manual"] = manual if mode == "snap" else None
+        payload["frame_id"] = fid
+        _pc, _pr = int(payload["size"][0]), int(payload["size"][1])
+        payload["protected_keys"] = mask_keys(store, pid, _pr, _pc, fid)
+        attach_hitl(payload, store, pid, fid, a0.rgba, a0)
+        gsel = dict(payload.get("grid") or {})
+        state["result"] = payload
+        state["manual"] = manual if mode == "snap" else None
+        state["selected"] = {"index": ci, "grid": {
+            "pitch_x": float(gsel.get("pitch_x", pitch_x)),
+            "pitch_y": float(gsel.get("pitch_y", pitch_y)),
+            "phase_x": float(gsel.get("phase_x", phase_x)),
+            "phase_y": float(gsel.get("phase_y", phase_y)),
+            "cols": _pc, "rows": _pr,
+            "score": (pair.get("score", 0.0) if isinstance(pair, dict) else 0.0)}}
+        state["params"] = params
+        state["cache_key"] = fkey
+        if cand:
+            state["candidates"] = cand
+    else:
+        payload = result_payload(res, revision=rev, image=state.get("image"),
+                                 candidates=cand,
+                                 ambiguous=bool(state.get("ambiguous")) and manual is None and mode == "snap",
+                                 params=params)
+        payload["manual"] = manual if mode == "snap" else None
+        payload["frame_id"] = fid
+        payload["protected_keys"] = mask_keys(store, pid, res.idx.shape[0], res.idx.shape[1], fid)
+        # v0.5.5: suggestion list comes from the source-level A0 (cached by source_hash)
+        attach_hitl(payload, store, pid, fid, a0.rgba, a0)
+        state["result"] = payload
+        state["manual"] = manual if mode == "snap" else None
+        state["selected"] = {"index": ci, "grid": {
+            "pitch_x": float(g_.pitch_x), "pitch_y": float(g_.pitch_y),
+            "phase_x": float(g_.phase_x), "phase_y": float(g_.phase_y),
+            "cols": int(res.idx.shape[1]), "rows": int(res.idx.shape[0]),
+            "score": pair.get("score", 0.0)}}
+        state["params"] = params
+        state["cache_key"] = fkey
+        if cand:
+            state["candidates"] = cand
+        if cache_key is not None:
+            try:
+                save_cand_cache(store, pid, fid, ci, cache_key, payload)
+            except Exception:  # noqa: BLE001
+                pass
     if cand:
         try:
             save_a1(store, pid, fid, fkey, cand)

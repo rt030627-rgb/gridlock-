@@ -63,11 +63,12 @@ def test_skipped_candidate_shows_placeholder_not_broken_img():
     m = re.search(r"function renderCandidates\(\)(.*?)\n  \}\n", js, re.S)
     assert m, "renderCandidates not found"
     body = m.group(1)
-    assert "cand-thumb-ph" in body and 'cand.thumbSkipped' in body
+    # v2.5 round 12: the placeholder is the "click to compute" / failed state.
+    assert "cand-thumb-ph" in body and "cand.clickToCompute" in body
     assert 'img.src = "data:image/png;base64," + c.thumb_b64' in body
     assert 'img.src = c.thumb_b64 ? ("data:image/png;base64," + c.thumb_b64) : ""' not in body
     assert ".cand .cand-thumb-ph" in css and "width: 54px; height: 54px" in css
-    assert i18n.count('"cand.thumbSkipped"') == 4
+    assert i18n.count('"cand.clickToCompute"') == 4
 
 
 # --- 2) browser renderer -----------------------------------------------------
@@ -255,12 +256,12 @@ def test_cli_face_options_report_pitch_and_escalate(tmp_path, capsys, monkeypatc
     assert payload2["faces"]["front"]["escalated"] is True
 
 
-def test_i18n_has_283_keys_with_pitch_label():
+def test_i18n_has_284_keys_with_pitch_label():
     js = (ROOT / "gridlock/server/static/js/i18n.js").read_text(encoding="utf-8")
     keys = re.findall(r'"([a-zA-Z0-9_]+\.[a-zA-Z0-9_]+)"\s*:', js)
     from collections import Counter
 
     counts = Counter(keys)
     assert all(v == 4 for v in counts.values()), [k for k, v in counts.items() if v != 4]
-    assert len(counts) == 283
+    assert len(counts) == 284  # v2.5 round 12: +clickToCompute +retryHint -thumbSkipped
     assert counts.get("view3d.facePitch") == 4

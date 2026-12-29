@@ -135,7 +135,10 @@ def test_frame_add_payload_has_candidates_bg_and_timings(tmp_path):
         j = c.get(f"/api/projects/v42/sheet/frames/{fid}").json()
         cands = j.get("candidates") or []
         assert len(cands) == 3, (fid, len(cands))
-        assert all(c_["thumb_b64"] for c_ in cands)
+        # v2.5 round 12: only the first candidate is rendered up front; the rest
+        # are "click to compute" placeholders without a thumbnail.
+        assert cands[0]["thumb_b64"]
+        assert all(c_.get("pending") is True or c_["thumb_b64"] for c_ in cands[1:])
         assert j.get("bg_mode") and j["bg_mode"] != "—", (fid, j.get("bg_mode"))
         assert float(j.get("timings_ms", {}).get("a1_ms", 0)) > 0, (fid, j.get("timings_ms"))
 
@@ -319,8 +322,9 @@ def test_e2e_frame_candidates_and_auto_sync(tmp_path):
                                  timeout=120000)
             time.sleep(1.0)
             # frame 3 (active after add): candidates rendered + bg/time not empty
-            n = pg.evaluate("document.querySelectorAll('#candidates img').length")
+            n = pg.evaluate("document.querySelectorAll('#candidates .cand').length")
             assert n == 3, n
+            assert pg.evaluate("document.querySelectorAll('#candidates img').length") == 1
             info = pg.inner_text("#info")
             assert "solid" in info or "—" not in info.split("bg")[1].split("\n")[0], info
             # the time row must be > 0 ms ("0 ms" as a raw substring also matches
@@ -332,7 +336,7 @@ def test_e2e_frame_candidates_and_auto_sync(tmp_path):
             for i in (2, 1):
                 pg.click(f"#filmstrip .fchip:nth-child({i})")
                 time.sleep(1.2)
-                assert pg.evaluate("document.querySelectorAll('#candidates img').length") == 3
+                assert pg.evaluate("document.querySelectorAll('#candidates .cand').length") == 3
                 assert "solid" in pg.inner_text("#info")
 
             # frame 1: manual pitch 1,1 then 자동 복귀 → inputs follow auto grid

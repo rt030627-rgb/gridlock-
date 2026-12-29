@@ -146,10 +146,16 @@ def test_upload_candidate_budget_failure_does_not_fail_upload(tmp_path, monkeypa
     assert ok, cands
     assert j["params"]["candidate_index"] == ok[0]
     assert j["size"] == [cands[ok[0]]["cols"], cands[ok[0]]["rows"]]
-    # preview on the selected candidate works (never runs the failed one)
+    # v2.5 round 12: preview on the selected (successful) candidate works;
+    # clicking the failed dense candidate retries it and reports the budget again.
     pv = c.post("/api/projects/p1/stage-a/preview",
-                json={"candidate_index": 0}, headers=h)
+                json={"candidate_index": ok[0]}, headers=h)
     assert pv.status_code == 200, pv.text
+    # (the fake dense pair is 300x300 while the sprite is 64x48, so the retry
+    # passes the candidate's own grid size — the UI recomputes the same numbers)
+    retry = c.post("/api/projects/p1/stage-a/preview",
+                   json={"candidate_index": 0, "cols": 300, "rows": 300}, headers=h)
+    assert retry.status_code == 400 and retry.json()["error_code"] == "E_DENSE_GRID_BUDGET"
 
 
 def test_pixelize_candidate_is_marked_fallback(tmp_path):
@@ -353,7 +359,7 @@ def test_i18n_parity_and_face_keys():
 
     counts = Counter(keys)
     assert all(v == 4 for v in counts.values()), [k for k, v in counts.items() if v != 4]
-    assert len(counts) == 283  # 281 + cand.thumbSkipped + view3d.facePitch (round 10)
+    assert len(counts) == 284  # v2.5 round 12: 283 + clickToCompute + retryHint - thumbSkipped
     for k in ("view3d.facesTitle", "view3d.facesHint", "view3d.facesDisabled",
               "view3d.faceFront", "view3d.faceBack", "view3d.faceLeft",
               "view3d.faceRight", "view3d.faceTop", "view3d.faceBottom",
