@@ -14,7 +14,8 @@ def test_tool_comfy_metadata():
     assert comfy["PublisherId"] == "rt030627-rgb"
     assert comfy["DisplayName"] == "GridLock"
     assert data["project"]["name"] == "gridlock"
-    assert data["project"]["version"] == "0.7.0"
+    import gridlock
+    assert data["project"]["version"] == gridlock.__version__  # single source, not a frozen number
     assert data["project"]["urls"]["Repository"] == "https://github.com/rt030627-rgb/gridlock-"
 
 
