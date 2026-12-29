@@ -1079,14 +1079,16 @@
       meta.innerHTML = "<b>" + c.cols + "×" + c.rows + "</b> · " + Number(c.pitch_x).toFixed(2) + tag +
         "<br>score " + Number(c.score || 0).toFixed(3);
       if (c.failed) {
+        // v2.5 round 14: the card stays within two lines — a short reason on the
+        // card; the full guidance (raise pitch / lower Pixelize) moves to the
+        // tooltip (title) and the click toast.  The internal code stays only in
+        // the tooltip, never on the card.
+        const code = (c.budget && c.budget.reason) || c.reason || "";
+        d.title = t("cand.failedDetail") + (code ? " (" + code + ")" : "");
         const why = document.createElement("div");
         why.className = "cand-reason";
-        why.textContent = c.message || t("cand.budgetSkipped");
+        why.textContent = t("cand.failedShort");
         meta.appendChild(why);
-        const retry = document.createElement("div");
-        retry.className = "cand-reason";
-        retry.textContent = t("cand.retryHint");
-        meta.appendChild(retry);
       } else if (isPending && c.pending_reason === "dense_grid") {
         // v2.5 round 13: say why this card was not computed automatically
         const why = document.createElement("div");
@@ -1096,7 +1098,10 @@
       }
       d.appendChild(meta);
       // pending → compute on click; failed → retry; computed → select.
-      d.addEventListener("click", function () { selectCandidate(i); });
+      d.addEventListener("click", function () {
+        if (c.failed) toast(t("cand.failedDetail"), true, {sticky: true});
+        selectCandidate(i);
+      });
       el.appendChild(d);
     });
   }

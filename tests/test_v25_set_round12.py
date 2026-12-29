@@ -176,11 +176,13 @@ def test_candidate_card_states_and_no_skipped_wording():
     js = (ROOT / "gridlock/server/static/js/app.js").read_text(encoding="utf-8")
     i18n = (ROOT / "gridlock/server/static/js/i18n.js").read_text(encoding="utf-8")
     css = (ROOT / "gridlock/server/static/styles.css").read_text(encoding="utf-8")
-    assert "cand.clickToCompute" in js and "cand.retryHint" in js
+    assert "cand.clickToCompute" in js
     assert "isPending" in js and "cand.pending" in css
     assert i18n.count('"cand.clickToCompute"') == 4
     assert i18n.count('"cand.retryHint"') == 4
+    # v2.5 round 14: the failed card shows cand.failedShort (retryHint is no
+    # longer a second line on the card)
     assert "건너뜀" not in i18n
     assert "thumbSkipped" not in i18n and "thumbSkipped" not in js
     # every pending/failed card is clickable (retry), no dead cards
-    assert "d.addEventListener(\"click\", function () { selectCandidate(i); })" in js
+    assert 'd.addEventListener("click"' in js and "selectCandidate(i)" in js
