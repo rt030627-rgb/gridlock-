@@ -245,48 +245,21 @@ jobs:
             exchange → sample upload / Stage A → PNG export).
 
             - **CI smoke test:** passed
-            - **Real-machine verification:** owner-verified on 0.7.0 — MCP server install and
-              use (`pip install -e ".[mcp]"`, `gridlock mcp`, four tools) and the desktop app
-              on Windows x64; the macOS arm64 bundle is a best-effort CI build and not
-              manually verified.
-            - **Verification:** `pytest -q` (632 passed · 1 skipped locally, with Playwright and
-              the optional MCP extra) · `check_golden.py --check` (168 cases, 0 diff) ·
-              `check_licenses.py` (0 copyleft) · `check_version.py` · `build_web.py` (44 files)
+            - **Real-machine verification:** owner-verified on the 2.5 set (2026-12-30) — the desktop app on Windows x64; the macOS arm64 bundle is a best-effort CI build and not manually verified.
+            - **Verification:** `pytest -q` (751 passed · 4 skipped locally, with Playwright and the optional MCP extra) · `check_golden.py --check` (168 cases, 0 diff) · `check_licenses.py` (0 copyleft) · `check_version.py` · `build_web.py` (48 files)
             - **Checksums:** see `SHA256SUMS.txt`
-            - **v0.7.0 — CLI automation (JSON + exit codes):** every CLI command accepts `--json`
-              (`ok`, `command`, `exit_code`, `input`, `outputs`, `pitch`, `palette_count`,
-              `warnings`, `mixel_warning`, `error{code,message}`) and exits with a reason-specific
-              code (0 ok, 2 bad input, 3 ambiguous grid / partial batch, 6 not found, 7 conversion
-              failed, 8 output write failed).
-            - **v0.7.0 — folder batch:** `gridlock batch <folder> -o <out>` (`--recursive`
-              includes sub-folders, relative paths preserved); one failing file does not stop the
-              run — its entry records `error_code` / `error_message`; `--json` adds `outcome`
-              (`ok` / `ambiguous` / `partial_failure` / `failed`), `summary` and `files`;
-              `--pitch-lock` locks the first good frame's pitch for the whole folder and `--pitch`
-              sets it explicitly (next to `--palette-lock`).
-            - **v0.7.0 — MCP server (optional extra):** `pip install -e ".[mcp]"` then
-              `gridlock mcp` (stdio) exposes four tools — `convert`, `batch`, `sheet`, `parts` —
-              returning the same `--json` contract. Core dependencies stay numpy + Pillow.
-              GridLock is not on PyPI (the PyPI `gridlock` is another package).
-            - **v0.7.0 — stabilisation:** `mixel_warning` exceptions are recorded as
-              `mixel_warning_failed` instead of being swallowed, tautology tests fixed, legacy code
-              cleanup, README palette-count caption corrected (16 colours + transparent = 17).
-            - **Carried from 0.6.5:** Parts Split (Beta), `mixel_warning`, sheet `lock_grid`,
-              `shared_order` atlas palette mode, accordion Studio panel.
-            - **Accuracy:** Gate A1 `clean_nearest` 100% · Gate A2 `grid_exact` mean 0.8828
-              (16 corruption categories, ≥ 80% pass)
-            - **Platforms:** Windows x64 zip is attached. The macOS arm64 zip is built on
-              GitHub's `macos-15` (Apple Silicon) runner as a best-effort job
-              (`continue-on-error`).
-            - **ComfyUI custom node:** submitted to the ComfyUI Registry and still under review
-              (0.6.5 Pending) — install manually with `git clone` this repo into
-              `ComfyUI/custom_nodes/gridlock-` and restart ComfyUI. The example workflow ships
-              with default widget values — for an RGBA cutout set `mode=snap`,
-              `manual_pitch=3.0`, `bg_model=gradient`, cleanup toggles on, `alpha_cutoff=200`,
-              and wire `LoadImage.MASK → GridLockNormalize.mask`.
-            - **Windows first run (Mark-of-the-Web):** if the download shows
-              "Windows protected your PC" → **More info** → **Run anyway**. If
-              `Python.Runtime.dll` is still blocked, tick **Unblock** in the ZIP
-              properties before extracting, or run
-              `Get-ChildItem -Path "<extracted folder>" -Recurse | Unblock-File`
-              in PowerShell.
+            - **v0.7.5 — fixed palette matching:** `--palette-file` on `snap` / `pixelize` / `sheet` / MCP locks every opaque pixel to the colours of a `.gpl` / Lospec `.hex` / `.pal` palette file; `--json` reports `palette_source: "file"`.
+            - **v0.7.5 — one pitch for the whole set:** `gridlock sheet --pitch K[KX,KY]` or `--pitch-lock` (the first frame's pitch) samples every frame on that pitch; `sheet.json` records `pitch_locked`, `pitch`, `pitch_source`.
+            - **v0.7.5 — feet baseline alignment:** `gridlock sheet --align-baseline` shifts each frame so its lowest opaque row (feet) stands on one ground line; `sheet.json` records `baseline_aligned`, `baseline`, per-frame `baseline_shifts`.
+            - **v0.7.5 — tile seam check:** `gridlock seam` wraps each tile and compares its left/right and top/bottom edges (mismatch ratio, max ΔE, positions); exit 4 when a seam is found, `--tol` / `--report`.
+            - **v0.7.5 — engine metadata export:** `gridlock sheet --engine godot` writes a Godot 4 `SpriteFrames` `sheet_frames.tres` next to the sheet (`--engine-animation`, `--engine-fps`, `--engine-no-loop`).
+            - **v0.7.5 — 3D preview and per-face textures:** `gridlock view3d` and the Studio *3D preview* put the 1× sprite on a cube / box / plane / octa (nearest sampling) with rotation preview, per-face texture slots (cube / box) and `.obj` + `.mtl` + 1× PNG or rotation GIF export.
+            - **v0.7.5 — quality lint (advisory only — validation pending):** a deterministic pass/fail `quality_lint` report (7 checks, no score). Not for automatic judgement until a human-evaluation set validates it.
+            - **v0.7.5 — dense-grid budget and lazy candidates:** a 20 s Stage A budget for dense grids with the reason recorded (`budget`); candidates denser than `CANDIDATE_AUTO_MAX_CELLS` (150,000 cells) stay **pending** (`pending_reason: "dense_grid"`) until clicked; the best candidate at or below the cap is rendered first; the others are click-to-compute with a per-candidate cache; a failed candidate can be retried by clicking again.
+            - **v0.7.5 — UI wording and i18n cleanup:** always-visible explanations cut to one line (full text in the tooltip and a click toast), the face-texture file picker localized in 4 languages, one-line candidate failure cards (detail in tooltip/toast), i18n 4 languages 297 keys with parity.
+            - **Carried from 0.7.0:** CLI `--json` + reason-specific exit codes, folder batch, MCP server (optional extra), stabilisation.
+            - **Carried from 0.6.5:** Parts Split (Beta), `mixel_warning`, sheet `lock_grid`, `shared_order` atlas palette mode, accordion Studio panel.
+            - **Accuracy:** Gate A1 `clean_nearest` 100% · Gate A2 `grid_exact` mean 0.8828 (16 corruption categories, ≥ 80% pass)
+            - **Platforms:** Windows x64 zip is attached. The macOS arm64 zip is built on GitHub's `macos-15` (Apple Silicon) runner as a best-effort job (`continue-on-error`).
+            - **ComfyUI custom node:** submitted to the ComfyUI Registry but **not Active yet** (still pending) — install manually with `git clone` this repo into `ComfyUI/custom_nodes/gridlock-` and restart ComfyUI. The example workflow ships with default widget values — for an RGBA cutout set `mode=snap`, `manual_pitch=3.0`, `bg_model=gradient`, cleanup toggles on, `alpha_cutoff=200`, and wire `LoadImage.MASK → GridLockNormalize.mask`.
+            - **Windows first run (Mark-of-the-Web):** if the download shows "Windows protected your PC" → **More info** → **Run anyway**. If `Python.Runtime.dll` is still blocked, tick **Unblock** in the ZIP properties before extracting, or run `Get-ChildItem -Path "<extracted folder>" -Recurse | Unblock-File` in PowerShell.
