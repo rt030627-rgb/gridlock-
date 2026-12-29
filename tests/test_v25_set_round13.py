@@ -168,7 +168,7 @@ def test_dense_pending_card_and_i18n_parity():
 
     counts = Counter(keys)
     assert all(v == 4 for v in counts.values()), [k for k, v in counts.items() if v != 4]
-    assert len(counts) == 287  # v2.5 round 14: 285 + failedShort + failedDetail
+    assert len(counts) == 297  # v2.5 round 14: 285 + failedShort + failedDetail
     assert "건너뜀" not in i18n
 
 

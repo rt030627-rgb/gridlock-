@@ -123,7 +123,9 @@ button.export { font-size: 11px; padding: 4px 8px; }
 .face-slots { display: grid; grid-template-columns: 1fr; gap: 4px; }
 .face-slot { display: flex; align-items: center; gap: 4px; font-size: 12px; }
 .face-slot .face-name { min-width: 38px; opacity: .85; }
-.face-slot input[type=file] { max-width: 118px; font-size: 11px; }
+.face-slot input[type=file] { display: none; }
+.face-slot .face-pick { font-size: 11px; padding: 1px 6px; max-width: 96px; white-space: nowrap; }
+.hint[data-i18n-title] { cursor: help; }
 .face-slot .face-file-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .8; }
 .face-slot .face-pitch { margin-left: 4px; color: var(--accent); font-size: 10px; }
 .face-slot.disabled { opacity: .45; }
