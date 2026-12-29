@@ -89,7 +89,11 @@ def test_upload_multipart_and_candidates(client):
     assert j["grid"]["pitch_x"] == pytest.approx(4.0, abs=0.3)
     assert j["palette_size"] >= 2
     assert len(j["candidates"]) >= 1 and len(j["candidates"]) <= 3
-    assert all(c["thumb_b64"] for c in j["candidates"])
+    # v2.5 round 12: only the first rendered candidate carries a thumbnail; the
+    # rest are "click to compute" placeholders (pending, no thumb).
+    assert j["candidates"][0]["thumb_b64"]
+    assert all(not c.get("failed") for c in j["candidates"])
+    assert all(c.get("pending") is True or c["thumb_b64"] for c in j["candidates"])
     assert j["image"]["w"] == 32 and j["image"]["h"] == 24
     # source image is served back
     s = client.get("/api/projects/cat/source")

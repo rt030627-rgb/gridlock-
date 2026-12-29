@@ -1043,9 +1043,10 @@
       return;
     }
     state.candidates.forEach(function (c, i) {
+      const isPending = !!c.pending && !c.thumb_b64 && !c.failed;
       const d = document.createElement("div");
       d.className = "cand" + (i === state.selectedCandidate ? " active" : "") +
-        (c.failed ? " failed" : "");
+        (c.failed ? " failed" : "") + (isPending ? " pending" : "");
       if (c.thumb_b64) {
         const img = document.createElement("img");
         img.width = 54; img.height = 54;
@@ -1056,20 +1057,20 @@
         img.style.background = "#0d0f12";
         d.appendChild(img);
       } else {
-        // v2.5 owner re-check 10 (failure 1): no thumbnail (skipped / failed
-        // candidate) → a grey 54x54 box with a label, never a broken <img>.
+        // v2.5 round 12: a candidate is one of three states — computed (thumb),
+        // "click to compute" (pending placeholder) or failed (reason + retry).
         const ph = document.createElement("div");
         ph.className = "cand-thumb-ph";
-        ph.textContent = t("cand.thumbSkipped");
+        ph.textContent = isPending ? t("cand.clickToCompute") : t("cand.failed");
         d.appendChild(ph);
       }
       const meta = document.createElement("div");
       meta.className = "meta";
       // v2.5 owner re-check 9 (problem 1): only a real, scored snap candidate is
-      // "recommended"; a pixelize fallback says "fallback", and a candidate that
-      // was skipped / hit the dense-grid budget says so with its reason.
+      // "recommended"; a pixelize fallback says "fallback".
       let tag = "";
       if (c.failed) tag = '<span class="rec warn">' + t("cand.failed") + "</span>";
+      else if (isPending) tag = '<span class="rec">' + t("cand.clickToCompute") + "</span>";
       else if (c.fallback) tag = '<span class="rec">' + t("cand.fallback") + "</span>";
       else if (i === state.selectedCandidate && Number(c.score || 0) > 0) {
         tag = '<span class="rec">' + t("cand.recommended") + "</span>";
@@ -1082,9 +1083,14 @@
         why.className = "cand-reason";
         why.textContent = c.message || t("cand.budgetSkipped");
         meta.appendChild(why);
+        const retry = document.createElement("div");
+        retry.className = "cand-reason";
+        retry.textContent = t("cand.retryHint");
+        meta.appendChild(retry);
       }
       d.appendChild(meta);
-      if (!c.failed) d.addEventListener("click", function () { selectCandidate(i); });
+      // pending → compute on click; failed → retry; computed → select.
+      d.addEventListener("click", function () { selectCandidate(i); });
       el.appendChild(d);
     });
   }
@@ -1154,6 +1160,20 @@
         /* cancelled by the user */
       } else {
         const j = await r.json().catch(function () { return {}; });
+        if (j.error_code === "E_DENSE_GRID_BUDGET") {
+          // v2.5 round 12: the clicked candidate hit the dense-grid budget —
+          // mark it failed (reason + retry) instead of leaving it pending.
+          const ci = state.selectedCandidate;
+          const c = state.candidates[ci];
+          if (c) {
+            c.pending = false;
+            c.failed = true;
+            c.thumb_b64 = null;
+            c.message = j.message || "";
+            c.budget = j.budget || null;
+            renderCandidates();
+          }
+        }
         toast(t("toast.previewFail", {msg: errText(j, r.status)}), true);
         if (j.error_code === "E_BAD_GRID_OVERRIDE") { state.manual = null; updateManualUi(); updateBanner(); }
       }

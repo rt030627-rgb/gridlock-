@@ -13,6 +13,20 @@ byte-stable since v0.1.0 and every release keeps the golden corpus at 0 diff.
 
 **Speed pass · stabilisation · legacy and repository cleanup (owner verification pending).**
 
+- **Round 12 — lazy candidates + candidate cache** — opening an image renders only the
+  first (recommended) candidate; the other top-3 cards are **"click to compute"**
+  placeholders (`pending: true`, no thumbnail). Clicking one runs Stage A for its grid
+  and stores the result in a per-candidate cache (`cand_cache/<i>.json`), so clicking it
+  again is instant. A candidate that hits the 20 s dense-grid budget is marked
+  **failed** with its reason and can be retried by clicking again. The old "skipped"
+  wording is gone (`cand.clickToCompute` / `cand.retryHint`, 4 languages, 284 keys).
+  Sheet frames use the same lazy candidate list.
+- **Round 12 — alpha-input speed (bit-identical)** — `assign_indices` measures only the
+  opaque cells, the mixel 2-means loop stops when every cell has converged, and the
+  k-means cluster update reuses the weighted points computed once. On the synthetic
+  1344×756 alpha input (28 % foreground, 71.4 % transparent) pitch 3 2.48 s → ~2.4 s
+  (VM, noisy), pitch 2 4.7 s → ~4.2–5.1 s. Target "pitch 3 half" was **not** reached;
+  k-means (100 iterations) is the remaining blocker.
 - **Speed, bit-identical output (golden 168/0)** — leader-cluster L-channel prefilter,
   vectorised minority-pass neighbourhood check with an active-set 2-means loop, and a
   chunked in-place K-Means++ distance loop. On the synthetic 1344×756 dense input:
@@ -26,7 +40,8 @@ byte-stable since v0.1.0 and every release keeps the golden corpus at 0 diff.
   (`E_INPUT_FORMAT`, `E_OUTPUT_WRITE`) instead of a PIL exception name; Studio records
   `sheet_register_failed` / `a1_cache_save_failed` warnings instead of swallowing them;
   unused 3D preview variables removed.
-- Tests: 728 → **730 passed**, 4 skipped locally (Pyodide copy absent, MCP SDK extra absent).
+- Tests: 728 → **730 passed** (round 11) → **734 passed** (round 12: +4), 4 skipped locally
+  (Pyodide copy absent, MCP SDK extra absent).
 
 ---
 

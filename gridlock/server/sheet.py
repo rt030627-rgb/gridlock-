@@ -187,15 +187,20 @@ def build_frame_candidates(rgba: np.ndarray, res: StageAResult,
     out: list[dict[str, Any]] = []
     for i, pair in enumerate(pairs[:3]):
         check_cancel(cancel_event)
-        if i == 0:
-            r = res
-        else:
-            r = run_stage_a(rgba, a0_result=res.a0,
-                            grid_override={"pitch_x": pair["pitch_x"], "pitch_y": pair["pitch_y"],
-                                           "phase_x": pair["phase_x"], "phase_y": pair["phase_y"],
-                                           "cols": pair["cols"], "rows": pair["rows"],
-                                           "score": pair.get("score", 0.0)},
-                            cancel_event=cancel_event)
+        if i != 0:
+            # v2.5 round 12: only the frame's own candidate is rendered; the
+            # other pairs stay as "click to compute" placeholders (same shape
+            # as the main upload's candidates).
+            out.append({
+                "index": i,
+                "pitch_x": float(pair["pitch_x"]), "pitch_y": float(pair["pitch_y"]),
+                "phase_x": float(pair["phase_x"]), "phase_y": float(pair["phase_y"]),
+                "cols": int(pair["cols"]), "rows": int(pair["rows"]),
+                "score": float(pair.get("score", 0.0)),
+                "thumb_b64": None, "pending": True,
+            })
+            continue
+        r = res
         pal_rgb = [(int(a), int(b), int(c)) for a, b, c in r.palette.rgb]
         out.append({
             "index": i,
