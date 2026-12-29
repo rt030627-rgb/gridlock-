@@ -79,6 +79,14 @@ def snap_time_budget(w: int, h: int) -> float | None:
 DENSE_CELL_THRESHOLD = 65_536
 DENSE_STAGE_BUDGET_S = 20.0
 
+# v2.5 round 13 (owner direction): the auto-attempt cap for Studio candidate
+# cards.  A candidate with at most this many cells is eligible to be rendered on
+# the first screen (the best-scoring eligible one only); a denser candidate is
+# left pending (pending_reason="dense_grid") until the user clicks it.  The
+# 20 s dense-grid budget (DENSE_CELL_THRESHOLD) is unchanged — this is only the
+# pre-judgment for auto rendering.
+CANDIDATE_AUTO_MAX_CELLS = 150_000
+
 
 def dense_stage_budget(cols: int, rows: int,
                        budget_s: float | None = None) -> float | None:

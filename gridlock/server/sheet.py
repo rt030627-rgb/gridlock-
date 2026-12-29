@@ -176,7 +176,7 @@ def build_frame_candidates(rgba: np.ndarray, res: StageAResult,
     """
     from ..cancel import check_cancel
     from ..pipeline import run_stage_a
-    from ..cancel import DENSE_CELL_THRESHOLD
+    from ..cancel import CANDIDATE_AUTO_MAX_CELLS
 
     g = res.grid
     pairs = list(getattr(g, "top_pairs", []) or [])
@@ -194,7 +194,7 @@ def build_frame_candidates(rgba: np.ndarray, res: StageAResult,
             # as the main upload's candidates).  v2.5 round 13: the same cell
             # count pre-judgment as the upload — a dense pair says so in
             # pending_reason and is never auto-attempted.
-            dense = int(pair["cols"]) * int(pair["rows"]) >= DENSE_CELL_THRESHOLD
+            dense = int(pair["cols"]) * int(pair["rows"]) > CANDIDATE_AUTO_MAX_CELLS
             out.append({
                 "index": i,
                 "pitch_x": float(pair["pitch_x"]), "pitch_y": float(pair["pitch_y"]),
