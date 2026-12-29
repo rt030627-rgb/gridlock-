@@ -9,9 +9,84 @@ byte-stable since v0.1.0 and every release keeps the golden corpus at 0 diff.
 
 ---
 
-## [Unreleased — test/2.5-set]
+## [v0.7.5] — 2026-12-30
 
-**Speed pass · stabilisation · legacy and repository cleanup (owner verification pending).**
+**Set-level consistency · 3D preview · quality lint · dense-grid budget & lazy candidates · UI wording and i18n cleanup.**
+
+- **Fixed palette matching** — `--palette-file` on `snap` / `pixelize` / `sheet` / MCP locks every
+  opaque pixel to the colours of a `.gpl` / Lospec `.hex` / `.pal` palette file; the output palette
+  is exactly the file's and `--json` reports `palette_source: "file"`.
+- **One pitch for the whole set** — `gridlock sheet --pitch K[KX,KY]` or `--pitch-lock` (the first
+  frame's pitch) samples every frame on that pitch; `sheet.json` records `pitch_locked`, `pitch`,
+  `pitch_source`.
+- **Feet baseline alignment** — `gridlock sheet --align-baseline` shifts each frame so its lowest
+  opaque row (feet) stands on one ground line; `sheet.json` records `baseline_aligned`, `baseline`
+  and per-frame `baseline_shifts`.
+- **Tile seam check** — `gridlock seam` wraps each tile and compares its left/right and top/bottom
+  edges (mismatch ratio, max ΔE, positions); exit 4 when a seam is found, `--tol` / `--report`.
+- **Engine metadata export** — `gridlock sheet --engine godot` writes a Godot 4 `SpriteFrames`
+  `sheet_frames.tres` next to the sheet (`--engine-animation`, `--engine-fps`, `--engine-no-loop`).
+- **3D preview and per-face textures** — `gridlock view3d` and the Studio *3D preview* put the 1×
+  sprite on a cube / box / plane / octa (nearest sampling) with rotation preview, per-face texture
+  slots (cube / box) and `.obj` + `.mtl` + 1× PNG or rotation GIF export.
+- **Quality lint (advisory only — validation pending)** — a deterministic pass/fail `quality_lint`
+  report (7 checks, no score). It must not be used for automatic judgement until a human-evaluation
+  set validates it (`scripts/lint_validate.py`).
+- **Dense-grid budget and lazy candidates** — a 20 s Stage A budget for dense grids with the reason
+  recorded (`budget`), candidates denser than `CANDIDATE_AUTO_MAX_CELLS` (150,000 cells) left
+  **pending** (`pending_reason: "dense_grid"`) until clicked, the best candidate at or below the cap
+  rendered first, the others click-to-compute with a per-candidate cache, and a failed candidate
+  retried by clicking again.
+- **UI wording and i18n cleanup** — always-visible explanations cut to one line (full text in the
+  tooltip and a click toast), the face-texture file picker localized in 4 languages, one-line
+  candidate failure cards (detail in tooltip/toast, internal code tooltip-only), i18n 4 languages
+  297 keys with parity.
+- **Stabilisation** — validation/error-code fixes across view3d, seam, sheet, batch and lint
+  (unreadable input → `E_INPUT_FORMAT` exit 2, non-finite angle/size/fps → `E_BAD_*`, GIF delay
+  clamp, transparent-frame sheet remap skip, `.tres` name escaping), Studio records
+  `sheet_register_failed` / `a1_cache_save_failed` warnings instead of swallowing them.
+- **Known limits, honestly:** the macOS arm64 bundle is built by CI only (`continue-on-error`) and
+  is not manually verified; the example ComfyUI workflow ships with default widget values (set
+  `mode=snap`, `manual_pitch=3.0`, `bg_model=gradient`, `alpha_cutoff=200` and wire the mask for an
+  RGBA cutout); the ComfyUI Registry submission is **not Active yet**.
+- Tests: 632 → **751 passed**, 4 skipped locally. Package version `0.7.5`.
+- **Round 13 — dense candidates pre-judged by cell count** — a candidate denser than
+  `CANDIDATE_AUTO_MAX_CELLS` (150,000 cells) is never attempted automatically: it stays
+  **pending** with `pending_reason: "dense_grid"` and is only computed when clicked. The
+  first screen renders the best-scoring candidate **at or below the cap** only (owner's
+  dragon: pitch 3 449×253 = 113,597 cells); pitch 2 (673×379 = 255,067) stays pending.
+  The other pending cards carry `pending_reason: "click_to_compute"`. If no candidate is
+  at or below the cap, the least dense one is attempted so the first screen is never
+  empty. Sheet frame candidates use the same rule. No output change (golden 168/0);
+  k-means iteration count was **not** reduced — fewer iterations change the output
+  digest (checked).
+- **Round 12 — lazy candidates + candidate cache** — opening an image renders only the
+  first (recommended) candidate; the other top-3 cards are **"click to compute"**
+  placeholders (`pending: true`, no thumbnail). Clicking one runs Stage A for its grid
+  and stores the result in a per-candidate cache (`cand_cache/<i>.json`), so clicking it
+  again is instant. A candidate that hits the 20 s dense-grid budget is marked
+  **failed** with its reason and can be retried by clicking again. The old "skipped"
+  wording is gone (`cand.clickToCompute` / `cand.retryHint`, 4 languages, 284 keys).
+  Sheet frames use the same lazy candidate list.
+- **Round 12 — alpha-input speed (bit-identical)** — `assign_indices` measures only the
+  opaque cells, the mixel 2-means loop stops when every cell has converged, and the
+  k-means cluster update reuses the weighted points computed once. On the synthetic
+  1344×756 alpha input (28 % foreground, 71.4 % transparent) pitch 3 2.48 s → ~2.4 s
+  (VM, noisy), pitch 2 4.7 s → ~4.2–5.1 s. Target "pitch 3 half" was **not** reached;
+  k-means (100 iterations) is the remaining blocker.
+- **Speed, bit-identical output (golden 168/0)** — leader-cluster L-channel prefilter,
+  vectorised minority-pass neighbourhood check with an active-set 2-means loop, and a
+  chunked in-place K-Means++ distance loop. On the synthetic 1344×756 dense input:
+  pitch 2 **29.8 s → 12.3 s**, pitch 3 **19.7 s → 6.3 s**, pitch 4 **12.4 s → 4.0 s**;
+  face-photo pitch escalation **15.6 s → 5.3 s**.
+- **Dense auto candidates are attempted** — a dense grid (≥ 65,536 cells) is no longer
+  skipped up front; the 20 s dense-grid budget stays as the safety net, and a candidate
+  that hits it is recorded as failed (`dense_grid_budget` + budget details) while the
+  escalated pitch candidates continue.
+- **Stabilisation** — `gridlock batch` per-file `error_code` now uses the CLI vocabulary
+  (`E_INPUT_FORMAT`, `E_OUTPUT_WRITE`) instead of a PIL exception name; Studio records
+  `sheet_register_failed` / `a1_cache_save_failed` warnings instead of swallowing them;
+  unused 3D preview variables removed.
 
 - **Round 13 — dense candidates pre-judged by cell count** — a candidate denser than
   `CANDIDATE_AUTO_MAX_CELLS` (150,000 cells) is never attempted automatically: it stays
