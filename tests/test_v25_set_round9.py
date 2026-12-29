@@ -136,23 +136,21 @@ def test_upload_candidate_budget_failure_does_not_fail_upload(tmp_path, monkeypa
     assert r.status_code == 200, r.text
     j = r.json()
     cands = j["candidates"]
-    # the dense pair is attempted now; its budget failure is recorded (not a
-    # silent skip) and the escalated candidate below the threshold opens
-    assert cands[0]["failed"] is True and not cands[0].get("skipped")
-    assert cands[0]["reason"] == "dense_grid_budget" and cands[0].get("budget")
-    assert 90000 in calls   # 300x300 dense pair was actually attempted
-    # an escalated variant succeeded and is the selected candidate
-    ok = [i for i, x in enumerate(cands) if not x.get("failed")]
-    assert ok, cands
-    assert j["params"]["candidate_index"] == ok[0]
-    assert j["size"] == [cands[ok[0]]["cols"], cands[ok[0]]["rows"]]
-    # v2.5 round 12: preview on the selected (successful) candidate works;
-    # clicking the failed dense candidate retries it and reports the budget again.
+    # v2.5 round 13: the dense pair (300x300 = 90,000 cells) is pre-judged by
+    # cell count — it stays pending (pending_reason dense_grid), never attempted
+    # (no 20 s budget burn), and the best-scoring non-dense candidate opens.
+    assert cands[0].get("pending") is True and not cands[0].get("failed")
+    assert cands[0].get("pending_reason") == "dense_grid"
+    assert 90000 not in calls   # the dense pair was NOT attempted
+    assert j["params"]["candidate_index"] == 1
+    assert j["size"] == [cands[1]["cols"], cands[1]["rows"]]
+    # the chosen candidate was the escalated (non-dense) one and is rendered
+    assert cands[1].get("thumb_b64") and not cands[1].get("pending")
+    # preview on the selected (successful) candidate works; clicking the
+    # pending dense candidate computes it and reports the budget as failed.
     pv = c.post("/api/projects/p1/stage-a/preview",
-                json={"candidate_index": ok[0]}, headers=h)
+                json={"candidate_index": 1}, headers=h)
     assert pv.status_code == 200, pv.text
-    # (the fake dense pair is 300x300 while the sprite is 64x48, so the retry
-    # passes the candidate's own grid size — the UI recomputes the same numbers)
     retry = c.post("/api/projects/p1/stage-a/preview",
                    json={"candidate_index": 0, "cols": 300, "rows": 300}, headers=h)
     assert retry.status_code == 400 and retry.json()["error_code"] == "E_DENSE_GRID_BUDGET"
@@ -359,7 +357,7 @@ def test_i18n_parity_and_face_keys():
 
     counts = Counter(keys)
     assert all(v == 4 for v in counts.values()), [k for k, v in counts.items() if v != 4]
-    assert len(counts) == 284  # v2.5 round 12: 283 + clickToCompute + retryHint - thumbSkipped
+    assert len(counts) == 285  # v2.5 round 13: 284 + densePending
     for k in ("view3d.facesTitle", "view3d.facesHint", "view3d.facesDisabled",
               "view3d.faceFront", "view3d.faceBack", "view3d.faceLeft",
               "view3d.faceRight", "view3d.faceTop", "view3d.faceBottom",

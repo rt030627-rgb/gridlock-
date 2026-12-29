@@ -13,6 +13,14 @@ byte-stable since v0.1.0 and every release keeps the golden corpus at 0 diff.
 
 **Speed pass · stabilisation · legacy and repository cleanup (owner verification pending).**
 
+- **Round 13 — dense candidates pre-judged by cell count** — a candidate at/above
+  65,536 cells is never attempted automatically: it stays **pending** with
+  `pending_reason: "dense_grid"` and is only computed when clicked. The first screen
+  renders the best-scoring **non-dense** candidate only; the other pending cards carry
+  `pending_reason: "click_to_compute"`. The owner's dragon (1344×756) no longer burns
+  the 20 s dense budget on pitch 2 first. Sheet frame candidates use the same
+  `pending_reason`. No output change (golden 168/0); k-means iteration count was **not**
+  reduced — fewer iterations change the output digest (checked).
 - **Round 12 — lazy candidates + candidate cache** — opening an image renders only the
   first (recommended) candidate; the other top-3 cards are **"click to compute"**
   placeholders (`pending: true`, no thumbnail). Clicking one runs Stage A for its grid

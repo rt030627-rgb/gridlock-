@@ -176,6 +176,7 @@ def build_frame_candidates(rgba: np.ndarray, res: StageAResult,
     """
     from ..cancel import check_cancel
     from ..pipeline import run_stage_a
+    from ..cancel import DENSE_CELL_THRESHOLD
 
     g = res.grid
     pairs = list(getattr(g, "top_pairs", []) or [])
@@ -190,7 +191,10 @@ def build_frame_candidates(rgba: np.ndarray, res: StageAResult,
         if i != 0:
             # v2.5 round 12: only the frame's own candidate is rendered; the
             # other pairs stay as "click to compute" placeholders (same shape
-            # as the main upload's candidates).
+            # as the main upload's candidates).  v2.5 round 13: the same cell
+            # count pre-judgment as the upload — a dense pair says so in
+            # pending_reason and is never auto-attempted.
+            dense = int(pair["cols"]) * int(pair["rows"]) >= DENSE_CELL_THRESHOLD
             out.append({
                 "index": i,
                 "pitch_x": float(pair["pitch_x"]), "pitch_y": float(pair["pitch_y"]),
@@ -198,6 +202,7 @@ def build_frame_candidates(rgba: np.ndarray, res: StageAResult,
                 "cols": int(pair["cols"]), "rows": int(pair["rows"]),
                 "score": float(pair.get("score", 0.0)),
                 "thumb_b64": None, "pending": True,
+                "pending_reason": "dense_grid" if dense else "click_to_compute",
             })
             continue
         r = res

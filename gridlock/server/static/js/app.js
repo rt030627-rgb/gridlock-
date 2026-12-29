@@ -1087,6 +1087,12 @@
         retry.className = "cand-reason";
         retry.textContent = t("cand.retryHint");
         meta.appendChild(retry);
+      } else if (isPending && c.pending_reason === "dense_grid") {
+        // v2.5 round 13: say why this card was not computed automatically
+        const why = document.createElement("div");
+        why.className = "cand-reason";
+        why.textContent = t("cand.densePending");
+        meta.appendChild(why);
       }
       d.appendChild(meta);
       // pending → compute on click; failed → retry; computed → select.
