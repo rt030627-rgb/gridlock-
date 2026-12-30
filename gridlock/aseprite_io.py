@@ -135,6 +135,102 @@ def build_aseprite(idx: np.ndarray, palette_hex: Sequence[str],
     return bytes(hb) + frame
 
 
+def _frame_bytes(chunks: list[bytes], duration_ms: int) -> bytes:
+    payload = b"".join(chunks)
+    frame_size = 16 + len(payload)
+    return struct.pack("<IHHH2sI", frame_size, FRAME_MAGIC, len(chunks), int(duration_ms),
+                       b"\x00\x00", len(chunks)) + payload
+
+
+def _aseprite_header(w: int, h: int, n_frames: int, file_size: int, palette_count: int) -> bytes:
+    hb = bytearray()
+    hb += struct.pack("<I", file_size)
+    hb += struct.pack("<H", HEADER_MAGIC)
+    hb += struct.pack("<H", n_frames)
+    hb += struct.pack("<HH", w, h)
+    hb += struct.pack("<H", 8)                      # colour depth: 8 bpp indexed
+    hb += struct.pack("<I", 1)                      # flags: layer opacity valid
+    hb += struct.pack("<H", 100)                    # speed (ms)
+    hb += struct.pack("<I", 0) + struct.pack("<I", 0)
+    hb += struct.pack("<B", 0)                      # transparent index
+    hb += b"\x00\x00\x00"
+    hb += struct.pack("<H", palette_count)
+    hb += struct.pack("<BB", 1, 1)
+    hb += struct.pack("<hhHH", 0, 0, 16, 16)
+    hb += b"\x00" * 84
+    assert len(hb) == 128, len(hb)
+    return bytes(hb)
+
+
+def build_aseprite_frames(
+    idx_frames: Sequence[np.ndarray],
+    palette_hex: Sequence[str],
+    part_maps: Sequence[np.ndarray] | None = None,
+    names: Sequence[str] | None = None,
+    durations_ms: Sequence[int] | None = None,
+) -> bytes:
+    """v3.0: multi-frame 8-bit indexed ``.aseprite`` — frames = animation, layers = parts.
+
+    ``part_maps`` is one int32 map per frame (0 = transparent, 1..k = part id,
+    -1 = unknown → exported as an extra ``unknown`` layer).  Without maps the
+    whole frame is one ``Layer 1``.  Layer chunks go in the first frame only.
+    """
+    frames = [np.asarray(a, dtype=np.uint8) for a in idx_frames]
+    if not frames:
+        raise ValueError("no frames")
+    h, w = frames[0].shape
+    for a in frames:
+        if a.shape != (h, w):
+            raise ValueError("frame shapes differ")
+    if len(palette_hex) > 255:
+        raise ValueError("palette too large for 8-bit indexed aseprite")
+    n = len(frames)
+
+    if part_maps is None:
+        layer_names = ["Layer 1"]
+        maps = [np.where(a > 0, 1, 0).astype(np.int32) for a in frames]
+    else:
+        maps = [np.asarray(m, dtype=np.int32) for m in part_maps]
+        if len(maps) != n:
+            raise ValueError("need one part map per frame")
+        layer_names = [str(x)[:64] or f"Part {i + 1}" for i, x in enumerate(names or [])]
+        k0 = int(max(int(m.max()) for m in maps)) if maps else 0
+        if len(layer_names) < k0:
+            raise ValueError("need a name for every part")
+        if any((m < 0).any() for m in maps):
+            layer_names = layer_names[:k0] + ["unknown"]
+            k0 += 1
+            maps = [np.where(m < 0, k0, m).astype(np.int32) for m in maps]
+    k = len(layer_names)
+
+    durs = list(durations_ms) if durations_ms is not None else [100] * n
+    if len(durs) != n:
+        raise ValueError("need one duration per frame")
+
+    first_chunks = [_palette_chunk(palette_hex)]
+    for p in range(1, k + 1):
+        first_chunks.append(_layer_chunk(layer_names[p - 1]))
+    body_frames: list[bytes] = []
+    for fi in range(n):
+        chunks = list(first_chunks) if fi == 0 else []
+        for p in range(1, k + 1):
+            m = maps[fi] == p
+            if not m.any() or not (frames[fi][m] > 0).any():
+                chunks.append(_cel_chunk(p - 1, 0, 0, np.zeros((1, 1), dtype=np.uint8)))
+                continue
+            x, y, bw, bh = _bbox_of(m)
+            layer = np.zeros((bh, bw), dtype=np.uint8)
+            sub = frames[fi][y:y + bh, x:x + bw]
+            mm = m[y:y + bh, x:x + bw]
+            layer[mm] = sub[mm]
+            chunks.append(_cel_chunk(p - 1, x, y, layer))
+        body_frames.append(_frame_bytes(chunks, int(durs[fi])))
+
+    file_size = 128 + sum(len(b) for b in body_frames)
+    head = _aseprite_header(w, h, n, file_size, len(palette_hex) + 1)
+    return head + b"".join(body_frames)
+
+
 def parse_aseprite(data: bytes) -> dict[str, Any]:
     """Strict parser: returns header, palette, layers, cels (decoded to a grid)."""
     if len(data) < 128:
@@ -154,9 +250,11 @@ def parse_aseprite(data: bytes) -> dict[str, Any]:
         "flags": flags, "speed": speed, "transparent_index": transparent_index,
         "num_colors": num_colors, "palette": [], "layers": [], "cels": [],
     }
+    out["durations"] = []
     pos = 128
-    for _ in range(frames):
+    for _fi in range(frames):
         fsize, fmagic, old_chunks, duration = struct.unpack_from("<IHHH", data, pos)
+        out["durations"].append(int(duration))
         if fmagic != FRAME_MAGIC:
             raise ValueError(f"bad frame magic 0x{fmagic:04X}")
         new_chunks = struct.unpack_from("<I", data, pos + 12)[0]
@@ -200,8 +298,8 @@ def parse_aseprite(data: bytes) -> dict[str, Any]:
                     pix = np.frombuffer(zlib.decompress(raw), dtype=np.uint8).reshape(hh, ww)
                 else:
                     pix = np.frombuffer(raw[: ww * hh], dtype=np.uint8).reshape(hh, ww)
-                out["cels"].append({"layer": layer, "x": x, "y": y, "w": ww, "h": hh,
-                                    "pixels": pix.copy()})
+                out["cels"].append({"layer": layer, "frame": int(_fi), "x": x, "y": y,
+                                    "w": ww, "h": hh, "pixels": pix.copy()})
             cpos += csize
         if cpos != fend:
             raise ValueError(f"frame has {fend - cpos} trailing bytes after chunks")
@@ -211,11 +309,18 @@ def parse_aseprite(data: bytes) -> dict[str, Any]:
     return out
 
 
-def compose_from_aseprite(parsed: dict[str, Any]) -> np.ndarray:
-    """Reconstruct the flat index grid from parsed layers (top-most non-zero wins)."""
+def compose_from_aseprite(parsed: dict[str, Any], frame: int | None = None) -> np.ndarray:
+    """Reconstruct the flat index grid from parsed layers (top-most non-zero wins).
+
+    ``frame`` picks one animation frame (v3.0 multi-frame files); None keeps the
+    historical behaviour of composing every cel.
+    """
     w, h = parsed["width"], parsed["height"]
     grid = np.zeros((h, w), dtype=np.uint8)
-    for cel in sorted(parsed["cels"], key=lambda c: c["layer"]):
+    cels = parsed["cels"]
+    if frame is not None:
+        cels = [c for c in cels if int(c.get("frame", 0)) == int(frame)]
+    for cel in sorted(cels, key=lambda c: c["layer"]):
         x, y = cel["x"], cel["y"]
         pix = cel["pixels"]
         sub = grid[y:y + pix.shape[0], x:x + pix.shape[1]]
