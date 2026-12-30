@@ -128,3 +128,11 @@ def test_continue_on_error_marks_a_partial_set(tmp_path, monkeypatch):
     assert [f.index for f in res.frames] == [0]
     with pytest.raises(AnimError):
         run_anim_set(anim, continue_on_error=False)
+
+
+def test_cli_animate_airborne_out_of_range_is_exit_2(tmp_path):
+    folder = _folder(tmp_path)
+    rc, payload = _run(["animate", str(folder), "-o", str(tmp_path / "o"), "--json",
+                        "--airborne", "9"])
+    assert rc == 2
+    assert payload["error"]["code"] == "E_ANIM_ALIGN"

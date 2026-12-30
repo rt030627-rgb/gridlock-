@@ -924,7 +924,7 @@ def _cmd_animate_impl(args) -> int:
     from .anim_align import align_frames, parse_airborne
     from .anim_export import (build_anim_aseprite, build_anim_sheet_zip,
                               build_frames_zip, build_preview_gif, resolve_exports)
-    from .anim_input import dedupe_anim, load_anim_set
+    from .anim_input import AnimError, dedupe_anim, load_anim_set
     from .anim_palette import DEFAULT_PALETTE_SIZE
     from .anim_parts import track_parts
     from .anim_set import run_anim_set
@@ -972,6 +972,11 @@ def _cmd_animate_impl(args) -> int:
     ok_frames = res.frames
     pos_of = {f.index: k for k, f in enumerate(ok_frames)}
     air = parse_airborne(args.airborne)
+    for i in air:
+        if not (0 <= i < anim.count):
+            raise AnimError("E_ANIM_ALIGN",
+                            f"--airborne frame {i} is out of range (0..{anim.count - 1})",
+                            {"frame_index": i, "frames": anim.count})
     air_pos = [pos_of[i] for i in air if i in pos_of]
     aligned = align_frames([f.result.idx for f in ok_frames], args.align or "auto",
                            source_kind=anim.source_kind, airborne=air_pos,
