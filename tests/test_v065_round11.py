@@ -257,11 +257,12 @@ def test_no_tautology_assertions_left_in_tests():
 
 
 def test_readme_captions_state_the_palette_count_honestly():
-    """The split-view screenshot shows 16 colours + transparent index = 17 entries."""
+    """The 0.7.6 Snap hero screenshot shows 449×253 at pitch 3.00, 16 colours, 72% transparent."""
     for name in ("README.md", "README.ko.md", "README.ja.md", "README.zh-CN.md"):
         text = (ROOT / name).read_text(encoding="utf-8")
-        line = [ln for ln in text.splitlines() if "01_studio_split.png" in ln][0]
+        line = [ln for ln in text.splitlines() if "01-snap-candidates.png" in ln][0]
         cap = text.splitlines()[text.splitlines().index(line) + 2]
-        assert "64×36" in cap, name
-        assert "17" in cap, name          # 16 colours + the transparent index
-        assert "1344×756" in cap, name    # the source the screenshot opened
+        assert "449×253" in cap, name
+        assert "16" in cap, name          # 16 colours in the INFO panel
+        assert "72%" in cap, name         # transparent share in the INFO panel
+        assert "4,199" in cap, name       # Time in the INFO panel

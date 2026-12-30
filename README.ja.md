@@ -10,15 +10,50 @@
 [![4 Languages](https://img.shields.io/badge/i18n-EN%20%7C%20KO%20%7C%20JA%20%7C%20ZH-blue.svg)](#主な機能)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](https://www.python.org/)
 
-### ▶ [ブラウザで試す — インストール不要の Web デモ](https://rt030627-rgb.github.io/gridlock-/)
-
-**→ https://rt030627-rgb.github.io/gridlock-/** · Pyodide で 100% クライアント実行（画像はブラウザの外に出ません） · 初回は約 25–40MB のダウンロード · 大きい／細かいスプライトはネイティブのデスクトップアプリ（[Releases](https://github.com/rt030627-rgb/gridlock-/releases)）のほうが速いです。
-
 > **AI生成画像をAsepriteやPixeloramaでそのまま編集できる本物のドット絵（1× Indexed PNG・`.gpl`パレット・スプライトシート）に変換 — 完全ローカル・0トークン。**
 
-![GridLock Studio — live split view](docs/assets/01_studio_split.png)
+![GridLock Studio — レッドドラゴンの Snap 候補](docs/assets/0.7.6/01-snap-candidates.png)
 
-**GridLock Studio の分割ビュー。** 左は黒背景の高解像度レッドドラゴン原画（1344×756、Pixelize で開いた状態）、右は `64×36` のドット結果 — 色 16 個と透明インデックス（パレット 17 枠）、pitch 21.00 — AI原画とドットをリアルタイムに並べて比較。
+**GridLock Studio 0.7.6 — レッドドラゴンの Snap 候補。** `449×253` の pitch 3.00 候補が *Best* に選ばれ、結果は 16 色の 1× スプライト（透明 72%、4,199 ms）。
+
+### ▶ [ブラウザで試す — インストール不要の Web デモ](https://rt030627-rgb.github.io/gridlock-/)
+
+**→ https://rt030627-rgb.github.io/gridlock-** · Pyodide で 100% クライアント実行（画像はブラウザの外に出ません） · 初回は約 25–40MB のダウンロード · 大きい／細かいスプライトはネイティブのデスクトップアプリのほうが速いです。
+
+### ⬇ [ダウンロード — GitHub Releases](https://github.com/rt030627-rgb/gridlock-/releases)
+
+**検証済みプラットフォームは Windows x64 です。** 最新リリース **v0.7.6** は Windows x64 zip のみで、**macOS のアセットはありません**（そのビルドに CI ランナーが割り当てられませんでした）。
+
+### パーツ分割 · Aseprite レイヤー · 3D プレビュー（0.7.6）
+
+![パーツ分割 — 提案された境界](docs/assets/0.7.6/03-parts-proposal.png)
+
+**パーツ分割 (Beta)。** *パーツ提案* で 1× スプライトをパーツに分けます（ここでは Part 1 29,276 px・Part 2 2,202 px）— ブラシや *線で分割* で境界を直してから書き出します。
+
+![Aseprite — 書き出した .aseprite の 6 レイヤー](docs/assets/0.7.6/12-aseprite-layers.png)
+
+**Aseprite 1.3.18.7 で開いた `.aseprite`** — パーツごとに 1 レイヤー（Part 1–6）、この画面では Part 4 が非表示です。
+
+![Aseprite レイヤーの切り替え](docs/assets/0.7.6/13-aseprite-layers.gif)
+
+**Aseprite でパーツレイヤーを切り替えるところ。**
+
+![3D プレビュー — キューブ回転](docs/assets/0.7.6/11-3d-cube-rotation.gif)
+
+**3D プレビュー。** 1× スプライトをキューブに貼った状態（512、yaw 93°、pitch −9°）— 回転 GIF・OBJ ZIP・PNG プレビューで書き出せます。*大きく表示* はより大きいウィンドウで開きます。
+
+![3D プレビュー — 拡大表示](docs/assets/0.7.6/06-3d-large.png)
+
+![GridLock デスクトップアプリ 0.7.6](docs/assets/0.7.6/09-desktop-app.png)
+
+**GridLock デスクトップアプリ（Windows x64）— 0.7.6 UI。**
+
+![GridLock Web デモ 0.7.6 UI](docs/assets/0.7.6/10-web-demo.png)
+
+**Web デモ（GitHub Pages）も同じ 0.7.6 UI です。**
+
+<details>
+<summary>スクリーンショットをもっと見る</summary>
 
 ![Pixelorama — 1× Indexed PNG opened](docs/assets/02_pixelorama_full.png)
 
@@ -28,19 +63,15 @@
 
 **4358% 拡大のクローズアップ。** 頭・目・首の鱗・翼の爪が 1px のカリカリの格子で残り、鉛筆で1マスずつそのまま編集できます。
 
-
 ![GridLock の結果 — 天国シーン、448×252 インデックスドット絵](docs/assets/06_heaven_448x252.png)
 
 **`448×252` の 1× Indexed PNG 結果** — 同じ ComfyUI ワークフローで出力した単色背景イラスト（`bg_remove=off`）を、すっきりしたドット絵スプライトにパレット整理したもの。
 
-<details>
-<summary>スクリーンショットをもっと見る</summary>
+![パーツ分割 — 線で分割](docs/assets/0.7.6/02-parts-line-split.png)
 
-![GridLock Studio — cat Before/After split](docs/assets/studio-cat-split.png)
+![パーツ拡大](docs/assets/0.7.6/04-parts-zoom.png)
 
-![GridLock Studio — chibi Before/After split](docs/assets/studio-chibi-split.png)
-
-![GridLock Studio — empty](docs/assets/studio-empty.png)
+![3D プレビューパネル](docs/assets/0.7.6/05-3d-preview.png)
 
 </details>
 
@@ -60,6 +91,8 @@ gridlock snap input.jpg -o output.png   # ゼロトークン CLI
 | :--- | :--- | :--- |
 | Windows 10 / 11 x64 | `GridLock-v*-windows-x64.zip` | WebView2 ランタイム（Windows 11 は標準搭載、Windows 10 は Microsoft からインストール） |
 | macOS Apple Silicon | `GridLock-v*-macos-arm64.zip` | macOS 12+ |
+
+**最新リリース（v0.7.6）は Windows x64 のみで、macOS アセットはありません。** macOS arm64 ビルドはベストエフォートの CI ジョブで、`macos-15` ランナーが割り当てられない場合は macOS zip なしでリリースされます。
 
 展開して `GridLock.exe`（Windows）または `GridLock.app`（macOS）を実行してください。
 
@@ -286,7 +319,7 @@ v0.5.7 からダウンロードヘッダは RFC 5987（`filename` ASCII フォ�
 
 **既知の制限 (v0.7.6):**
 
-- macOS arm64 バンドルは CI のみでビルド（`macos-15` ランナー、`continue-on-error`）され、手動検証はしていません。検証済みプラットフォームは Windows x64 です。
+- macOS arm64 バンドルは CI のみでビルド（`macos-15` ランナー、`continue-on-error`）され、手動検証はしていません。検証済みプラットフォームは Windows x64 です。**v0.7.6 には macOS アセットがありません**（ランナー未割当）。
 - ComfyUI カスタムノードは手動 `git clone` インストールで、ComfyUI Registry に申請済みですが**まだ Active ではありません**（審査待ち）— まだ ComfyUI Manager からはインストールできません。
 - MCP サーバーは任意 extra（`pip install -e ".[mcp]"`）が必要です — GridLock は PyPI に公開されていません（PyPI の `gridlock` は別パッケージ）。
 - サンプルワークフローは既定のウィジェット値で配布されています（注意: ComfyUI のサンプル画像を指し、既定値はカットアウト向けではありません）。RGBA カットアウトなら `mode=snap`、`manual_pitch=3.0`、`bg_model=gradient`、クリーンアップのトグルをオン、`alpha_cutoff=200` にして `LoadImage.MASK → GridLockNormalize.mask` を配線してください。

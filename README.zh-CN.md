@@ -10,15 +10,50 @@
 [![4 Languages](https://img.shields.io/badge/i18n-EN%20%7C%20KO%20%7C%20JA%20%7C%20ZH-blue.svg)](#主要功能)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](https://www.python.org/)
 
-### ▶ [在浏览器中试用 — 无需安装的 Web 演示](https://rt030627-rgb.github.io/gridlock-/)
-
-**→ https://rt030627-rgb.github.io/gridlock-/** · 通过 Pyodide 100% 在客户端运行（图片不会离开浏览器）· 首次加载下载约 25–40MB · 较大或较密的精灵在原生桌面应用（[Releases](https://github.com/rt030627-rgb/gridlock-/releases)）中更快。
-
 > **在导入 Aseprite 或 Pixelorama 之前，把 AI 生成图直接转成可逐像素编辑的真正像素画（1× 索引 PNG、`.gpl` 调色板、精灵表）— 纯本地运行、零 Token。**
 
-![GridLock Studio — live split view](docs/assets/01_studio_split.png)
+![GridLock Studio — 红龙 Snap 候选](docs/assets/0.7.6/01-snap-candidates.png)
 
-**GridLock Studio 分屏视图。** 左侧是黑色背景的高分辨率红龙原图（1344×756，用 Pixelize 打开），右侧是 `64×36` 像素结果 — 16 种颜色加透明索引（调色板 17 格）、pitch 21.00 — AI 原图与像素画实时并排对比。
+**GridLock Studio 0.7.6 — 红龙 Snap 候选。** `449×253` 的 pitch 3.00 候选被选为 *Best*，结果是 16 色 1× 精灵（透明 72%、4,199 ms）。
+
+### ▶ [在浏览器中试用 — 无需安装的 Web 演示](https://rt030627-rgb.github.io/gridlock-/)
+
+**→ https://rt030627-rgb.github.io/gridlock-** · 通过 Pyodide 100% 在客户端运行（图片不会离开浏览器）· 首次加载下载约 25–40MB · 较大或较密的精灵在原生桌面应用中更快。
+
+### ⬇ [下载 — GitHub Releases](https://github.com/rt030627-rgb/gridlock-/releases)
+
+**已验证平台为 Windows x64。** 最新版本 **v0.7.6** 仅提供 Windows x64 zip，**没有 macOS 资产**（该构建未分配到 CI 运行器）。
+
+### 部件拆分 · Aseprite 图层 · 3D 预览（0.7.6）
+
+![部件拆分 — 高亮建议边界](docs/assets/0.7.6/03-parts-proposal.png)
+
+**部件拆分（Beta）。** *提议部件* 把 1× 精灵拆成部件（这里是 Part 1 29,276 px · Part 2 2,202 px）— 用画笔或 *用线拆分* 修好边界后再导出。
+
+![Aseprite — 导出的 .aseprite 有 6 个图层](docs/assets/0.7.6/12-aseprite-layers.png)
+
+**Aseprite 1.3.18.7 打开的 `.aseprite`** — 每个部件一个图层（Part 1–6），此画面中 Part 4 处于隐藏状态。
+
+![Aseprite 图层切换](docs/assets/0.7.6/13-aseprite-layers.gif)
+
+**在 Aseprite 中开关部件图层。**
+
+![3D 预览 — 立方体旋转](docs/assets/0.7.6/11-3d-cube-rotation.gif)
+
+**3D 预览。** 把 1× 精灵贴到立方体上（512、yaw 93°、pitch −9°）— 可导出旋转 GIF、OBJ ZIP 或 PNG 预览；*放大查看* 会打开更大的窗口。
+
+![3D 预览 — 放大查看](docs/assets/0.7.6/06-3d-large.png)
+
+![GridLock 桌面应用 0.7.6](docs/assets/0.7.6/09-desktop-app.png)
+
+**GridLock 桌面应用（Windows x64）— 0.7.6 UI。**
+
+![GridLock Web 演示 0.7.6 UI](docs/assets/0.7.6/10-web-demo.png)
+
+**Web 演示（GitHub Pages）也是同一套 0.7.6 UI。**
+
+<details>
+<summary>更多截图</summary>
 
 ![Pixelorama — 1× Indexed PNG opened](docs/assets/02_pixelorama_full.png)
 
@@ -28,19 +63,15 @@
 
 **放大到 4358% 的特写。** 头部、眼睛、颈部鳞片、翼爪都保持 1px 锐利网格，用铅笔可逐格编辑。
 
-
 ![GridLock 结果 — 天国场景，448×252 索引像素画](docs/assets/06_heaven_448x252.png)
 
 **`448×252` 的 1× Indexed PNG 结果** — 用同一 ComfyUI 工作流输出的纯色背景插画（`bg_remove=off`），整理为干净的像素精灵调色板。
 
-<details>
-<summary>更多截图</summary>
+![部件拆分 — 用线拆分](docs/assets/0.7.6/02-parts-line-split.png)
 
-![GridLock Studio — cat Before/After split](docs/assets/studio-cat-split.png)
+![部件放大](docs/assets/0.7.6/04-parts-zoom.png)
 
-![GridLock Studio — chibi Before/After split](docs/assets/studio-chibi-split.png)
-
-![GridLock Studio — empty](docs/assets/studio-empty.png)
+![3D 预览面板](docs/assets/0.7.6/05-3d-preview.png)
 
 </details>
 
@@ -60,6 +91,8 @@ gridlock snap input.jpg -o output.png   # 零令牌 CLI
 | :--- | :--- | :--- |
 | Windows 10 / 11 x64 | `GridLock-v*-windows-x64.zip` | WebView2 运行时（Windows 11 自带，Windows 10 需从 Microsoft 安装） |
 | macOS Apple Silicon | `GridLock-v*-macos-arm64.zip` | macOS 12+ |
+
+**最新版本（v0.7.6）仅提供 Windows x64，没有 macOS 资产。** macOS arm64 构建是尽力而为的 CI 任务；当 `macos-15` 运行器未被分配时，发布中不含 macOS zip。
 
 解压后运行 `GridLock.exe`（Windows）或 `GridLock.app`（macOS）。
 
@@ -275,7 +308,7 @@ exit_code: 3`（批量附带 `outcome: "partial_failure"`），而不是传输�
 
 **已知限制 (v0.7.6):**
 
-- macOS arm64 包仅由 CI 构建（`macos-15` 运行器，`continue-on-error`），未经手动验证；已验证平台为 Windows x64。
+- macOS arm64 包仅由 CI 构建（`macos-15` 运行器，`continue-on-error`），未经手动验证；已验证平台为 Windows x64。**v0.7.6 没有 macOS 资产**（未分配到运行器）。
 - ComfyUI 自定义节点为手动 `git clone` 安装，已提交 ComfyUI Registry，但**尚未 Active**（仍在审核）—— 目前还不能通过 ComfyUI Manager 安装。
 - 示例工作流以默认控件值发布（注意：指向 ComfyUI 的示例图片，默认值不适合抠图）；若是 RGBA 抠图，请设 `mode=snap`、`manual_pitch=3.0`、`bg_model=gradient`、打开清理开关、`alpha_cutoff=200`，并连接 `LoadImage.MASK → GridLockNormalize.mask`。
 

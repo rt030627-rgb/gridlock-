@@ -10,15 +10,50 @@
 [![4 Languages](https://img.shields.io/badge/i18n-EN%20%7C%20KO%20%7C%20JA%20%7C%20ZH-blue.svg)](#key-features)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](https://www.python.org/)
 
-### ▶ [Try in Browser — Zero-Install Web Demo](https://rt030627-rgb.github.io/gridlock-/)
-
-**→ https://rt030627-rgb.github.io/gridlock-/** · 100% client-side via Pyodide (images never leave your browser) · first load downloads ~25–40 MB · large or dense sprites run faster in the native desktop app ([Releases](https://github.com/rt030627-rgb/gridlock-/releases)).
-
 > **Turn AI-generated images into real, editable pixel art before you open Aseprite or Pixelorama — 1× Indexed PNG, `.gpl` palette, and sprite sheets, 100% local & 0-token.**
 
-![GridLock Studio — live split view](docs/assets/01_studio_split.png)
+![GridLock Studio — Snap candidates on the red dragon](docs/assets/0.7.6/01-snap-candidates.png)
 
-**GridLock Studio — live split view.** The high-res red dragon source (1344×756, opened in Pixelize) on the left; the `64×36` pixel result on the right — 16 colours plus the transparent index (17 palette entries), pitch 21.00 — AI original vs dot art, compared side by side in real time.
+**GridLock Studio 0.7.6 — Snap candidates on the red dragon.** The `449×253` pitch-3.00 candidate is marked *Best*; the result is a 16-colour 1× sprite (72% transparent, 4,199 ms).
+
+### ▶ [Try in Browser — Zero-Install Web Demo](https://rt030627-rgb.github.io/gridlock-/)
+
+**→ https://rt030627-rgb.github.io/gridlock-** · 100% client-side via Pyodide (images never leave your browser) · first load ~25–40 MB · large or dense sprites run faster in the native desktop app.
+
+### ⬇ [Download — GitHub Releases](https://github.com/rt030627-rgb/gridlock-/releases)
+
+**Windows x64 is the verified platform.** The latest release **v0.7.6** ships the Windows x64 zip only — **no macOS asset** (the CI runner was not assigned for that build).
+
+### Parts Split, Aseprite layers and 3D preview (0.7.6)
+
+![Parts Split — proposed boundary highlighted](docs/assets/0.7.6/03-parts-proposal.png)
+
+**Parts Split (Beta).** *Propose parts* splits the 1× sprite into parts (here Part 1, 29,276 px · Part 2, 2,202 px) — fix the boundary with the brush or *Split with line*, then export.
+
+![Aseprite — the exported .aseprite with 6 layers](docs/assets/0.7.6/12-aseprite-layers.png)
+
+**Aseprite 1.3.18.7, opening the exported `.aseprite`** — one layer per part (Part 1–6); in this shot Part 4 is hidden.
+
+![Aseprite layers toggling](docs/assets/0.7.6/13-aseprite-layers.gif)
+
+**Toggling the part layers in Aseprite.**
+
+![3D preview — cube rotation](docs/assets/0.7.6/11-3d-cube-rotation.gif)
+
+**3D preview.** The 1× sprite on a cube (512, yaw 93°, pitch −9°) — export a rotation GIF, an OBJ ZIP or a PNG preview; *3D large* opens the bigger view.
+
+![3D preview — large view](docs/assets/0.7.6/06-3d-large.png)
+
+![GridLock desktop app — 0.7.6](docs/assets/0.7.6/09-desktop-app.png)
+
+**The GridLock desktop app (Windows x64) — 0.7.6 UI.**
+
+![GridLock web demo — 0.7.6 UI](docs/assets/0.7.6/10-web-demo.png)
+
+**The web demo (GitHub Pages) with the same 0.7.6 UI.**
+
+<details>
+<summary>More screenshots</summary>
 
 ![Pixelorama — 1× Indexed PNG opened](docs/assets/02_pixelorama_full.png)
 
@@ -28,19 +63,15 @@
 
 **Zoomed to 4358%.** A crisp 1 px grid: the head, eye, neck scales and wing claws stay sharp; the pencil edits one cell at a time.
 
-
 ![GridLock result — heaven scene, 448×252 indexed pixel art](docs/assets/06_heaven_448x252.png)
 
 **A 448×252 1× Indexed PNG result** — a flat-background illustration from the same ComfyUI workflow (`bg_remove=off`), palette reduced to a clean pixel-art sprite.
 
-<details>
-<summary>More screenshots</summary>
+![Parts Split — line split](docs/assets/0.7.6/02-parts-line-split.png)
 
-![GridLock Studio — cat Before/After split](docs/assets/studio-cat-split.png)
+![Parts Split — zoom](docs/assets/0.7.6/04-parts-zoom.png)
 
-![GridLock Studio — chibi Before/After split](docs/assets/studio-chibi-split.png)
-
-![GridLock Studio — empty](docs/assets/studio-empty.png)
+![3D preview panel](docs/assets/0.7.6/05-3d-preview.png)
 
 </details>
 
@@ -61,6 +92,8 @@ Prebuilt desktop app bundles are attached to each
 | :--- | :--- | :--- |
 | Windows 10 / 11 x64 | `GridLock-v*-windows-x64.zip` | WebView2 runtime (preinstalled on Windows 11; install from Microsoft on Windows 10) |
 | macOS Apple Silicon | `GridLock-v*-macos-arm64.zip` | macOS 12+ |
+
+**Latest release (v0.7.6): Windows x64 only — no macOS asset.** The macOS arm64 build is a best-effort CI job; when the `macos-15` runner is not assigned, the release ships without a macOS zip.
 
 Unzip, then run `GridLock.exe` (Windows) or `GridLock.app` (macOS).
 
@@ -305,7 +338,7 @@ Remaining weak spots (documented, not tuned on the evaluation set): bicubic 25.0
 
 **Known limits (v0.7.6):**
 
-- The macOS arm64 bundle is built by CI only (GitHub's `macos-15` runner, `continue-on-error`) and is not manually verified; Windows x64 is the verified platform.
+- The macOS arm64 bundle is built by CI only (GitHub's `macos-15` runner, `continue-on-error`) and is not manually verified; Windows x64 is the verified platform. **v0.7.6 has no macOS asset** (runner not assigned).
 - The ComfyUI custom node is a manual `git clone` install — it is submitted to the ComfyUI Registry but is **not Active yet** (still pending), so ComfyUI Manager cannot install it yet.
 - The MCP server needs the optional extra (`pip install -e ".[mcp]"`) — GridLock is not published on PyPI (the PyPI `gridlock` is a different package).
 - The example workflow ships with default widget values (a trap: they point at ComfyUI's sample image and the defaults are not tuned for a cutout); for an RGBA cutout set `mode=snap`, `manual_pitch=3.0`, `bg_model=gradient`, cleanup toggles on, `alpha_cutoff=200`, and wire `LoadImage.MASK → GridLockNormalize.mask`.

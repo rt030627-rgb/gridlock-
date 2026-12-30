@@ -10,15 +10,50 @@
 [![4 Languages](https://img.shields.io/badge/i18n-EN%20%7C%20KO%20%7C%20JA%20%7C%20ZH-blue.svg)](#주요-기능)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](https://www.python.org/)
 
-### ▶ [브라우저에서 바로 써보기 — 설치 없는 웹 데모](https://rt030627-rgb.github.io/gridlock-/)
-
-**→ https://rt030627-rgb.github.io/gridlock-/** · Pyodide로 100% 클라이언트 실행(이미지는 브라우저 밖으로 나가지 않음) · 첫 로드에 ~25–40MB 다운로드 · 크거나 촘촘한 스프라이트는 네이티브 데스크톱 앱([Releases](https://github.com/rt030627-rgb/gridlock-/releases))이 더 빠릅니다.
-
 > **AI 이미지를 Aseprite·Pixelorama에 넣기 전에 바로 편집할 수 있는 진짜 도트(1× Indexed PNG · `.gpl` 팔레트 · 스프라이트 시트)로 바꿔줍니다 — 100% 로컬, 0-token.**
 
-![GridLock Studio — live split view](docs/assets/01_studio_split.png)
+![GridLock Studio — 레드 드래곤 Snap 후보](docs/assets/0.7.6/01-snap-candidates.png)
 
-**GridLock Studio 반반 분할 화면.** 왼쪽은 검정 배경의 고해상도 레드 드래곤 원본(1344×756, Pixelize로 열림), 오른쪽은 `64×36` 도트 결과 — 색 16개와 투명 인덱스(팔레트 17칸), pitch 21.00 — AI 원본과 도트를 실시간으로 나란히 비교합니다.
+**GridLock Studio 0.7.6 — 레드 드래곤 Snap 후보.** `449×253` pitch 3.00 후보가 *Best*로 뽑혔고, 결과는 16색 1× 스프라이트(투명 72%, 4,199 ms)입니다.
+
+### ▶ [브라우저에서 바로 써보기 — 설치 없는 웹 데모](https://rt030627-rgb.github.io/gridlock-/)
+
+**→ https://rt030627-rgb.github.io/gridlock-** · Pyodide로 100% 클라이언트 실행(이미지는 브라우저 밖으로 나가지 않음) · 첫 로드에 ~25–40MB 다운로드 · 크거나 촘촘한 스프라이트는 네이티브 데스크톱 앱이 더 빠릅니다.
+
+### ⬇ [다운로드 — GitHub Releases](https://github.com/rt030627-rgb/gridlock-/releases)
+
+**검증된 플랫폼은 Windows x64입니다.** 최신 릴리스 **v0.7.6**은 Windows x64 zip만 있고 **macOS 자산은 없습니다**(그 빌드에 CI 러너가 배정되지 않았습니다).
+
+### 파츠 분리 · Aseprite 레이어 · 3D 미리보기 (0.7.6)
+
+![파츠 분리 — 제안 경계 강조](docs/assets/0.7.6/03-parts-proposal.png)
+
+**파츠 분할(Beta).** *파츠 제안*으로 1× 스프라이트를 파츠로 나눕니다(여기선 Part 1 29,276 px · Part 2 2,202 px) — 브러시나 *선으로 분리*로 경계를 고친 뒤 내보냅니다.
+
+![Aseprite — 내보낸 .aseprite의 레이어 6개](docs/assets/0.7.6/12-aseprite-layers.png)
+
+**Aseprite 1.3.18.7로 연 `.aseprite`** — 파츠마다 레이어 하나(Part 1–6), 이 화면에선 Part 4가 숨김 상태입니다.
+
+![Aseprite 레이어 토글](docs/assets/0.7.6/13-aseprite-layers.gif)
+
+**Aseprite에서 파츠 레이어를 껐다 켜는 모습.**
+
+![3D 미리보기 — 큐브 회전](docs/assets/0.7.6/11-3d-cube-rotation.gif)
+
+**3D 미리보기.** 1× 스프라이트를 큐브에 얹은 모습(512, yaw 93°, pitch −9°) — 회전 GIF·OBJ ZIP·PNG 미리보기로 내보냅니다. *크게 보기*는 더 큰 창으로 엽니다.
+
+![3D 미리보기 — 크게 보기](docs/assets/0.7.6/06-3d-large.png)
+
+![GridLock 데스크톱 앱 0.7.6](docs/assets/0.7.6/09-desktop-app.png)
+
+**GridLock 데스크톱 앱(Windows x64) — 0.7.6 UI.**
+
+![GridLock 웹 데모 0.7.6 UI](docs/assets/0.7.6/10-web-demo.png)
+
+**웹 데모(GitHub Pages)도 같은 0.7.6 UI입니다.**
+
+<details>
+<summary>스크린샷 더 보기</summary>
 
 ![Pixelorama — 1× Indexed PNG opened](docs/assets/02_pixelorama_full.png)
 
@@ -28,19 +63,15 @@
 
 **4358%로 확대한 클로즈업.** 머리·눈·목 비늘·날개 발톱이 1px 칼격자로 살아 있어, 연필로 한 칸씩 바로 편집할 수 있습니다.
 
-
 ![GridLock 결과 — 천국 장면, 448×252 인덱스 도트](docs/assets/06_heaven_448x252.png)
 
 **`448×252` 1× Indexed PNG 결과** — 같은 ComfyUI 워크플로로 뽑은 단색 배경 일러스트(`bg_remove=off`)를 깔끔한 도트 스프라이트로 팔레트 정리한 결과입니다.
 
-<details>
-<summary>스크린샷 더 보기</summary>
+![파츠 분리 — 선 분리](docs/assets/0.7.6/02-parts-line-split.png)
 
-![GridLock Studio — cat Before/After split](docs/assets/studio-cat-split.png)
+![파츠 확대](docs/assets/0.7.6/04-parts-zoom.png)
 
-![GridLock Studio — chibi Before/After split](docs/assets/studio-chibi-split.png)
-
-![GridLock Studio — empty](docs/assets/studio-empty.png)
+![3D 미리보기 패널](docs/assets/0.7.6/05-3d-preview.png)
 
 </details>
 
@@ -60,6 +91,8 @@ gridlock snap input.jpg -o output.png   # 0토큰 CLI
 | :--- | :--- | :--- |
 | Windows 10 / 11 x64 | `GridLock-v*-windows-x64.zip` | WebView2 런타임 (Windows 11 기본 포함, Windows 10은 Microsoft에서 설치) |
 | macOS Apple Silicon | `GridLock-v*-macos-arm64.zip` | macOS 12+ |
+
+**최신 릴리스(v0.7.6)는 Windows x64만 있고 macOS 자산이 없습니다.** macOS arm64 빌드는 best-effort CI 잡이라 `macos-15` 러너가 배정되지 않으면 macOS zip 없이 릴리스됩니다.
 
 압축을 풀고 `GridLock.exe`(Windows) 또는 `GridLock.app`(macOS)을 실행하세요.
 
@@ -285,7 +318,7 @@ v0.5.7부터 다운로드 헤더가 RFC 5987(`filename` ASCII 폴백 + UTF-8 `fi
 
 **알려진 한계 (v0.7.6):**
 
-- macOS arm64 번들은 CI에서만 빌드(`macos-15` 러너, `continue-on-error`)되고 수동 검증하지 않았습니다. 검증된 플랫폼은 Windows x64입니다.
+- macOS arm64 번들은 CI에서만 빌드(`macos-15` 러너, `continue-on-error`)되고 수동 검증하지 않았습니다. 검증된 플랫폼은 Windows x64입니다. **v0.7.6에는 macOS 자산이 없습니다**(러너 미배정).
 - ComfyUI 커스텀 노드는 수동 `git clone` 설치이고 ComfyUI Registry에 제출했지만 **아직 Active가 아닙니다**(심사 대기) — 아직 ComfyUI Manager로 설치할 수 없습니다.
 - MCP 서버는 선택 설치(`pip install -e ".[mcp]"`)가 필요합니다 — GridLock은 PyPI에 게시돼 있지 않습니다(PyPI의 `gridlock`은 다른 패키지).
 - 예제 워크플로는 기본 위젯 값으로 배포되며(함정: ComfyUI 샘플 이미지를 가리키고 기본값은 컷아웃에 맞지 않습니다) RGBA 컷아웃이라면 `mode=snap`, `manual_pitch=3.0`, `bg_model=gradient`, 정리 토글 켜기, `alpha_cutoff=200`으로 두고 `LoadImage.MASK → GridLockNormalize.mask`를 연결하세요.
