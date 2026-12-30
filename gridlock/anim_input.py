@@ -77,6 +77,44 @@ class AnimSet:
         return len(self.frames)
 
 
+def dedupe_anim(anim: AnimSet) -> tuple[AnimSet, int]:
+    """v3.0 (spec §8): merge consecutive identical frames (default off).
+
+    The first frame of a run keeps its place and absorbs the durations of the
+    duplicates after it.  Returns ``(new_anim, merged_count)``.
+    """
+    frames = list(anim.frames)
+    if len(frames) < 2:
+        return anim, 0
+    kept: list[AnimFrame] = []
+    durations: list[int] = []
+    merged = 0
+    for f in frames:
+        if kept and np.array_equal(kept[-1].rgba, f.rgba):
+            durations[-1] += int(f.duration_ms)
+            merged += 1
+            continue
+        kept.append(AnimFrame(index=len(kept), rgba=f.rgba, duration_ms=int(f.duration_ms)))
+        durations.append(int(f.duration_ms))
+    if merged == 0:
+        return anim, 0
+    disposals = anim.disposal_methods
+    if disposals is not None and len(disposals) == len(frames):
+        new_disp: list[int] = []
+        prev_rgba = None
+        for i, f in enumerate(frames):
+            if prev_rgba is not None and np.array_equal(prev_rgba, f.rgba):
+                continue
+            new_disp.append(disposals[i])
+            prev_rgba = f.rgba
+        disposals = new_disp
+    out = AnimSet(frames=kept, source_kind=anim.source_kind, width=anim.width,
+                  height=anim.height, durations_ms=durations,
+                  disposal_methods=disposals, loop=anim.loop,
+                  warnings=list(anim.warnings), meta=dict(anim.meta))
+    return out, merged
+
+
 # ---------------------------------------------------------------------------
 # GIF: LZW + block parser + compositor (spec §8)
 # ---------------------------------------------------------------------------

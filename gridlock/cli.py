@@ -924,7 +924,7 @@ def _cmd_animate_impl(args) -> int:
     from .anim_align import align_frames, parse_airborne
     from .anim_export import (build_anim_aseprite, build_anim_sheet_zip,
                               build_frames_zip, build_preview_gif, resolve_exports)
-    from .anim_input import load_anim_set
+    from .anim_input import dedupe_anim, load_anim_set
     from .anim_palette import DEFAULT_PALETTE_SIZE
     from .anim_parts import track_parts
     from .anim_set import run_anim_set
@@ -941,6 +941,13 @@ def _cmd_animate_impl(args) -> int:
     anim = load_anim_set(args.input, input_kind=args.input_kind or "auto",
                          sheet_json=args.sheet_json, grid=args.grid, cell=args.cell,
                          max_frames=int(args.max_frames))
+    deduped = 0
+    if getattr(args, "dedupe_frames", False):
+        before = anim.count
+        anim, deduped = dedupe_anim(anim)
+        if deduped:
+            anim.warnings.append(
+                f"dedupe: merged {deduped} consecutive duplicate frame(s) ({before} -> {anim.count})")
     pitch = None
     if args.pitch:
         try:
@@ -1028,9 +1035,22 @@ def _cmd_animate_impl(args) -> int:
         return _fail(args, "E_OUTPUT_WRITE", "; ".join(write_errors), EXIT_OUTPUT,
                      input=str(args.input), outputs=outputs)
 
-    warnings = list(res.warnings) + list(palette_warnings) + list(aligned.warnings)
+    warnings = (list(anim.warnings) + list(res.warnings) + list(palette_warnings)
+                + list(aligned.warnings))
     if parts_res is not None:
         warnings += list(parts_res.warnings)
+    # v3.0 spec §7: per-frame quality_lint is recorded (advisory) — a lint
+    # failure never fails the run, it is collected into warnings.
+    frame_lint: list[dict[str, Any]] = []
+    for f in ok_frames:
+        ql = getattr(f.result.report, "quality_lint", None)
+        if not isinstance(ql, dict):
+            continue
+        failed = list(ql.get("failed") or [])
+        frame_lint.append({"frame": int(f.index), "pass": bool(ql.get("pass")),
+                           "failed": failed})
+        if failed:
+            warnings.append(f"frame {f.index}: quality_lint_failed ({', '.join(map(str, failed))})")
     partial = bool(res.partial)
     exit_code = EXIT_GRID if partial else EXIT_OK
     payload = {
@@ -1038,6 +1058,8 @@ def _cmd_animate_impl(args) -> int:
         "command": "animate",
         "exit_code": exit_code,
         "outcome": "partial_failure" if partial else "ok",
+        "partial": partial,
+        "deduped_frames": int(deduped),
         "input": str(args.input),
         "outputs": outputs,
         "frames": len(ok_frames),
@@ -1053,6 +1075,7 @@ def _cmd_animate_impl(args) -> int:
         "palette_source": res.palette_source,
         "palette_count": len(pal_hex),
         "drift": res.drift,
+        "frame_lint": frame_lint,
         "align": aligned.meta(),
         "parts": ({"count": len(parts_res.names), "names": parts_res.names,
                    "tracks": parts_res.tracks, "review": parts_res.review,
@@ -1249,6 +1272,8 @@ def build_parser() -> argparse.ArgumentParser:
     an.add_argument("--parts", action="store_true", help="track parts across frames")
     an.add_argument("--max-frames", dest="max_frames", type=int, default=64)
     an.add_argument("--continue-on-error", dest="continue_on_error", action="store_true")
+    an.add_argument("--dedupe-frames", dest="dedupe_frames", action="store_true",
+                    help="merge consecutive identical frames (default off)")
     an.set_defaults(func=cmd_animate)
 
     mc = sub.add_parser("mcp", parents=[common],
