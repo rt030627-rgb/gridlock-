@@ -3089,7 +3089,7 @@
         const b64 = await blobToB64(blob);
         const res = await bridge(name, b64);
         if (res && res.status === "saved") toast(t("toast.saved", { path: res.path || name }));
-        else if (res && res.status !== "cancelled") toast(t("toast.partsExportFail", { msg: "error" }), true);
+        else if (res && res.status !== "cancelled") toast(t("toast.partsExportFail", { msg: (res.message || res.code || "error") }), true);
         return;
       }
       const a = document.createElement("a");

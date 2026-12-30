@@ -192,6 +192,44 @@ def test_bridge_save_file_uses_dialog_path(tmp_path):
         sys.modules.pop("webview", None)
 
 
+def test_bridge_saves_parts_aseprite_export(tmp_path):
+    """v0.7.5 fix: the parts .aseprite export was rejected by the extension whitelist."""
+    import types
+
+    from gridlock.server.bridge import StudioBridge
+
+    class FakeWindow:
+        def __init__(self, result):
+            self.result = result
+            self.calls = []
+
+        def create_file_dialog(self, kind, save_filename=None, **kw):
+            self.calls.append((kind, save_filename))
+            return self.result
+
+    fake_mod = types.SimpleNamespace(SAVE_DIALOG=1)
+    sys.modules["webview"] = fake_mod
+    try:
+        target = tmp_path / "dragon.aseprite"
+        win = FakeWindow([str(target)])
+        b = StudioBridge()
+        b.set_window(win)
+        payload = b"ASEPRITE-BYTES"
+        res = b.save_file("dragon.aseprite", base64.b64encode(payload).decode())
+        assert res["status"] == "saved", res
+        assert target.read_bytes() == payload
+        assert win.calls[0][1] == "dragon.aseprite"
+    finally:
+        sys.modules.pop("webview", None)
+
+
+def test_parts_export_toast_shows_the_bridge_cause():
+    """The desktop toast must show the bridge's message/code, not a bare 'error'."""
+    app = (Path(__file__).resolve().parents[1] / "gridlock" / "server" / "static"
+           / "js" / "app.js").read_text(encoding="utf-8")
+    assert 'res.message || res.code || "error"' in app
+
+
 def test_bridge_size_cap_and_bad_data():
     from gridlock.server.bridge import MAX_B64_CHARS, StudioBridge
 

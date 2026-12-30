@@ -15,12 +15,13 @@ from __future__ import annotations
 
 import base64
 import binascii
+import logging
 import os
 import re
 from pathlib import Path
 from typing import Any, Callable
 
-ALLOWED_EXTENSIONS = (".png", ".gpl", ".json", ".zip")
+ALLOWED_EXTENSIONS = (".png", ".gpl", ".json", ".zip", ".aseprite")
 MAX_BYTES = 64 * 1024 * 1024
 MAX_B64_CHARS = int(MAX_BYTES * 4 / 3) + 16  # base64 overhead
 
@@ -75,20 +76,26 @@ class StudioBridge:
 
     def save_file(self, filename: str, data_b64: str) -> dict[str, Any]:
         """Validate, ask the native SAVE_DIALOG for a path, write the export."""
+        def _fail(code: str, message: str) -> dict[str, Any]:
+            # record the cause in ~/.gridlock/logs/app.log and show it in the toast
+            logging.getLogger("gridlock.bridge").warning(
+                "save_file failed: filename=%r code=%s message=%s", filename, code, message)
+            return {"status": "error", "code": code, "message": message}
+
         try:
             name = sanitize_filename(filename)
             data = decode_export(data_b64)
         except SaveFileError as e:
-            return {"status": "error", "code": e.code, "message": str(e)}
+            return _fail(e.code, str(e))
         win = self._window_or_none()
         if win is None:
-            return {"status": "error", "code": "E_NO_WINDOW", "message": "no window"}
+            return _fail("E_NO_WINDOW", "no window")
         try:
             import webview  # type: ignore
 
             result = win.create_file_dialog(webview.SAVE_DIALOG, save_filename=name)
         except Exception as e:  # pragma: no cover - depends on GUI
-            return {"status": "error", "code": "E_DIALOG", "message": str(e)[:120]}
+            return _fail("E_DIALOG", str(e)[:120])
         if not result:
             return {"status": "cancelled"}
         path = result[0] if isinstance(result, (list, tuple)) else result
@@ -102,5 +109,5 @@ class StudioBridge:
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_bytes(data)
         except Exception as e:
-            return {"status": "error", "code": "E_WRITE", "message": str(e)[:120]}
+            return _fail("E_WRITE", str(e)[:120])
         return {"status": "saved", "path": str(p)}
