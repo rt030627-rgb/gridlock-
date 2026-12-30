@@ -22,7 +22,7 @@
 
 ### ⬇ [다운로드 — GitHub Releases](https://github.com/rt030627-rgb/gridlock-/releases)
 
-**검증된 플랫폼은 Windows x64입니다.** 최신 릴리스 **v0.7.6**은 Windows x64 zip만 있고 **macOS 자산은 없습니다**(그 빌드에 CI 러너가 배정되지 않았습니다).
+**검증된 플랫폼은 Windows x64입니다.** 최신 릴리스 **v0.7.6**은 Windows x64 zip과 macOS arm64 zip을 함께 올렸습니다(CI 빌드, 수동 검증 아님).
 
 ### 파츠 분리 · Aseprite 레이어 · 3D 미리보기 (0.7.6)
 
@@ -92,7 +92,7 @@ gridlock snap input.jpg -o output.png   # 0토큰 CLI
 | Windows 10 / 11 x64 | `GridLock-v*-windows-x64.zip` | WebView2 런타임 (Windows 11 기본 포함, Windows 10은 Microsoft에서 설치) |
 | macOS Apple Silicon | `GridLock-v*-macos-arm64.zip` | macOS 12+ |
 
-**최신 릴리스(v0.7.6)는 Windows x64만 있고 macOS 자산이 없습니다.** macOS arm64 빌드는 best-effort CI 잡이라 `macos-15` 러너가 배정되지 않으면 macOS zip 없이 릴리스됩니다.
+**최신 릴리스(v0.7.6)는 두 zip을 모두 올렸습니다:** `GridLock-v0.7.6-windows-x64.zip`(검증)과 `GridLock-v0.7.6-macos-arm64.zip`(best-effort CI 빌드, 수동 검증 아님). macOS arm64 빌드는 best-effort CI 잡이라 `macos-15` 러너가 배정되지 않으면 macOS zip 없이 릴리스됩니다.
 
 압축을 풀고 `GridLock.exe`(Windows) 또는 `GridLock.app`(macOS)을 실행하세요.
 
@@ -318,7 +318,7 @@ v0.5.7부터 다운로드 헤더가 RFC 5987(`filename` ASCII 폴백 + UTF-8 `fi
 
 **알려진 한계 (v0.7.6):**
 
-- macOS arm64 번들은 CI에서만 빌드(`macos-15` 러너, `continue-on-error`)되고 수동 검증하지 않았습니다. 검증된 플랫폼은 Windows x64입니다. **v0.7.6에는 macOS 자산이 없습니다**(러너 미배정).
+- macOS arm64 번들은 CI에서만 빌드(`macos-15` 러너, `continue-on-error`)되고 수동 검증하지 않았습니다. 검증된 플랫폼은 Windows x64입니다. **v0.7.6에는 macOS arm64 zip이 포함됐습니다**(CI 빌드, 수동 검증 아님).
 - ComfyUI 커스텀 노드는 수동 `git clone` 설치이고 ComfyUI Registry에 제출했지만 **아직 Active가 아닙니다**(심사 대기) — 아직 ComfyUI Manager로 설치할 수 없습니다.
 - MCP 서버는 선택 설치(`pip install -e ".[mcp]"`)가 필요합니다 — GridLock은 PyPI에 게시돼 있지 않습니다(PyPI의 `gridlock`은 다른 패키지).
 - 예제 워크플로는 기본 위젯 값으로 배포되며(함정: ComfyUI 샘플 이미지를 가리키고 기본값은 컷아웃에 맞지 않습니다) RGBA 컷아웃이라면 `mode=snap`, `manual_pitch=3.0`, `bg_model=gradient`, 정리 토글 켜기, `alpha_cutoff=200`으로 두고 `LoadImage.MASK → GridLockNormalize.mask`를 연결하세요.

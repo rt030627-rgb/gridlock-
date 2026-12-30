@@ -22,7 +22,7 @@
 
 ### ⬇ [下载 — GitHub Releases](https://github.com/rt030627-rgb/gridlock-/releases)
 
-**已验证平台为 Windows x64。** 最新版本 **v0.7.6** 仅提供 Windows x64 zip，**没有 macOS 资产**（该构建未分配到 CI 运行器）。
+**已验证平台为 Windows x64。** 最新版本 **v0.7.6** 同时提供 Windows x64 zip 和 macOS arm64 zip（CI 构建，未经手动验证）。
 
 ### 部件拆分 · Aseprite 图层 · 3D 预览（0.7.6）
 
@@ -92,7 +92,7 @@ gridlock snap input.jpg -o output.png   # 零令牌 CLI
 | Windows 10 / 11 x64 | `GridLock-v*-windows-x64.zip` | WebView2 运行时（Windows 11 自带，Windows 10 需从 Microsoft 安装） |
 | macOS Apple Silicon | `GridLock-v*-macos-arm64.zip` | macOS 12+ |
 
-**最新版本（v0.7.6）仅提供 Windows x64，没有 macOS 资产。** macOS arm64 构建是尽力而为的 CI 任务；当 `macos-15` 运行器未被分配时，发布中不含 macOS zip。
+**最新版本（v0.7.6）包含两个 zip：** `GridLock-v0.7.6-windows-x64.zip`（已验证）和 `GridLock-v0.7.6-macos-arm64.zip`（尽力而为的 CI 构建，未经手动验证）。macOS arm64 构建是尽力而为的 CI 任务；当 `macos-15` 运行器未被分配时，发布中不含 macOS zip。
 
 解压后运行 `GridLock.exe`（Windows）或 `GridLock.app`（macOS）。
 
@@ -308,7 +308,7 @@ exit_code: 3`（批量附带 `outcome: "partial_failure"`），而不是传输�
 
 **已知限制 (v0.7.6):**
 
-- macOS arm64 包仅由 CI 构建（`macos-15` 运行器，`continue-on-error`），未经手动验证；已验证平台为 Windows x64。**v0.7.6 没有 macOS 资产**（未分配到运行器）。
+- macOS arm64 包仅由 CI 构建（`macos-15` 运行器，`continue-on-error`），未经手动验证；已验证平台为 Windows x64。**v0.7.6 包含 macOS arm64 zip**（CI 构建，未经手动验证）。
 - ComfyUI 自定义节点为手动 `git clone` 安装，已提交 ComfyUI Registry，但**尚未 Active**（仍在审核）—— 目前还不能通过 ComfyUI Manager 安装。
 - 示例工作流以默认控件值发布（注意：指向 ComfyUI 的示例图片，默认值不适合抠图）；若是 RGBA 抠图，请设 `mode=snap`、`manual_pitch=3.0`、`bg_model=gradient`、打开清理开关、`alpha_cutoff=200`，并连接 `LoadImage.MASK → GridLockNormalize.mask`。
 

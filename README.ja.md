@@ -22,7 +22,7 @@
 
 ### ⬇ [ダウンロード — GitHub Releases](https://github.com/rt030627-rgb/gridlock-/releases)
 
-**検証済みプラットフォームは Windows x64 です。** 最新リリース **v0.7.6** は Windows x64 zip のみで、**macOS のアセットはありません**（そのビルドに CI ランナーが割り当てられませんでした）。
+**検証済みプラットフォームは Windows x64 です。** 最新リリース **v0.7.6** は Windows x64 zip と macOS arm64 zip の両方を添付しています（CI ビルド、手動検証なし）。
 
 ### パーツ分割 · Aseprite レイヤー · 3D プレビュー（0.7.6）
 
@@ -92,7 +92,7 @@ gridlock snap input.jpg -o output.png   # ゼロトークン CLI
 | Windows 10 / 11 x64 | `GridLock-v*-windows-x64.zip` | WebView2 ランタイム（Windows 11 は標準搭載、Windows 10 は Microsoft からインストール） |
 | macOS Apple Silicon | `GridLock-v*-macos-arm64.zip` | macOS 12+ |
 
-**最新リリース（v0.7.6）は Windows x64 のみで、macOS アセットはありません。** macOS arm64 ビルドはベストエフォートの CI ジョブで、`macos-15` ランナーが割り当てられない場合は macOS zip なしでリリースされます。
+**最新リリース（v0.7.6）は両方の zip を添付しています:** `GridLock-v0.7.6-windows-x64.zip`（検証済み）と `GridLock-v0.7.6-macos-arm64.zip`（ベストエフォートの CI ビルド、手動検証なし）。macOS arm64 ビルドはベストエフォートの CI ジョブで、`macos-15` ランナーが割り当てられない場合は macOS zip なしでリリースされます。
 
 展開して `GridLock.exe`（Windows）または `GridLock.app`（macOS）を実行してください。
 
@@ -319,7 +319,7 @@ v0.5.7 からダウンロードヘッダは RFC 5987（`filename` ASCII フォ�
 
 **既知の制限 (v0.7.6):**
 
-- macOS arm64 バンドルは CI のみでビルド（`macos-15` ランナー、`continue-on-error`）され、手動検証はしていません。検証済みプラットフォームは Windows x64 です。**v0.7.6 には macOS アセットがありません**（ランナー未割当）。
+- macOS arm64 バンドルは CI のみでビルド（`macos-15` ランナー、`continue-on-error`）され、手動検証はしていません。検証済みプラットフォームは Windows x64 です。**v0.7.6 には macOS arm64 zip が含まれています**（CI ビルド、手動検証なし）。
 - ComfyUI カスタムノードは手動 `git clone` インストールで、ComfyUI Registry に申請済みですが**まだ Active ではありません**（審査待ち）— まだ ComfyUI Manager からはインストールできません。
 - MCP サーバーは任意 extra（`pip install -e ".[mcp]"`）が必要です — GridLock は PyPI に公開されていません（PyPI の `gridlock` は別パッケージ）。
 - サンプルワークフローは既定のウィジェット値で配布されています（注意: ComfyUI のサンプル画像を指し、既定値はカットアウト向けではありません）。RGBA カットアウトなら `mode=snap`、`manual_pitch=3.0`、`bg_model=gradient`、クリーンアップのトグルをオン、`alpha_cutoff=200` にして `LoadImage.MASK → GridLockNormalize.mask` を配線してください。

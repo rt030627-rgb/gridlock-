@@ -22,7 +22,7 @@
 
 ### ⬇ [Download — GitHub Releases](https://github.com/rt030627-rgb/gridlock-/releases)
 
-**Windows x64 is the verified platform.** The latest release **v0.7.6** ships the Windows x64 zip only — **no macOS asset** (the CI runner was not assigned for that build).
+**Windows x64 is the verified platform.** The latest release **v0.7.6** ships the Windows x64 zip and the macOS arm64 zip (CI-built, not manually verified).
 
 ### Parts Split, Aseprite layers and 3D preview (0.7.6)
 
@@ -93,7 +93,7 @@ Prebuilt desktop app bundles are attached to each
 | Windows 10 / 11 x64 | `GridLock-v*-windows-x64.zip` | WebView2 runtime (preinstalled on Windows 11; install from Microsoft on Windows 10) |
 | macOS Apple Silicon | `GridLock-v*-macos-arm64.zip` | macOS 12+ |
 
-**Latest release (v0.7.6): Windows x64 only — no macOS asset.** The macOS arm64 build is a best-effort CI job; when the `macos-15` runner is not assigned, the release ships without a macOS zip.
+**Latest release (v0.7.6) ships both zips:** `GridLock-v0.7.6-windows-x64.zip` (verified) and `GridLock-v0.7.6-macos-arm64.zip` (best-effort CI build, not manually verified). The macOS arm64 build is a best-effort CI job; when the `macos-15` runner is not assigned, a release ships without a macOS zip.
 
 Unzip, then run `GridLock.exe` (Windows) or `GridLock.app` (macOS).
 
@@ -338,7 +338,7 @@ Remaining weak spots (documented, not tuned on the evaluation set): bicubic 25.0
 
 **Known limits (v0.7.6):**
 
-- The macOS arm64 bundle is built by CI only (GitHub's `macos-15` runner, `continue-on-error`) and is not manually verified; Windows x64 is the verified platform. **v0.7.6 has no macOS asset** (runner not assigned).
+- The macOS arm64 bundle is built by CI only (GitHub's `macos-15` runner, `continue-on-error`) and is not manually verified; Windows x64 is the verified platform. **v0.7.6 includes the macOS arm64 zip** (CI-built, not manually verified).
 - The ComfyUI custom node is a manual `git clone` install — it is submitted to the ComfyUI Registry but is **not Active yet** (still pending), so ComfyUI Manager cannot install it yet.
 - The MCP server needs the optional extra (`pip install -e ".[mcp]"`) — GridLock is not published on PyPI (the PyPI `gridlock` is a different package).
 - The example workflow ships with default widget values (a trap: they point at ComfyUI's sample image and the defaults are not tuned for a cutout); for an RGBA cutout set `mode=snap`, `manual_pitch=3.0`, `bg_model=gradient`, cleanup toggles on, `alpha_cutoff=200`, and wire `LoadImage.MASK → GridLockNormalize.mask`.
