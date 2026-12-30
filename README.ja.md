@@ -278,13 +278,13 @@ v0.5.7 からダウンロードヘッダは RFC 5987（`filename` ASCII フォ�
 | phase_preview p95 | **29.43 ms**（予算 50 ms） |
 | Stage A 1024px | **942.2 ms**（予算 2000 ms） |
 | ゴールデンダイジェスト | **168 cases (0 diff)** |
-| テスト | ローカル **751 passed・4 skipped**（Playwright と任意の MCP extra を含む。ない方は skip）— `python3 -m pytest tests -q` |
+| テスト | ローカル **753 passed・4 skipped**（Playwright と任意の MCP extra を含む。ない方は skip）— `python3 -m pytest tests -q` |
 | 依存ライセンス監査 | **0 copyleft** |
 | パッケージアプリのスモークテスト | `--smoke-test`（静的 → セッション交換 → Stage A → PNG エクスポート） |
 
 残る弱点（評価セットのチューニングなしで記録）：bicubic 25.0%、scale_odd 37.5%、bilinear 62.5%。ノイズ2種（gaussian_noise 87.5%、salt_pepper 100%）は v0.2.5 の A0 条件付き 3×3 メディアンで改善しました。
 
-**既知の制限 (v0.7.5):**
+**既知の制限 (v0.7.6):**
 
 - macOS arm64 バンドルは CI のみでビルド（`macos-15` ランナー、`continue-on-error`）され、手動検証はしていません。検証済みプラットフォームは Windows x64 です。
 - ComfyUI カスタムノードは手動 `git clone` インストールで、ComfyUI Registry に申請済みですが**まだ Active ではありません**（審査待ち）— まだ ComfyUI Manager からはインストールできません。
@@ -362,6 +362,7 @@ dist/GridLock/GridLock --smoke-test smoke.json    # ヘッドレス確認
 
 ## ロードマップとサポート
 
+- **v0.7.6 — パッチ: パーツ `.aseprite` 書き出し · エラー原因の表示 · Web デモシェルの同期** — デスクトップの保存ブリッジが `.aseprite` を許可するよう修正（拡張子の許可リストに漏れていて *Export .aseprite* が `E_EXT` で失敗）、パーツ書き出しのトーストに実際の原因を表示し、ブリッジが `~/.gridlock/logs/app.log` に記録します。GitHub Pages シェル（`gridlock/web/index.html`）も 0.7.5 の Studio UI（1 行ヒント、面別テクスチャ、3D 拡大表示）と同期しました。テスト 751 → 753。パッケージ版 `0.7.6`。
 - **v0.7.5 — セット一貫性 · 3D プレビュー · 品質リント · 高密度グリッド予算と候補の遅延計算 · UI 文言・i18n 整理** — 固定パレットマッチング（`--palette-file`）、セット全体で 1 つのピッチ（`sheet --pitch` / `--pitch-lock`）、足元ベースライン揃え（`--align-baseline`）、タイル継ぎ目検査（`gridlock seam`）、Godot `.tres` メタデータ書き出し（`sheet --engine godot`）、3D プレビュー（`gridlock view3d`、Studio の 3D プレビューと面別テクスチャ、OBJ/GIF 書き出し）、決定論的 `quality_lint`（助言用 — 検証待ち）、高密度グリッドの 20 秒上限と理由記録、候補の遅延計算（クリックで計算・キャッシュ・失敗再試行）、4 言語の UI 文言・i18n 整理（1 行ヒント + ツールチップ詳細、ローカライズされたファイル選択）。テスト 632 → 751。パッケージ版 `0.7.5`。
 - **v0.7.0 — CLI 自動化（JSON + 終了コード）· フォルダ一括 · MCP サーバー** — すべての CLI コマンドが `--json` を受け付け（1 オブジェクト: `ok`、`command`、`exit_code`、`input`、`outputs`、`pitch`、`palette_count`、`warnings`、`mixel_warning`、`error{code,message}`）、理由別の終了コードで終わります（0 成功、2 入力エラー、3 グリッド曖昧・バッチ部分失敗、6 ファイルなし、7 変換失敗、8 出力書き込み失敗）。`gridlock batch` はフォルダを変換し（任意 `--recursive`）、1 ファイルが失敗しても続けて失敗ごとに `error_code` / `error_message` を記録、フォルダ全体のピッチを固定する `--pitch-lock` / `--pitch`（`--palette-lock` の隣）と `--json` の `outcome`（`ok` / `ambiguous` / `partial_failure` / `failed`）·`summary`·`files` を追加しました。任意インストールの **MCP サーバー**（`gridlock mcp`、extra `.[mcp]`）はツール 4 つ — `convert`、`batch`、`sheet`、`parts` — を同じ JSON 契約で公開します。レガシー整理、`mixel_warning_failed` を黙って飲み込まず記録、tautology テスト修正。テスト 584 → 632。パッケージ版 `0.7.0`。
 - **v0.6.5 — パーツ分割(ベータ) · mixel 診断 · シート `lock_grid` · `shared_order` パレットモード · 折りたたみパネル** — 1× スプライトからパーツ提案、線で分割（線のセルが切断線、端は最短経路）、境界ブラシ、結合 / 削除（ピクセルは最長境界の隣へ吸収、元に戻す可）/ 非表示 / 名前変更、.aseprite + パーツ ZIP 書き出し。削除した番号は再利用しない。`mixel_warning` は 2 色が混じったセルを表示（診断専用、golden 0 diff、Pixelize ではオフ）、`--lock-grid` はシート全フレームをフレーム 0 のグリッドでサンプリング、`shared_order` はフレーム 0 のパレット枠を固定して新しい色を末尾に追加、右パネルは折りたたみ式。テスト 437 → 584。パッケージ版 `0.6.5`。
@@ -380,6 +381,6 @@ dist/GridLock/GridLock --smoke-test smoke.json    # ヘッドレス確認
 - **不採用（v0.3.0 Stretch）：** 2次微分境界補助信号 — `bilinear` は 0.5→0.75 に上がったが `bicubic` が 0.375→0.25 に下がったため「他カテゴリの低下なし」の規則により却下（キャリブレーション専用の実験）。
 - **v0.6.0 — ComfyUI カスタムノード · Sheet ZIP アトラスパレットモード · ビット同一の高速化** — 手動インストールの ComfyUI ノード（`GridLock Normalize`、`GridLock Save Assets`；`alpha_cutoff=200` 既定、サンプルワークフローに `LoadImage.MASK → mask` を配線）、Sheet ZIP の `shared` / `per_frame` アトラスパレットモード + `gridlock sheet` CLI、ビット同一の 1.9×–4.2× デスクトップ / 2.1×–2.6× WASM 高速化。パッケージ版 `0.6.0`。
 
-全マイルストーン（v0.1.0 → v0.7.5）：[`CHANGELOG.md`](CHANGELOG.md)。
+全マイルストーン（v0.1.0 → v0.7.6）：[`CHANGELOG.md`](CHANGELOG.md)。
 
 *気になったら Star か sponsor を押してください。*

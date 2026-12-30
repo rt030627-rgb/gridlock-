@@ -9,6 +9,22 @@ byte-stable since v0.1.0 and every release keeps the golden corpus at 0 diff.
 
 ---
 
+## [v0.7.6] — 2026-12-30
+
+**Patch release — parts `.aseprite` export in the desktop app, a readable error toast, and the GitHub Pages shell.**
+
+- **Fixed — parts `.aseprite` export in the desktop app** — the native save bridge
+  (`gridlock/server/bridge.py`) rejected `.aseprite` (the extension whitelist had only
+  `.png / .gpl / .json / .zip`), so *Export .aseprite* failed with `E_EXT`. `.aseprite` is now
+  allowed and the exported file opens in Aseprite with one layer per part.
+- **Error toast shows the cause** — the parts export toast no longer says just `error`: it shows
+  the bridge's message/code, and the bridge records the failure (filename, code, message) in
+  `~/.gridlock/logs/app.log`.
+- **Web demo shell synced with Studio** — `gridlock/web/index.html` (the shell `build_web.py`
+  copies for the GitHub Pages demo) had missed the 0.7.5 round 14/15 UI; one-line hints,
+  per-face texture slots and the enlarged 3D preview modal are now in the web demo too.
+- **Tests** 751 → 753 (2 new). Package version `0.7.6`.
+
 ## [v0.7.5] — 2026-12-30
 
 **Set-level consistency · 3D preview · quality lint · dense-grid budget & lazy candidates · UI wording and i18n cleanup.**

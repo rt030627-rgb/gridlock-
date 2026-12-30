@@ -277,13 +277,13 @@ v0.5.7부터 다운로드 헤더가 RFC 5987(`filename` ASCII 폴백 + UTF-8 `fi
 | phase_preview p95 | **29.43 ms** (예산 50 ms) |
 | Stage A 1024px | **942.2 ms** (예산 2000 ms) |
 | 골든 다이제스트 | **168 cases (0 diff)** |
-| 테스트 | 로컬 **751 passed · 4 skipped** (Playwright + 선택 설치 MCP extra 포함; 둘 중 없는 쪽은 skip) — `python3 -m pytest tests -q` |
+| 테스트 | 로컬 **753 passed · 4 skipped** (Playwright + 선택 설치 MCP extra 포함; 둘 중 없는 쪽은 skip) — `python3 -m pytest tests -q` |
 | 의존성 라이선스 감사 | **0 copyleft** |
 | 패키지 앱 스모크 테스트 | `--smoke-test` (정적 → 세션 교환 → Stage A → PNG 내보내기) |
 
 남은 약점(평가 세트 튜닝 없이 기록): bicubic 25.0%, scale_odd 37.5%, bilinear 62.5%. 노이즈 2종(gaussian_noise 87.5%, salt_pepper 100%)은 v0.2.5의 A0 조건부 3×3 메디안으로 개선됐습니다.
 
-**알려진 한계 (v0.7.5):**
+**알려진 한계 (v0.7.6):**
 
 - macOS arm64 번들은 CI에서만 빌드(`macos-15` 러너, `continue-on-error`)되고 수동 검증하지 않았습니다. 검증된 플랫폼은 Windows x64입니다.
 - ComfyUI 커스텀 노드는 수동 `git clone` 설치이고 ComfyUI Registry에 제출했지만 **아직 Active가 아닙니다**(심사 대기) — 아직 ComfyUI Manager로 설치할 수 없습니다.
@@ -361,6 +361,7 @@ dist/GridLock/GridLock --smoke-test smoke.json    # 헤드리스 확인
 
 ## 로드맵 및 지원
 
+- **v0.7.6 — 패치: 파츠 `.aseprite` 내보내기 · 에러 원인 표시 · 웹 데모 셸 동기화** — 데스크톱 저장 브리지가 `.aseprite`를 허용하도록 고쳤고(확장자 허용 목록에 빠져 *Export .aseprite*가 `E_EXT`로 실패), 파츠 내보내기 토스트에 실제 원인을 보여 주며 브리지가 `~/.gridlock/logs/app.log`에 기록합니다. GitHub Pages 셸(`gridlock/web/index.html`)도 0.7.5 스튜디오 UI(한 줄 힌트, 면별 텍스처, 3D 크게 보기)와 동기화했습니다. 테스트 751 → 753. 패키지 버전 `0.7.6`.
 - **v0.7.5 — 세트 일관성 · 3D 미리보기 · 품질 린트 · 빽빽한 격자 예산과 후보 지연 계산 · UI 문구·i18n 정리** — 고정 팔레트 매칭(`--palette-file`), 세트 전체 한 pitch(`sheet --pitch` / `--pitch-lock`), 발 기준선 정렬(`--align-baseline`), 타일 이음새 검사(`gridlock seam`), Godot `.tres` 엔진 메타데이터(`sheet --engine godot`), 3D 미리보기(`gridlock view3d`, 스튜디오 3D 미리보기·면별 텍스처, OBJ/GIF 내보내기), 결정론적 `quality_lint`(자문용 — 검증 대기), 빽빽한 격자 20초 상한과 사유 기록, 후보 지연 계산(눌러서 계산·캐시·실패 재시도), 4개국어 UI 문구·i18n 정리(한 줄 안내 + 툴팁 상세, 로컬라이즈된 파일 선택). 테스트 632 → 751. 패키지 버전 `0.7.5`.
 - **v0.7.0 — CLI 자동화(JSON + 종료 코드) · 폴더 배치 · MCP 서버** — 모든 CLI 명령이 `--json`을 받고(한 객체: `ok`, `command`, `exit_code`, `input`, `outputs`, `pitch`, `palette_count`, `warnings`, `mixel_warning`, `error{code,message}`) 이유별 종료 코드로 끝납니다(0 성공, 2 입력 오류, 3 격자 불확실·배치 부분 실패, 6 파일 없음, 7 변환 실패, 8 출력 쓰기 실패). `gridlock batch`는 폴더를 변환하고(선택 `--recursive`) 파일 하나가 실패해도 계속하며 실패마다 `error_code` / `error_message`를 기록하고, 폴더 전체 피치를 고정하는 `--pitch-lock` / `--pitch`(`--palette-lock` 옆)와 `--json`의 `outcome`(`ok` / `ambiguous` / `partial_failure` / `failed`)·`summary`·`files`를 더했습니다. 선택 설치 **MCP 서버**(`gridlock mcp`, extra `.[mcp]`)는 도구 4개 — `convert`, `batch`, `sheet`, `parts` — 를 같은 JSON 계약으로 노출합니다. 레거시 정리, `mixel_warning_failed`를 조용히 삼키지 않고 기록, tautology 테스트 수정. 테스트 584 → 632. 패키지 버전 `0.7.0`.
 - **v0.6.5 — 파츠 분할(베타) · mixel 진단 · 시트 `lock_grid` · `shared_order` 팔레트 모드 · 접이식 패널** — 1× 스프라이트에서 파츠 제안, 선으로 분리(그은 선의 셀이 절단선, 끝은 최단 경로), 경계 브러시, 병합 / 삭제(픽셀은 국경 최장 이웃으로 흡수, Undo 가능) / 숨기기 / 이름 바꾸기, .aseprite + 파츠 ZIP 내보내기; 지운 번호는 다시 쓰지 않음. `mixel_warning`은 두 색이 섞인 셀을 표시(진단 전용, golden 0 diff, Pixelize에서는 끔), `--lock-grid`는 시트 모든 프레임을 프레임 0의 격자로 샘플링, `shared_order`는 프레임 0 팔레트 슬롯을 잠그고 새 색을 뒤에 추가, 오른쪽 패널은 접이식. 테스트 437 → 584. 패키지 버전 `0.6.5`.
@@ -379,6 +380,6 @@ dist/GridLock/GridLock --smoke-test smoke.json    # 헤드리스 확인
 - **미채택 (v0.3.0 Stretch):** 2차 도함수 경계 보조 신호 — `bilinear`는 0.5→0.75로 올랐지만 `bicubic`이 0.375→0.25로 하락해 "타 카테고리 하락 없음" 규칙에 따라 기각(캘리브레이션 전용 실험).
 - **v0.6.0 — ComfyUI 커스텀 노드 · Sheet ZIP 아틀라스 팔레트 모드 · 비트 동일 속도 최적화** — 수동 설치 ComfyUI 노드(`GridLock Normalize`, `GridLock Save Assets`; `alpha_cutoff=200` 기본, 예제 워크플로에 `LoadImage.MASK → mask` 연결), Sheet ZIP `shared` / `per_frame` 아틀라스 팔레트 모드 + `gridlock sheet` CLI, 비트 동일 1.9×–4.2× 데스크톱 / 2.1×–2.6× WASM 속도 향상. 패키지 버전 `0.6.0`.
 
-전체 마일스톤(v0.1.0 → v0.7.5): [`CHANGELOG.md`](CHANGELOG.md).
+전체 마일스톤(v0.1.0 → v0.7.6): [`CHANGELOG.md`](CHANGELOG.md).
 
 *소식이 궁금하면 Star 또는 sponsor를 눌러 주세요.*

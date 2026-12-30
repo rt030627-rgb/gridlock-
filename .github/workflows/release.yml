@@ -245,9 +245,12 @@ jobs:
             exchange → sample upload / Stage A → PNG export).
 
             - **CI smoke test:** passed
-            - **Real-machine verification:** owner-verified on the 2.5 set (2026-12-30) — the desktop app on Windows x64; the macOS arm64 bundle is a best-effort CI build and not manually verified.
-            - **Verification:** `pytest -q` (751 passed · 4 skipped locally, with Playwright and the optional MCP extra) · `check_golden.py --check` (168 cases, 0 diff) · `check_licenses.py` (0 copyleft) · `check_version.py` · `build_web.py` (48 files)
+            - **Real-machine verification:** owner-verified on the 0.7.6 patch (2026-12-30) — the desktop app on Windows x64: dragon Snap pitch 3, PNG/.gpl/ZIP, 6 proposed parts, `.aseprite` export (6 layers open and toggle in Aseprite), parts ZIP, 3D GIF/OBJ, frame add, sheet ZIP. The macOS arm64 bundle is a best-effort CI build and not manually verified.
+            - **Verification:** `pytest -q` (753 passed · 4 skipped locally, with Playwright and the optional MCP extra) · `check_golden.py --check` (168 cases, 0 diff) · `check_licenses.py` (0 copyleft) · `check_version.py` · `build_web.py` (48 files)
             - **Checksums:** see `SHA256SUMS.txt`
+            - **v0.7.6 — fixed parts `.aseprite` export in the desktop app:** the native save bridge's extension whitelist was missing `.aseprite`, so *Export .aseprite* failed with `E_EXT`. `.aseprite` is now allowed and the exported file opens in Aseprite with one layer per part.
+            - **v0.7.6 — readable export error:** the parts export toast shows the bridge's message/code instead of a bare `error`, and the bridge logs the failure (filename, code, message) to `~/.gridlock/logs/app.log`.
+            - **v0.7.6 — web demo shell synced with Studio:** the GitHub Pages shell (`gridlock/web/index.html`) now carries the 0.7.5 Studio UI (one-line hints, per-face texture slots, enlarged 3D preview modal).
             - **v0.7.5 — fixed palette matching:** `--palette-file` on `snap` / `pixelize` / `sheet` / MCP locks every opaque pixel to the colours of a `.gpl` / Lospec `.hex` / `.pal` palette file; `--json` reports `palette_source: "file"`.
             - **v0.7.5 — one pitch for the whole set:** `gridlock sheet --pitch K[KX,KY]` or `--pitch-lock` (the first frame's pitch) samples every frame on that pitch; `sheet.json` records `pitch_locked`, `pitch`, `pitch_source`.
             - **v0.7.5 — feet baseline alignment:** `gridlock sheet --align-baseline` shifts each frame so its lowest opaque row (feet) stands on one ground line; `sheet.json` records `baseline_aligned`, `baseline`, per-frame `baseline_shifts`.
@@ -260,6 +263,6 @@ jobs:
             - **Carried from 0.7.0:** CLI `--json` + reason-specific exit codes, folder batch, MCP server (optional extra), stabilisation.
             - **Carried from 0.6.5:** Parts Split (Beta), `mixel_warning`, sheet `lock_grid`, `shared_order` atlas palette mode, accordion Studio panel.
             - **Accuracy:** Gate A1 `clean_nearest` 100% · Gate A2 `grid_exact` mean 0.8828 (16 corruption categories, ≥ 80% pass)
-            - **Platforms:** Windows x64 zip is attached. The macOS arm64 zip is built on GitHub's `macos-15` (Apple Silicon) runner as a best-effort job (`continue-on-error`).
+            - **Platforms:** Windows x64 zip is attached. The macOS arm64 zip is built on GitHub's `macos-15` (Apple Silicon) runner as a best-effort job (`continue-on-error`); if the runner is not assigned, this release has no macOS asset.
             - **ComfyUI custom node:** submitted to the ComfyUI Registry but **not Active yet** (still pending) — install manually with `git clone` this repo into `ComfyUI/custom_nodes/gridlock-` and restart ComfyUI. The example workflow ships with default widget values — for an RGBA cutout set `mode=snap`, `manual_pitch=3.0`, `bg_model=gradient`, cleanup toggles on, `alpha_cutoff=200`, and wire `LoadImage.MASK → GridLockNormalize.mask`.
             - **Windows first run (Mark-of-the-Web):** if the download shows "Windows protected your PC" → **More info** → **Run anyway**. If `Python.Runtime.dll` is still blocked, tick **Unblock** in the ZIP properties before extracting, or run `Get-ChildItem -Path "<extracted folder>" -Recurse | Unblock-File` in PowerShell.
