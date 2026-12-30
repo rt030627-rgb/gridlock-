@@ -1,4 +1,4 @@
-"""GridLock MCP server — exposes four GridLock tools to an AI agent.
+"""GridLock MCP server — exposes five GridLock tools to an AI agent.
 
 Optional install::
 
@@ -21,7 +21,9 @@ SERVER_NAME = "gridlock"
 SERVER_INSTRUCTIONS = (
     "GridLock normalizes pixel-art images: recover a pixel grid from an "
     "upscaled/corrupted image (snap), pixelize a continuous-tone image, run a "
-    "folder batch, build a sprite-sheet ZIP, or propose/export parts. Every "
+    "folder batch, build a sprite-sheet ZIP, propose/export parts, or turn an "
+    "animation (GIF / frame folder / sheet+meta) into one clean 1x set (animate; no "
+    "motion generation). Every "
     "tool returns the CLI --json contract: ok, command, exit_code, input, "
     "outputs, pitch, palette_count, warnings, mixel_warning, and error{code,message} "
     "on failure. Exit codes: 0 ok, 2 bad input/options, 3 ambiguous grid / "
@@ -125,6 +127,57 @@ def build_server() -> Any:
             inputs, output, scale=scale, atlas_palette_mode=atlas_palette_mode,
             lock_grid=lock_grid, recursive=recursive, palette_size=palette_size,
             palette_file=palette_file, pid=pid,
+        )
+
+    @mcp.tool(
+        name="animate",
+        description=(
+            "Animation input → one clean 1× sprite set (v3.0; no motion generation). "
+            "input: a GIF/APNG/WebP file, a frame folder, or a sheet image with "
+            "sheet_json or grid='RxC' + cell='WxH'. One pitch/phase is detected on "
+            "the reference frame (ref_frame, default the most opaque frame) and "
+            "locked for every frame (pitch_lock=True scans phase per frame; "
+            "pitch='4' sets it). palette_mode='shared_union' (default) builds one "
+            "palette over all frames, palette_file overrides it; per-frame drift is "
+            "reported as drift with a palette_drift warning. align: auto|baseline|"
+            "none|center with airborne='3,4' frames excluded from the baseline. "
+            "export: sheet|frames|aseprite|all (multi-frame .aseprite: frames = "
+            "animation, layers = parts); gif=True adds a preview GIF; parts=True "
+            "tracks part identity across frames (tracks, review, unknown). "
+            "Returns the CLI --json contract (outputs, frames, pitch, palette_source, "
+            "drift, align, parts, warnings, error). Exit 3 = ambiguous grid or a "
+            "partial run (continue_on_error=True), 7 = dense-grid budget, 2 = bad input."
+        ),
+    )
+    def animate(
+        input: str,
+        output: str,
+        input_kind: str = "auto",
+        sheet_json: str | None = None,
+        grid: str | None = None,
+        cell: str | None = None,
+        ref_frame: int | None = None,
+        pitch: str | None = None,
+        pitch_lock: bool = False,
+        palette_mode: str = "shared_union",
+        palette_size: int | None = None,
+        palette_file: str | None = None,
+        align: str = "auto",
+        airborne: str | None = None,
+        export: str = "sheet",
+        scale: int = 1,
+        gif: bool = False,
+        parts: bool = False,
+        max_frames: int = 64,
+        continue_on_error: bool = False,
+    ) -> dict[str, Any]:
+        return mcp_tools.animate(
+            input, output, input_kind=input_kind, sheet_json=sheet_json, grid=grid,
+            cell=cell, ref_frame=ref_frame, pitch=pitch, pitch_lock=pitch_lock,
+            palette_mode=palette_mode, palette_size=palette_size,
+            palette_file=palette_file, align=align, airborne=airborne, export=export,
+            scale=scale, gif=gif, parts=parts, max_frames=max_frames,
+            continue_on_error=continue_on_error,
         )
 
     @mcp.tool(

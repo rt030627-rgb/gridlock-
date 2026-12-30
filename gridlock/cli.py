@@ -890,6 +890,183 @@ def cmd_app(args) -> int:  # A-17
                  app_mode=True, json_out=_wants_json(args))
 
 
+
+def _write_bytes(path: str, data: bytes) -> str | None:
+    try:
+        Path(path).write_bytes(data)
+        return None
+    except OSError as e:
+        return str(e)
+
+
+_ANIM_EXIT_CODES = {
+    "E_AMBIGUOUS_GRID": EXIT_GRID,
+    "E_DENSE_GRID_BUDGET": EXIT_CONVERT,
+    "E_OUTPUT_WRITE": EXIT_OUTPUT,
+}
+
+
+def cmd_animate(args) -> int:
+    """v3.0: animation frames (GIF / folder / sheet+meta) → one clean 1× set."""
+    from .anim_input import AnimError
+
+    try:
+        return _cmd_animate_impl(args)
+    except AnimError as e:
+        ec = _ANIM_EXIT_CODES.get(e.code, EXIT_INPUT)
+        return _fail(args, e.code, e.message, ec, input=str(args.input), details=e.details)
+    except Exception as e:  # never die silently: always one JSON/report line
+        return _fail(args, "E_INTERNAL", f"{type(e).__name__}: {e}", EXIT_INTERNAL,
+                     input=str(args.input))
+
+
+def _cmd_animate_impl(args) -> int:
+    from .anim_align import align_frames, parse_airborne
+    from .anim_export import (build_anim_aseprite, build_anim_sheet_zip,
+                              build_frames_zip, build_preview_gif, resolve_exports)
+    from .anim_input import load_anim_set
+    from .anim_palette import DEFAULT_PALETTE_SIZE
+    from .anim_parts import track_parts
+    from .anim_set import run_anim_set
+
+    if not Path(args.input).exists():
+        return _fail(args, "E_INPUT_NOT_FOUND", str(args.input), EXIT_NOT_FOUND,
+                     input=str(args.input))
+    out_dir = Path(args.output)
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        return _fail(args, "E_OUTPUT_WRITE", str(e), EXIT_OUTPUT, input=str(args.input))
+
+    anim = load_anim_set(args.input, input_kind=args.input_kind or "auto",
+                         sheet_json=args.sheet_json, grid=args.grid, cell=args.cell,
+                         max_frames=int(args.max_frames))
+    pitch = None
+    if args.pitch:
+        try:
+            pitch = _parse_pitch(args.pitch)
+        except ValueError as e:
+            return _fail(args, "E_BAD_GRID_OVERRIDE", e, EXIT_INPUT, input=str(args.input))
+    palette_lock = None
+    palette_warnings: list[str] = []
+    if args.palette_file:
+        try:
+            palette_lock, palette_warnings = _load_palette_file(args.palette_file)
+        except ValueError as e:
+            return _fail(args, "E_PALETTE_FILE", e, EXIT_INPUT, input=str(args.input))
+
+    palette_size = args.palette_size if args.palette_size is not None else DEFAULT_PALETTE_SIZE
+    res = run_anim_set(anim, ref_frame=args.ref_frame, pitch=pitch,
+                       phase_per_frame=bool(args.pitch_lock),
+                       palette_size=palette_size, palette_lock=palette_lock,
+                       palette_mode=args.palette_mode or "shared_union",
+                       continue_on_error=bool(args.continue_on_error))
+
+    ok_frames = res.frames
+    pos_of = {f.index: k for k, f in enumerate(ok_frames)}
+    air = parse_airborne(args.airborne)
+    air_pos = [pos_of[i] for i in air if i in pos_of]
+    aligned = align_frames([f.result.idx for f in ok_frames], args.align or "auto",
+                           source_kind=anim.source_kind, airborne=air_pos,
+                           n_frames=len(ok_frames))
+
+    pal_hex = list(res.palette_hexes)
+    if not pal_hex and ok_frames:
+        pal_hex = list(ok_frames[0].result.palette.hexes)
+
+    parts_res = None
+    if args.parts:
+        ref_pos = pos_of.get(res.ref_frame, 0)
+        parts_res = track_parts(aligned.idx, pal_hex, ref_frame=ref_pos)
+
+    kinds = resolve_exports(args.export)
+    durations = [int(anim.durations_ms[f.index]) for f in ok_frames]
+    animation = {
+        "ref_frame": int(res.ref_frame),
+        "loop": anim.loop,
+        "durations_ms": durations,
+        "airborne": air,
+        "palette_source": res.palette_source,
+        "drift": res.drift,
+        "part_tracks": parts_res.tracks if parts_res is not None else [],
+    }
+    outputs: list[str] = []
+    write_errors: list[str] = []
+    if "sheet" in kinds:
+        data = build_anim_sheet_zip(
+            aligned.idx, pal_hex, durations_ms=durations, scale=int(args.scale),
+            pitch_locked=res.pitch_locked, pitch=res.pitch, pitch_source=res.pitch_source,
+            baseline=aligned.baseline if aligned.mode != "none" else None,
+            baseline_shifts=aligned.shifts if aligned.mode != "none" else None,
+            animation=animation)
+        pth = out_dir / "sheet.zip"
+        err = _write_bytes(str(pth), data)
+        if err: write_errors.append(err)
+        else: outputs.append(str(pth))
+    if "frames" in kinds:
+        data = build_frames_zip(aligned.idx, pal_hex, durations_ms=durations, scale=int(args.scale))
+        pth = out_dir / "frames.zip"
+        err = _write_bytes(str(pth), data)
+        if err: write_errors.append(err)
+        else: outputs.append(str(pth))
+    if "aseprite" in kinds:
+        data = build_anim_aseprite(aligned.idx, pal_hex,
+                                   part_maps=parts_res.part_maps if parts_res is not None else None,
+                                   names=parts_res.names if parts_res is not None else None,
+                                   durations_ms=durations)
+        pth = out_dir / "animation.aseprite"
+        err = _write_bytes(str(pth), data)
+        if err: write_errors.append(err)
+        else: outputs.append(str(pth))
+    if args.gif:
+        data = build_preview_gif(aligned.idx, pal_hex, durations_ms=durations)
+        pth = out_dir / "preview.gif"
+        err = _write_bytes(str(pth), data)
+        if err: write_errors.append(err)
+        else: outputs.append(str(pth))
+    if write_errors:
+        return _fail(args, "E_OUTPUT_WRITE", "; ".join(write_errors), EXIT_OUTPUT,
+                     input=str(args.input), outputs=outputs)
+
+    warnings = list(res.warnings) + list(palette_warnings) + list(aligned.warnings)
+    if parts_res is not None:
+        warnings += list(parts_res.warnings)
+    partial = bool(res.partial)
+    exit_code = EXIT_GRID if partial else EXIT_OK
+    payload = {
+        "ok": not partial,
+        "command": "animate",
+        "exit_code": exit_code,
+        "outcome": "partial_failure" if partial else "ok",
+        "input": str(args.input),
+        "outputs": outputs,
+        "frames": len(ok_frames),
+        "frames_total": anim.count,
+        "frames_ok": [f.index for f in ok_frames],
+        "frames_failed": res.frame_errors,
+        "source_kind": anim.source_kind,
+        "size": [anim.width, anim.height],
+        "pitch": [round(float(res.pitch[0]), 4), round(float(res.pitch[1]), 4)],
+        "pitch_locked": res.pitch_locked,
+        "pitch_source": res.pitch_source,
+        "ref_frame": int(res.ref_frame),
+        "palette_source": res.palette_source,
+        "palette_count": len(pal_hex),
+        "drift": res.drift,
+        "align": aligned.meta(),
+        "parts": ({"count": len(parts_res.names), "names": parts_res.names,
+                   "tracks": parts_res.tracks, "review": parts_res.review,
+                   "unknown_px": parts_res.unknown_px} if parts_res is not None else None),
+        "warnings": warnings,
+        "mixel_warning": any("mixel" in str(w) for w in warnings),
+    }
+    if _wants_json(args):
+        _json_out(payload)
+    else:
+        print(f"animate: {len(ok_frames)} frame(s) → {', '.join(outputs) or 'no outputs'}")
+    return exit_code
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="gridlock")
     # --json is accepted both before and after the subcommand
@@ -1045,6 +1222,34 @@ def build_parser() -> argparse.ArgumentParser:
         v3.add_argument(f"--face-{_face}", dest=f"face_{_face}",
                         help=f"per-face texture image for the {_face} face (cube/box only)")
     v3.set_defaults(func=cmd_view3d)
+
+    an = sub.add_parser("animate", parents=[common],
+                        help="animation frames (GIF/folder/sheet) → one clean 1x set (v3.0)")
+    an.add_argument("input")
+    an.add_argument("-o", "--output", required=True, help="output folder")
+    an.add_argument("--input-kind", dest="input_kind", default="auto",
+                    choices=["auto", "gif", "apng", "webp", "folder", "sheet"])
+    an.add_argument("--sheet-json", dest="sheet_json", default=None)
+    an.add_argument("--grid", default=None, help="RxC for a sheet input")
+    an.add_argument("--cell", default=None, help="WxH for a sheet input")
+    an.add_argument("--ref-frame", dest="ref_frame", type=int, default=None)
+    an.add_argument("--pitch", metavar="K[KX,KY]", default=None)
+    an.add_argument("--pitch-lock", dest="pitch_lock", action="store_true",
+                    help="lock pitch only; scan phase per frame")
+    an.add_argument("--palette-mode", dest="palette_mode", default="shared_union",
+                    choices=["shared_union", "per_frame"])
+    an.add_argument("--palette-size", dest="palette_size", type=int, default=None)
+    an.add_argument("--palette-file", dest="palette_file", default=None)
+    an.add_argument("--align", default="auto", choices=["auto", "baseline", "none", "center"])
+    an.add_argument("--airborne", default=None,
+                    help="comma frame indices excluded from the baseline")
+    an.add_argument("--export", default="sheet", choices=["sheet", "frames", "aseprite", "all"])
+    an.add_argument("--scale", type=int, choices=[1, 4, 8], default=1)
+    an.add_argument("--gif", action="store_true", help="also write preview.gif")
+    an.add_argument("--parts", action="store_true", help="track parts across frames")
+    an.add_argument("--max-frames", dest="max_frames", type=int, default=64)
+    an.add_argument("--continue-on-error", dest="continue_on_error", action="store_true")
+    an.set_defaults(func=cmd_animate)
 
     mc = sub.add_parser("mcp", parents=[common],
                         help='run the GridLock MCP server for AI agents (pip install -e ".[mcp]")')

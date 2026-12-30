@@ -233,12 +233,13 @@ def test_build_server_registers_exactly_four_tools():
 
     srv = build_server()
     tools = asyncio.run(srv.list_tools())
-    assert sorted(t.name for t in tools) == ["batch", "convert", "parts", "sheet"]
+    assert sorted(t.name for t in tools) == ["animate", "batch", "convert", "parts", "sheet"]
     props = {t.name: set((t.inputSchema or {}).get("properties", {})) for t in tools}
     assert {"input", "output", "mode", "pitch", "grid"} <= props["convert"]
     assert {"input", "output", "recursive", "pitch_lock", "palette_lock"} <= props["batch"]
     assert {"inputs", "output", "atlas_palette_mode", "lock_grid"} <= props["sheet"]
     assert {"input", "output", "format", "max_parts"} <= props["parts"]
+    assert {"input", "output", "export", "align", "palette_mode", "parts"} <= props["animate"]
 
 
 @pytest.mark.skipif(not _sdk_available(), reason="mcp SDK not installed (optional extra)")

@@ -48,6 +48,8 @@ class AnimSetResult:
     palette_hexes: list[str] = field(default_factory=list)
     drift: list[dict[str, Any]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    frame_errors: list[dict[str, Any]] = field(default_factory=list)
+    partial: bool = False
 
 
 def pick_ref_frame(anim: AnimSet, override: int | None = None) -> int:
@@ -101,6 +103,7 @@ def run_anim_set(
     palette_size: int | None = None,
     palette_lock: list[tuple[int, int, int]] | None = None,
     palette_mode: str = "shared_union",
+    continue_on_error: bool = False,
 ) -> AnimSetResult:
     """Run Stage A over every frame on one locked grid (spec §2) and one palette (spec §3)."""
     if anim.count == 0:
@@ -140,15 +143,23 @@ def run_anim_set(
     }
     out: list[AnimFrameResult | None] = [None] * anim.count
     out[ref] = AnimFrameResult(index=ref, result=ref_res, is_ref=True)
+    frame_errors: list[dict[str, Any]] = []
     for i in range(anim.count):
         if i == ref:
             continue
-        if phase_per_frame:
-            res = _run_frame(anim, i, manual_pitch=(grid.pitch_x, grid.pitch_y),
-                             palette_size=palette_size, palette_lock=palette_lock)
-        else:
-            res = _run_frame(anim, i, grid_override=locked,
-                             palette_size=palette_size, palette_lock=palette_lock)
+        try:
+            if phase_per_frame:
+                res = _run_frame(anim, i, manual_pitch=(grid.pitch_x, grid.pitch_y),
+                                 palette_size=palette_size, palette_lock=palette_lock)
+            else:
+                res = _run_frame(anim, i, grid_override=locked,
+                                 palette_size=palette_size, palette_lock=palette_lock)
+        except AnimError as e:
+            if not continue_on_error:
+                raise
+            frame_errors.append({"frame_index": int(i), "code": e.code,
+                                 "message": e.message, "details": e.details})
+            continue
         out[i] = AnimFrameResult(index=i, result=res)
 
     frames = [f for f in out if f is not None]
@@ -178,4 +189,6 @@ def run_anim_set(
         palette_hexes=palette_hexes,
         drift=drift,
         warnings=warnings,
+        frame_errors=frame_errors,
+        partial=bool(frame_errors),
     )

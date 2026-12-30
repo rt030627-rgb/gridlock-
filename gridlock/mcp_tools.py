@@ -185,6 +185,57 @@ def sheet(inputs: list[str] | str, output: str, *, scale: int = 1,
     return payload
 
 
+# --- 3b) animate (v3.0) ------------------------------------------------------
+
+def animate(input: str, output: str, *, input_kind: str = "auto",
+            sheet_json: str | None = None, grid: str | None = None,
+            cell: str | None = None, ref_frame: int | None = None,
+            pitch: str | None = None, pitch_lock: bool = False,
+            palette_mode: str = "shared_union", palette_size: int | None = None,
+            palette_file: str | None = None, align: str = "auto",
+            airborne: str | None = None, export: str = "sheet", scale: int = 1,
+            gif: bool = False, parts: bool = False, max_frames: int = 64,
+            continue_on_error: bool = False) -> dict[str, Any]:
+    """Animation frames (GIF / APNG / WebP / folder / sheet+meta) → one clean 1× set.
+
+    No motion generation. Reuses the 2.5 locks: one pitch/phase from the
+    reference frame, one shared_union palette (or palette_file), baseline align
+    (airborne frames excluded), optional part tracking, and exports (sheet zip,
+    frames zip, multi-frame .aseprite, preview gif).
+    """
+    argv = ["animate", str(input), "-o", str(output), "--json",
+            "--input-kind", str(input_kind), "--palette-mode", str(palette_mode),
+            "--align", str(align), "--export", str(export),
+            "--scale", str(int(scale)), "--max-frames", str(int(max_frames))]
+    if sheet_json:
+        argv += ["--sheet-json", str(sheet_json)]
+    if grid:
+        argv += ["--grid", str(grid)]
+    if cell:
+        argv += ["--cell", str(cell)]
+    if ref_frame is not None:
+        argv += ["--ref-frame", str(int(ref_frame))]
+    if pitch:
+        argv += ["--pitch", str(pitch)]
+    if pitch_lock:
+        argv.append("--pitch-lock")
+    if palette_size is not None:
+        argv += ["--palette-size", str(int(palette_size))]
+    if palette_file:
+        argv += ["--palette-file", str(palette_file)]
+    if airborne:
+        argv += ["--airborne", str(airborne)]
+    if gif:
+        argv.append("--gif")
+    if parts:
+        argv.append("--parts")
+    if continue_on_error:
+        argv.append("--continue-on-error")
+    payload = _run_cli(argv)
+    payload["command"] = "animate"
+    return payload
+
+
 # --- 4) parts -----------------------------------------------------------------
 
 def parts(input: str, output: str | None = None, *, format: str | None = None,
