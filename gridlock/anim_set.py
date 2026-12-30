@@ -44,6 +44,9 @@ class AnimSetResult:
     pitch: tuple[float, float]
     locked_phase: tuple[float, float] | None
     phase_per_frame: bool = False
+    palette_source: str = "per_frame"    # "union" | "file" | "per_frame"
+    palette_hexes: list[str] = field(default_factory=list)
+    drift: list[dict[str, Any]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
 
@@ -97,10 +100,27 @@ def run_anim_set(
     phase_per_frame: bool = False,
     palette_size: int | None = None,
     palette_lock: list[tuple[int, int, int]] | None = None,
+    palette_mode: str = "shared_union",
 ) -> AnimSetResult:
-    """Run Stage A over every frame on one locked grid (spec §2)."""
+    """Run Stage A over every frame on one locked grid (spec §2) and one palette (spec §3)."""
     if anim.count == 0:
         raise AnimError("E_ANIM_NO_FRAMES", "animation has no frames", {"frames": 0})
+    if palette_mode not in ("shared_union", "per_frame"):
+        raise AnimError("E_ANIM_PALETTE_MODE",
+                        f"palette mode must be shared_union or per_frame (got {palette_mode!r})")
+    palette_source = "per_frame"
+    set_lock = palette_lock
+    if palette_lock is not None:
+        palette_source = "file"          # --palette-file takes priority (spec §3)
+    elif palette_mode == "shared_union":
+        from .anim_palette import DEFAULT_PALETTE_SIZE, build_union_palette
+
+        k = int(palette_size) if palette_size is not None else DEFAULT_PALETTE_SIZE
+        up = build_union_palette(anim, palette_size=k)
+        if up is not None and up.k > 0:
+            set_lock = [(int(r), int(g), int(b)) for r, g, b in up.rgb]
+            palette_source = "union"
+    palette_lock = set_lock
     ref = pick_ref_frame(anim, ref_frame)
     ref_res = _run_frame(anim, ref, manual_pitch=pitch, palette_size=palette_size,
                          palette_lock=palette_lock)
@@ -136,6 +156,16 @@ def run_anim_set(
     for f in frames:
         for w in f.result.report.warnings:
             warnings.append(f"frame {f.index}: {w}")
+    palette_hexes: list[str] = []
+    drift: list[dict[str, Any]] = []
+    if palette_lock:
+        from .anim_palette import drift_report, drift_warnings
+        from .palette import palette_from_rgb
+
+        pal = palette_from_rgb(palette_lock)
+        palette_hexes = list(pal.hexes)
+        drift = drift_report(anim, pal)
+        warnings.extend(drift_warnings(drift))
     return AnimSetResult(
         frames=frames,
         ref_frame=ref,
@@ -144,5 +174,8 @@ def run_anim_set(
         pitch=(float(grid.pitch_x), float(grid.pitch_y)),
         locked_phase=None if phase_per_frame else (float(grid.phase_x), float(grid.phase_y)),
         phase_per_frame=bool(phase_per_frame),
+        palette_source=palette_source,
+        palette_hexes=palette_hexes,
+        drift=drift,
         warnings=warnings,
     )
