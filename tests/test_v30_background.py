@@ -1,0 +1,372 @@
+"""GridLock 3.0 — background handling keep|remove|auto and the explicit --pitch
+ambiguity fix (owner real-machine re-check 2026-12-31).
+
+Real-machine report that this file locks down:
+
+* ``--pitch 4 --pitch-lock`` still failed with ``E_AMBIGUOUS_GRID`` (exit 3) on a
+  GIF with a background, although the pitch was given by the user: the ambiguity
+  gate also fired on the ``bg_needs_hitl`` warning, and the message asked again
+  for the option the user had already passed.
+* ``--background keep|remove|auto`` with one background model from the reference
+  frame, per-frame numbers and an honest fallback when the model is unsure.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from gridlock import mcp_tools
+from gridlock.anim_bg import BG_MODES, build_bg_model
+from gridlock.anim_input import AnimError, AnimFrame, AnimSet
+from gridlock.anim_set import run_anim_set
+from gridlock.cli import main
+
+BG = (10, 8, 18)
+GOLD = (230, 180, 60)
+
+
+# ----------------------------------------------------------------------------
+# fixtures
+# ----------------------------------------------------------------------------
+
+def _set(frames: list[np.ndarray]) -> AnimSet:
+    h, w = frames[0].shape[0], frames[0].shape[1]
+    return AnimSet(
+        frames=[AnimFrame(index=i, rgba=f, duration_ms=100) for i, f in enumerate(frames)],
+        source_kind="folder", width=w, height=h, durations_ms=[100] * len(frames),
+    )
+
+
+def _solid_bg(offset: int = 0, size: int = 64, pitch: int = 8) -> np.ndarray:
+    """Opaque flat background with one bright 2x2-cell block (moves with ``offset``)."""
+    img = np.zeros((size, size, 4), np.uint8)
+    img[..., :3] = BG
+    img[..., 3] = 255
+    y0 = 2 * pitch
+    x0 = pitch + offset * pitch
+    img[y0:y0 + 2 * pitch, x0:x0 + 2 * pitch, :3] = GOLD
+    return img
+
+
+def _glow(size: int = 64) -> np.ndarray:
+    """Background glow that reaches the border → A0 says needs_hitl."""
+    yy, xx = np.mgrid[0:size, 0:size].astype(np.float64)
+    r = np.hypot(yy - size / 2, xx - size / 2)
+    g = np.clip(1.0 - r / (size * 0.62), 0.0, 1.0) ** 1.5
+    img = np.zeros((size, size, 4), np.uint8)
+    img[..., 3] = 255
+    img[..., :3] = np.clip(np.array(BG)[None, None, :] + g[..., None] * 150.0, 0, 255).astype(np.uint8)
+    img[r < 6, :3] = (240, 200, 120)
+    return img
+
+
+def _ring(size: int = 64) -> np.ndarray:
+    """Ring effect: the background shows through the middle (an enclosed hole)."""
+    img = np.zeros((size, size, 4), np.uint8)
+    img[..., :3] = BG
+    img[..., 3] = 255
+    yy, xx = np.mgrid[0:size, 0:size].astype(np.float64)
+    r = np.hypot(yy - size / 2, xx - size / 2)
+    img[(r > size * 0.30) & (r < size * 0.42), :3] = (220, 90, 240)
+    return img
+
+
+def _dark_skill(size: int = 64) -> np.ndarray:
+    """A dark subject touching the border (dark background + dark skill)."""
+    img = np.zeros((size, size, 4), np.uint8)
+    img[..., :3] = BG
+    img[..., 3] = 255
+    img[size // 4: size * 3 // 4, 0: size // 2, :3] = (30, 15, 40)
+    img[8:24, 40:56, :3] = GOLD
+    return img
+
+
+def _halo(size: int = 64) -> np.ndarray:
+    """Bright core with a short glow halo (blend between the core and the background)."""
+    yy, xx = np.mgrid[0:size, 0:size].astype(np.float64)
+    r = np.hypot(yy - size / 2, xx - size / 2)
+    bg = np.array(BG, dtype=np.float64)
+    core = np.array([240, 200, 120], dtype=np.float64)
+    g = np.clip(1.0 - (r - size * 0.15) / (size * 0.12), 0.0, 1.0) ** 1.5
+    img = np.zeros((size, size, 4), np.uint8)
+    img[..., 3] = 255
+    img[..., :3] = np.clip(bg[None, None, :] + g[..., None] * (core - bg)[None, None, :],
+                           0, 255).astype(np.uint8)
+    img[r < size * 0.15, :3] = core.astype(np.uint8)
+    return img
+
+
+def _vignette(size: int = 64) -> np.ndarray:
+    """Smooth gradient backdrop (vignette) with a bright core: solid fails, field fits."""
+    yy, xx = np.mgrid[0:size, 0:size].astype(np.float64)
+    v = 1.0 - np.hypot((yy - size / 2) / (size / 2), (xx - size / 2) / (size / 2)) * 0.9
+    col = (12 + 26 * v)[..., None] * np.array([1.0, 0.9, 1.3])[None, None, :]
+    img = np.zeros((size, size, 4), np.uint8)
+    img[..., :3] = np.clip(col, 0, 255).astype(np.uint8)
+    img[..., 3] = 255
+    r = np.hypot(yy - size / 2, xx - size / 2)
+    img[r < size * 0.19, :3] = (230, 120, 240)
+    return img
+
+
+def _noise(seed: int = 0, size: int = 64) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    img = np.zeros((size, size, 4), np.uint8)
+    img[..., :3] = rng.integers(0, 255, (size, size, 3), dtype=np.uint8)
+    img[..., 3] = 255
+    return img
+
+
+# ----------------------------------------------------------------------------
+# 1) explicit --pitch skips the ambiguity gate (real-machine bug)
+# ----------------------------------------------------------------------------
+
+def test_explicit_pitch_skips_the_ambiguity_gate():
+    anim = _set([_glow(), _glow()])
+    with pytest.raises(AnimError) as e:
+        run_anim_set(anim)
+    assert e.value.code == "E_AMBIGUOUS_GRID"
+    assert e.value.details["cause"] == "background"
+
+    res = run_anim_set(anim, pitch=(8.0, 8.0))
+    assert res.pitch_source == "manual"
+    assert res.pitch == (8.0, 8.0)
+    assert len(res.frames) == 2
+
+
+def test_explicit_pitch_with_pitch_lock_also_skips_the_gate():
+    anim = _set([_glow(), _glow()])
+    res = run_anim_set(anim, pitch=(8.0, 8.0), phase_per_frame=True)
+    assert res.phase_per_frame is True
+    assert res.pitch == (8.0, 8.0)
+
+
+def test_ambiguity_message_does_not_ask_for_options_already_given():
+    anim = _set([_glow(), _glow()])
+    with pytest.raises(AnimError) as e:
+        run_anim_set(anim, ref_frame=0)
+    msg = e.value.message
+    assert "--pitch K" in msg
+    assert "--ref-frame" not in msg           # already given
+    assert "--background" in msg              # the new way out of a bg_needs_hitl stop
+
+
+def test_grid_ambiguity_message_offers_only_pitch_when_ref_frame_is_given(monkeypatch):
+    import gridlock.anim_set as mod
+    from types import SimpleNamespace
+
+    grid = SimpleNamespace(pitch_x=8.0, pitch_y=8.0, phase_x=0.0, phase_y=0.0, cols=8, rows=8,
+                           ambiguous=True, candidates=[{"pitch_x": 8.0}],
+                           top_pairs=[{"pitch_x": 8.0}], warnings=[])
+    fake = SimpleNamespace(grid=grid, report=SimpleNamespace(warnings=[]),
+                           idx=np.zeros((8, 8), dtype=np.uint8))
+    monkeypatch.setattr(mod, "run_stage_a", lambda *a, **k: fake)
+    anim = _set([_solid_bg(0), _solid_bg(1)])
+    with pytest.raises(AnimError) as e:
+        run_anim_set(anim, ref_frame=0)
+    assert e.value.code == "E_AMBIGUOUS_GRID"
+    assert e.value.details["cause"] == "grid"
+    assert "--pitch K" in e.value.message and "--ref-frame" not in e.value.message
+
+
+# ----------------------------------------------------------------------------
+# 2) --background keep / remove / auto
+# ----------------------------------------------------------------------------
+
+def test_background_keep_leaves_the_background_opaque():
+    anim = _set([_solid_bg(0), _solid_bg(1)])
+    res = run_anim_set(anim, pitch=(8.0, 8.0), background="keep")
+    assert res.background["requested"] == "keep"
+    assert res.background["chosen"] == "keep"
+    for f in res.frames:
+        assert f.result.a0.bg_mode == "keep"
+        assert f.result.a0.fg.all()
+        assert int((f.result.idx == 0).sum()) == 0     # nothing made transparent
+
+
+def test_background_remove_cuts_a_solid_background_and_reports_per_frame_numbers():
+    anim = _set([_solid_bg(0), _solid_bg(1)])
+    res = run_anim_set(anim, pitch=(8.0, 8.0), background="remove")
+    bg = res.background
+    assert bg["requested"] == "remove" and bg["chosen"] == "remove"
+    assert bg["model"] == "solid" and bg["fallback"] is False
+    assert len(bg["frames"]) == 2
+    f0 = bg["frames"][0]
+    for key in ("frame", "removed_px", "removed_ratio", "fg_px", "fg_ratio",
+                "holes_removed", "hole_px", "leftover_bg_px", "leftover_bg_blobs",
+                "edge_px", "edge_residue_px", "edge_residue_ratio", "glow_px"):
+        assert key in f0
+    assert f0["removed_ratio"] > 0.7
+    assert "summary" in bg
+    assert bg["summary"]["frames"] == 2
+    # the background became transparent cells in the output grid
+    assert int((res.frames[0].result.idx == 0).sum()) > 0
+    assert int((res.frames[0].result.idx > 0).sum()) > 0
+
+
+def test_background_remove_uses_one_model_for_every_frame():
+    anim = _set([_solid_bg(0), _solid_bg(1), _solid_bg(2)])
+    res = run_anim_set(anim, pitch=(8.0, 8.0), background="remove")
+    # identical background model applied to every frame → the removed share only
+    # moves with the effect, never by a frame-specific re-detection
+    ratios = [f["removed_ratio"] for f in res.background["frames"]]
+    assert max(ratios) - min(ratios) < 0.05
+    assert res.background["source"] == "ref_frame"
+
+
+def test_background_remove_treats_the_enclosed_hole_as_background():
+    anim = _set([_ring(), _ring()])
+    res = run_anim_set(anim, background="remove")
+    bg = res.background
+    assert bg["chosen"] == "remove"
+    f0 = bg["frames"][0]
+    assert f0["holes_removed"] >= 1
+    assert f0["hole_px"] > 20
+
+
+def test_background_remove_keeps_a_dark_skill_that_touches_the_border():
+    anim = _set([_dark_skill(), _dark_skill()])
+    res = run_anim_set(anim, background="remove")
+    assert res.background["chosen"] == "remove"
+    idx = res.frames[0].result.idx
+    # the dark block occupies the left half of the middle rows → its cells stay opaque
+    mid = idx[idx.shape[0] // 2, : idx.shape[1] // 3]
+    assert (mid > 0).any()
+
+
+def test_background_remove_blends_the_glow_fringe_into_partial_alpha():
+    anim = _set([_halo(), _halo()])
+    res = run_anim_set(anim, pitch=(8.0, 8.0), background="remove")
+    assert res.background["chosen"] == "remove"
+    assert res.background["summary"]["glow_px"] > 0
+    a = res.frames[0].result.a0.rgba[..., 3]
+    assert int(((a > 0) & (a < 255)).sum()) > 0
+
+
+def test_background_remove_uses_a_smooth_field_when_the_backdrop_is_a_gradient():
+    anim = _set([_vignette(), _vignette()])
+    res = run_anim_set(anim, pitch=(8.0, 8.0), background="remove")
+    bg = res.background
+    assert bg["chosen"] == "remove" and bg["model"] == "gradient"
+    assert bg["fallback"] is False
+    assert bg["frames"][0]["removed_ratio"] > 0.7
+
+
+def test_background_remove_falls_back_to_keep_when_the_model_is_unsure():
+    anim = _set([_noise(0), _noise(1)])
+    res = run_anim_set(anim, background="remove")
+    bg = res.background
+    assert bg["model"] == "uncertain"
+    assert bg["chosen"] == "keep" and bg["fallback"] is True
+    assert bg.get("fallback_reason")
+    assert any(w.startswith("background_remove_uncertain") for w in res.warnings)
+    # nothing half-removed: the background was left alone
+    assert int((res.frames[0].result.idx == 0).sum()) == 0
+
+
+def test_background_remove_falls_back_when_the_cut_runs_through_a_gradient():
+    anim = _set([_glow(), _glow()])
+    res = run_anim_set(anim, pitch=(8.0, 8.0), background="remove")
+    bg = res.background
+    assert bg["fallback"] is True and bg["chosen"] == "keep"
+    assert "gradient" in bg["fallback_reason"]
+    assert any(w.startswith("background_remove_uncertain") for w in res.warnings)
+
+
+def test_background_auto_reports_what_a0_chose():
+    solid = run_anim_set(_set([_solid_bg(0)]), pitch=(8.0, 8.0))
+    assert solid.background["requested"] == "auto" and solid.background["source"] == "a0"
+    assert solid.background["chosen"] == "remove"
+    assert solid.background["ref_bg_mode"] == "solid"
+    assert any(w.startswith("background: auto removed") for w in solid.warnings)
+
+    glow = run_anim_set(_set([_glow()]), pitch=(8.0, 8.0))
+    assert glow.background["chosen"] == "keep"
+    assert glow.background["ref_bg_mode"] == "needs_hitl"
+    assert any(w.startswith("background: auto kept") for w in glow.warnings)
+
+
+def test_background_mode_is_validated():
+    anim = _set([_solid_bg(0)])
+    with pytest.raises(AnimError) as e:
+        run_anim_set(anim, background="bogus")
+    assert e.value.code == "E_ANIM_BG_MODE"
+    assert set(BG_MODES) == {"auto", "keep", "remove"}
+
+
+def test_build_bg_model_returns_alpha_when_frames_carry_transparency():
+    img = _solid_bg(0).copy()
+    img[..., 3] = 0
+    img[16:32, 16:32] = (GOLD[0], GOLD[1], GOLD[2], 255)
+    m = build_bg_model(img)
+    assert m.kind == "alpha"
+
+
+# ----------------------------------------------------------------------------
+# 3) CLI + MCP surface
+# ----------------------------------------------------------------------------
+
+def _run(argv: list[str]) -> tuple[int, dict]:
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(io.StringIO()):
+        rc = main(argv)
+    payload = {}
+    for line in reversed(buf.getvalue().splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            payload = json.loads(line)
+            break
+    return rc, payload
+
+
+def _folder(tmp_path: Path, n: int = 2) -> Path:
+    d = tmp_path / "frames"
+    d.mkdir()
+    for i in range(n):
+        Image.fromarray(_solid_bg(offset=i), mode="RGBA").save(d / f"frame_{i}.png")
+    return d
+
+
+def test_cli_animate_background_remove_reports_the_background_object(tmp_path):
+    folder = _folder(tmp_path)
+    out = tmp_path / "out"
+    rc, payload = _run(["animate", str(folder), "-o", str(out), "--json",
+                        "--pitch", "8", "--background", "remove"])
+    assert rc == 0, payload
+    bg = payload["background"]
+    assert bg["requested"] == "remove" and bg["chosen"] == "remove"
+    assert bg["model"] == "solid" and len(bg["frames"]) == 2
+    assert (out / "sheet.zip").exists()
+
+
+def test_cli_animate_default_background_is_auto(tmp_path):
+    folder = _folder(tmp_path)
+    out = tmp_path / "out"
+    rc, payload = _run(["animate", str(folder), "-o", str(out), "--json", "--pitch", "8"])
+    assert rc == 0, payload
+    assert payload["background"]["requested"] == "auto"
+    assert payload["background"]["chosen"] == "remove"
+
+
+def test_cli_animate_background_keep_keeps_the_background(tmp_path):
+    folder = _folder(tmp_path)
+    out = tmp_path / "out"
+    rc, payload = _run(["animate", str(folder), "-o", str(out), "--json",
+                        "--pitch", "8", "--background", "keep"])
+    assert rc == 0, payload
+    assert payload["background"]["chosen"] == "keep"
+
+
+def test_mcp_animate_passes_the_background_option(tmp_path):
+    folder = _folder(tmp_path)
+    out = tmp_path / "out"
+    payload = mcp_tools.animate(str(folder), str(out), pitch="8", background="keep")
+    assert payload["background"]["requested"] == "keep"
+    assert payload["background"]["chosen"] == "keep"

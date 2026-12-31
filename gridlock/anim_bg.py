@@ -1,0 +1,646 @@
+"""GridLock 3.0 — animation background handling (owner real-machine re-check 2026-12-31).
+
+``--background keep|remove|auto`` (MCP ``animate(background=...)``):
+
+* ``keep``   — leave the background alone; nothing is made transparent.
+* ``remove`` — one background model is estimated on the **reference frame** and the
+  same model (colour / colour field + tolerance) is applied to **every** frame, so
+  the background cannot flicker frame by frame.
+* ``auto``   — the existing behaviour: Stage A's own A0 decides per frame.
+
+Nothing is decided silently.  The chosen mode, the model, the reason and the
+per-frame numbers (removed background, enclosed holes, leftover background
+blobs, edge residue) are reported in the JSON ``background`` object and in
+``warnings``.
+
+When the model is not confident the run does not half-remove the background:
+it falls back to ``keep`` and says so (``background.fallback`` + warning).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+
+from .color_arr import oklab_to_rgb8_arr, rgb8_to_oklab_arr
+from .preprocess import ALPHA_TRANSPARENT, A0Result, step_a0
+from .topology import label_components
+
+BG_MODES = ("auto", "keep", "remove")
+
+# --- model estimation (reference frame) --------------------------------------
+BORDER_BAND = 2                 # px of the reference frame border sampled
+SOLID_MIN_SUPPORT = 0.20        # share of the border band that must agree
+GRADIENT_MIN_SUPPORT = 0.60     # share of the border band the smooth field fits
+GRADIENT_MAX_RANGE = 0.25       # OKLab ΔE: a background gradient is a subtle field,
+                                # not a bright glow that reaches the border
+TAU_MIN = 0.03                  # OKLab ΔE: tightest background tolerance
+TAU_MAX = 0.10                  # OKLab ΔE: loosest background tolerance
+TAU_NOISE_MARGIN = 0.008
+TAU_SOFT_MULT = 2.0             # glow band upper bound = tau * this
+
+# --- per-frame removal --------------------------------------------------------
+BLEND_RESIDUAL_SRGB = 14.0      # 0..255: a glow pixel must sit on the bg→core line
+BLEND_MIN_T = 0.02
+BLEND_MAX_T = 0.98
+BLEND_RADIUS = 2                # px window used to find the solid core colour
+MIN_HOLE_PX = 6                 # enclosed background pocket must be at least this big
+HOLE_P50_TAU_FRAC = 0.8         # a hole must match the background (median)
+HOLE_P90_TAU_FRAC = 0.98        # ... and almost every one of its pixels
+
+# --- confidence gate (set level) ---------------------------------------------
+MIN_REMOVED_RATIO = 0.02        # median share of the frame the model must remove
+MIN_FG_RATIO = 0.02             # the best frame must keep at least this much
+LEFTOVER_BG_MAX_RATIO = 0.05    # leftover bg-coloured fg px / fg px
+EDGE_RESIDUE_MAX_RATIO = 0.5    # opaque edge px still within tau_soft / edge px
+EDGE_SOFT_MAX_RATIO = 0.5       # opaque edge px within 2*tau (cut through a gradient)
+EDGE_SOFT_MULT = 2.0
+
+
+# ----------------------------------------------------------------------------
+# small helpers
+# ----------------------------------------------------------------------------
+
+def _border_band(h: int, w: int, width: int = 1) -> np.ndarray:
+    m = np.zeros((h, w), dtype=bool)
+    width = max(1, min(int(width), h, w))
+    m[:width, :] = True
+    m[-width:, :] = True
+    m[:, :width] = True
+    m[:, -width:] = True
+    return m
+
+
+def _dilate(mask: np.ndarray, iters: int = 1) -> np.ndarray:
+    out = mask.copy()
+    for _ in range(max(0, int(iters))):
+        g = out.copy()
+        g[1:, :] |= out[:-1, :]
+        g[:-1, :] |= out[1:, :]
+        g[:, 1:] |= out[:, :-1]
+        g[:, :-1] |= out[:, 1:]
+        out = g
+    return out
+
+
+def _box_mean(mask: np.ndarray, radius: int = 1) -> np.ndarray:
+    """Mean of a boolean mask over a (2r+1)x(2r+1) window (edge pixels count as False)."""
+    a = mask.astype(np.float32)
+    acc = np.zeros_like(a)
+    for dy in range(-radius, radius + 1):
+        for dx in range(-radius, radius + 1):
+            acc += _shift2(a, dy, dx, 0.0)
+    return acc / float((2 * radius + 1) ** 2)
+
+
+def _shift2(a: np.ndarray, dy: int, dx: int, fill: float = 0.0) -> np.ndarray:
+    """Shift a 2-D (or HxWxC) array by (dy, dx); uncovered pixels take ``fill``."""
+    h, w = a.shape[:2]
+    out = np.full_like(a, fill)
+    ys0, ys1 = max(0, dy), min(h, h + dy)
+    xs0, xs1 = max(0, dx), min(w, w + dx)
+    if ys1 > ys0 and xs1 > xs0:
+        out[ys0:ys1, xs0:xs1] = a[ys0 - dy:ys1 - dy, xs0 - dx:xs1 - dx]
+    return out
+
+
+def _flood_multi(passable: np.ndarray, seeds: np.ndarray) -> np.ndarray:
+    """4-connected span fill from many seeds at once (same fill as ``_flood_fill_bool``)."""
+    h, w = passable.shape
+    out = np.zeros((h, w), dtype=bool)
+    ys, xs = np.nonzero(seeds & passable)
+    stack = list(zip(ys.tolist(), xs.tolist()))
+    while stack:
+        y, x = stack.pop()
+        if out[y, x] or not passable[y, x]:
+            continue
+        row = passable[y] & ~out[y]
+        if x > 0:
+            fl = np.flatnonzero(~row[:x])
+            l = int(fl[-1]) + 1 if fl.size else 0
+        else:
+            l = 0
+        fr = np.flatnonzero(~row[x:])
+        r = x + int(fr[0]) - 1 if fr.size else w - 1
+        out[y, l:r + 1] = True
+        for ny in (y - 1, y + 1):
+            if 0 <= ny < h:
+                sub = passable[ny, l:r + 1] & ~out[ny, l:r + 1]
+                if sub.any():
+                    pad = np.concatenate(([False], sub[:-1]))
+                    for st in np.flatnonzero(sub & ~pad):
+                        stack.append((ny, l + int(st)))
+    return out
+
+
+def _hex(rgb: tuple[int, int, int]) -> str:
+    return "#%02X%02X%02X" % (int(rgb[0]), int(rgb[1]), int(rgb[2]))
+
+
+# ----------------------------------------------------------------------------
+# model
+# ----------------------------------------------------------------------------
+
+@dataclass
+class BgModel:
+    kind: str = "uncertain"          # alpha | solid | gradient | uncertain
+    color_lab: tuple[float, float, float] | None = None
+    color_rgb: tuple[int, int, int] | None = None
+    field_lab: np.ndarray | None = None      # (h, w, 3) smooth background field
+    field_rgb: np.ndarray | None = None      # (h, w, 3) float sRGB 0..255
+    tau: float = TAU_MIN
+    tau_soft: float = TAU_MIN * TAU_SOFT_MULT
+    noise: float = 0.0
+    border_support: float = 0.0
+    confidence: float = 0.0
+    reason: str = ""
+
+    def bg_srgb(self, h: int, w: int) -> np.ndarray:
+        """Background colour (float sRGB 0..255) as a full-frame array."""
+        if self.kind == "gradient" and self.field_rgb is not None:
+            return self.field_rgb
+        c = self.color_rgb or (0, 0, 0)
+        return np.broadcast_to(np.asarray(c, dtype=np.float64)[None, None, :], (h, w, 3)).copy()
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "model": self.kind,
+            "tau": round(float(self.tau), 4),
+            "tau_soft": round(float(self.tau_soft), 4),
+            "noise": round(float(self.noise), 4),
+            "border_support": round(float(self.border_support), 3),
+            "confidence": round(float(self.confidence), 3),
+            "reason": self.reason,
+        }
+        if self.kind == "gradient" and self.field_rgb is not None:
+            h, w = self.field_rgb.shape[:2]
+            c = self.field_rgb[h // 2, w // 2]
+            out["color"] = _hex((int(round(c[0])), int(round(c[1])), int(round(c[2]))))
+            out["field"] = "smooth"
+        elif self.color_rgb is not None:
+            out["color"] = _hex(self.color_rgb)
+        return out
+
+
+def _distance(lab: np.ndarray, model: BgModel) -> np.ndarray:
+    if model.kind == "gradient" and model.field_lab is not None:
+        ref = model.field_lab
+    else:
+        c = model.color_lab or (0.0, 0.0, 0.0)
+        ref = np.asarray(c, dtype=np.float64)[None, None, :]
+    diff = lab - ref
+    return np.sqrt((diff * diff).sum(-1))
+
+
+def _quad_design(xs: np.ndarray, ys: np.ndarray, w: int, h: int) -> np.ndarray:
+    """Quadratic design matrix over normalised coordinates (1, x, y, x^2, y^2, xy)."""
+    xn = (xs.astype(np.float64) / max(1.0, w - 1.0)) * 2.0 - 1.0
+    yn = (ys.astype(np.float64) / max(1.0, h - 1.0)) * 2.0 - 1.0
+    return np.stack([np.ones_like(xn), xn, yn, xn * xn, yn * yn, xn * yn], axis=1)
+
+
+def _solid_model(lab: np.ndarray, bl: np.ndarray, band: np.ndarray, h: int, w: int) -> BgModel | None:
+    """Flat background colour: densest 0.05 OKLab bin on the border band, median refined."""
+    q = np.round(bl / 0.05).astype(np.int64)
+    _uniq, inv, counts = np.unique(q, axis=0, return_inverse=True, return_counts=True)
+    top = int(np.argmax(counts))
+    med = np.median(bl[inv == top], axis=0)
+    for _ in range(3):
+        d = np.linalg.norm(bl - med, axis=1)
+        inl = d <= 0.10
+        if int(inl.sum()) < 8:
+            break
+        new = np.median(bl[inl], axis=0)
+        if np.allclose(new, med, atol=1e-6):
+            break
+        med = new
+    d = np.linalg.norm(bl - med, axis=1)
+    inl = d <= 0.06
+    support = float(inl.mean())
+    if support < SOLID_MIN_SUPPORT:
+        return None
+    p90 = float(np.percentile(d[inl], 90)) if inl.any() else 0.0
+    noise = float(np.percentile(d[inl], 99)) if inl.any() else 0.0
+    tau = float(np.clip(max(TAU_MIN, p90 + TAU_NOISE_MARGIN), TAU_MIN, TAU_MAX))
+    rgb = oklab_to_rgb8_arr(np.asarray(med, dtype=np.float64)[None, None, :])[0, 0]
+    return BgModel(
+        kind="solid",
+        color_lab=(float(med[0]), float(med[1]), float(med[2])),
+        color_rgb=(int(rgb[0]), int(rgb[1]), int(rgb[2])),
+        tau=tau, tau_soft=tau * TAU_SOFT_MULT, noise=noise,
+        border_support=support,
+        confidence=round(min(1.0, support / 0.6), 3),
+        reason=f"border colour matches on {support * 100:.0f}% of the border band",
+    )
+
+
+def _gradient_model(bl: np.ndarray, band: np.ndarray, h: int, w: int) -> BgModel | None:
+    """Smooth background field: robust quadratic OKLab fit over the border band."""
+    ys_b, xs_b = np.nonzero(band)
+    X = _quad_design(xs_b, ys_b, w, h)
+    inl_mask = np.ones(bl.shape[0], dtype=bool)
+    coef = None
+    for _ in range(3):
+        if int(inl_mask.sum()) < 12:
+            break
+        coef, *_ = np.linalg.lstsq(X[inl_mask], bl[inl_mask], rcond=None)
+        resid = np.sqrt(((bl - X @ coef) ** 2).sum(-1))
+        new_mask = resid <= 0.05
+        if np.array_equal(new_mask, inl_mask):
+            break
+        inl_mask = new_mask
+    if coef is None or int(inl_mask.sum()) < 12:
+        return None
+    resid = np.sqrt(((bl - X @ coef) ** 2).sum(-1))
+    support = float((resid <= 0.06).mean())
+    if support < GRADIENT_MIN_SUPPORT:
+        return None
+    p90 = float(np.percentile(resid[inl_mask], 90))
+    noise = float(np.percentile(resid[inl_mask], 99))
+    tau = float(np.clip(max(TAU_MIN, p90 + TAU_NOISE_MARGIN), TAU_MIN, TAU_MAX))
+    yy, xx = np.mgrid[0:h, 0:w]
+    Xf = _quad_design(xx.ravel(), yy.ravel(), w, h)
+    field = (Xf @ coef).reshape(h, w, 3)
+    # A background gradient is a subtle field.  A bright glow that reaches the border is
+    # also smooth, but its range is large: do not mistake the effect for a backdrop.
+    fmed = np.median(field.reshape(-1, 3), axis=0)
+    frange = float(np.percentile(np.sqrt(((field - fmed) ** 2).sum(-1)), 95))
+    if frange > GRADIENT_MAX_RANGE:
+        return None
+    field_rgb = oklab_to_rgb8_arr(field).astype(np.float64)
+    return BgModel(
+        kind="gradient", field_lab=field, field_rgb=field_rgb,
+        tau=tau, tau_soft=tau * TAU_SOFT_MULT, noise=noise,
+        border_support=support,
+        confidence=round(min(1.0, support / 0.85), 3),
+        reason=(f"smooth background field fits {support * 100:.0f}% of the border band "
+                f"(range {frange:.2f})"),
+    )
+
+
+def build_bg_models(rgba: np.ndarray, *, alpha_threshold: int = ALPHA_TRANSPARENT) -> list[BgModel]:
+    """All background models that fit the reference frame, best first.
+
+    ``solid``    — the border band is dominated by one colour (an effect may cover part
+                   of the border; a share of :data:`SOLID_MIN_SUPPORT` is enough).
+    ``gradient`` — the border band is a smooth colour field (quadratic in OKLab, fitted
+                   robustly so an effect on part of the border is ignored).
+    ``alpha``    — the frame already carries a transparent background.
+    Empty list   — nothing fits (the caller falls back to keep).
+    """
+    h, w = rgba.shape[:2]
+    a = rgba[:, :, 3].astype(np.int32)
+    transparent = a < alpha_threshold
+    if transparent.any() and (1.0 - float(transparent.mean())) < 0.999:
+        return [BgModel(kind="alpha", confidence=1.0, border_support=1.0,
+                        reason="the frame already has a transparent background")]
+    lab = rgb8_to_oklab_arr(rgba[:, :, :3])
+    band = _border_band(h, w, BORDER_BAND)
+    bl = lab[band]
+    if bl.shape[0] == 0:
+        return []
+    out: list[BgModel] = []
+    solid = _solid_model(lab, bl, band, h, w)
+    if solid is not None:
+        out.append(solid)
+    grad = _gradient_model(bl, band, h, w)
+    if grad is not None:
+        out.append(grad)
+    return out
+
+
+def build_bg_model(rgba: np.ndarray, *, alpha_threshold: int = ALPHA_TRANSPARENT) -> BgModel:
+    """The single best background model for a reference frame (or ``uncertain``)."""
+    models = build_bg_models(rgba, alpha_threshold=alpha_threshold)
+    if models:
+        return models[0]
+    return BgModel(kind="uncertain", border_support=0.0, confidence=0.0,
+                   reason="no background model fits the border band")
+
+
+# ----------------------------------------------------------------------------
+# per-frame application
+# ----------------------------------------------------------------------------
+
+@dataclass
+class BgFrameOutcome:
+    index: int
+    rgba: np.ndarray | None = None       # prepared frame (alpha applied), None = unchanged
+    fg: np.ndarray | None = None
+    stats: dict[str, Any] = field(default_factory=dict)
+    uncertain: str | None = None
+
+
+def _accept_holes(cand: np.ndarray, d: np.ndarray, tau: float) -> tuple[np.ndarray | None, dict[str, Any]]:
+    """Enclosed background-coloured pockets inside the effect (ring centres ...)."""
+    info: dict[str, Any] = {"accepted": 0, "rejected": 0, "rejected_detail": []}
+    if not cand.any():
+        return None, info
+    lab_cc, n = label_components(cand, conn8=False)
+    if n == 0:
+        return None, info
+    areas = np.bincount(lab_cc.reshape(-1), minlength=n + 1)
+    keep: list[int] = []
+    for i in range(1, n + 1):
+        a = int(areas[i])
+        if a < MIN_HOLE_PX:
+            info["rejected"] += 1
+            continue
+        sel = lab_cc == i
+        dv = d[sel]
+        p50 = float(np.percentile(dv, 50))
+        p90 = float(np.percentile(dv, 90))
+        if p50 <= tau * HOLE_P50_TAU_FRAC and p90 <= tau * HOLE_P90_TAU_FRAC:
+            keep.append(i)
+        else:
+            info["rejected"] += 1
+            if len(info["rejected_detail"]) < 8:
+                ys, xs = np.nonzero(sel)
+                info["rejected_detail"].append({
+                    "pixels": a,
+                    "bbox": [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1],
+                    "p50": round(p50, 4), "p90": round(p90, 4),
+                })
+    info["accepted"] = len(keep)
+    if not keep:
+        return None, info
+    return np.isin(lab_cc, keep), info
+
+
+def _max_neighbour(rgb: np.ndarray, d: np.ndarray, radius: int = BLEND_RADIUS):
+    """For every pixel: the neighbour (within radius) with the largest background distance."""
+    best_d = d.copy()
+    best_rgb = rgb.copy()
+    for dy in range(-radius, radius + 1):
+        for dx in range(-radius, radius + 1):
+            if dx == 0 and dy == 0:
+                continue
+            sd = _shift2(d, dy, dx, -1.0)
+            better = sd > best_d
+            if not better.any():
+                continue
+            srgb = _shift2(rgb, dy, dx, 0.0)
+            best_d = np.where(better, sd, best_d)
+            best_rgb[better] = srgb[better]
+    return best_d, best_rgb
+
+
+def apply_bg_model(rgba: np.ndarray, model: BgModel, *, index: int = 0) -> BgFrameOutcome:
+    """Remove ``model``'s background from one frame (same model → same cut every frame)."""
+    h, w = rgba.shape[:2]
+    lab = rgb8_to_oklab_arr(rgba[:, :, :3])
+    d = _distance(lab, model)
+    tau = float(model.tau)
+    tau_soft = float(model.tau_soft)
+
+    passable = d <= tau
+    border = _border_band(h, w, 1)
+    bg = _flood_multi(passable, border & passable)
+    hole_mask, hole_info = _accept_holes(passable & ~bg, d, tau)
+    hole_px = 0
+    if hole_mask is not None:
+        hole_px = int(hole_mask.sum())
+        bg = bg | hole_mask
+
+    fg = ~bg
+    rgb_in = rgba[:, :, :3].astype(np.float64)
+    rgb_out = rgb_in.copy()
+    alpha = np.ones((h, w), dtype=np.float64)
+
+    # --- glow / translucent fringe: blend between the background and a solid core
+    glow_px = 0
+    if fg.any() and bg.any():
+        band = fg & (d <= tau_soft)
+        if band.any():
+            core_d, core_rgb = _max_neighbour(rgba[:, :, :3].astype(np.float64), d)
+            cand = band & (core_d > tau_soft)
+            if cand.any():
+                B = model.bg_srgb(h, w)
+                v = core_rgb - B
+                wv = rgb_in - B
+                vv = (v * v).sum(-1)
+                t = np.where(vv > 1e-6, (wv * v).sum(-1) / np.maximum(vv, 1e-6), 0.0)
+                resid = np.sqrt(((wv - t[..., None] * v) ** 2).sum(-1))
+                ok = cand & (vv > 1e-6) & (t > BLEND_MIN_T) & (t < BLEND_MAX_T) & \
+                    (resid <= BLEND_RESIDUAL_SRGB)
+                if ok.any():
+                    alpha[ok] = t[ok]
+                    rgb_out[ok] = np.clip(B[ok] + wv[ok] / t[ok][:, None], 0.0, 255.0)
+                    glow_px = int(ok.sum())
+
+    # --- per-frame numbers ----------------------------------------------------
+    edge = fg & _dilate(bg, 1)
+    edge_px = int(edge.sum())
+    # Edge residue = a thin opaque fringe right at the cut that is still close to the
+    # background colour.  A solid subject that merely happens to be dark (its edge
+    # neighbourhood is mostly foreground) is not residue.
+    bg_near = _box_mean(bg, 2) if edge_px else np.zeros_like(bg)
+    edge_residue = edge & (alpha >= 1.0) & (d <= tau_soft) & (bg_near >= 0.5)
+    edge_residue_px = int(edge_residue.sum())
+    # Soft boundary: the cut sits on a gradient (the colour only just left tau), so
+    # the "edge" is not an object outline but a threshold inside a fade.
+    edge_soft = edge & (alpha >= 1.0) & (d <= tau * EDGE_SOFT_MULT)
+    edge_soft_px = int(edge_soft.sum())
+    leftover = fg & (d <= tau)
+    leftover_px = int(leftover.sum())
+    leftover_blobs = 0
+    if leftover_px:
+        lab_cc, n = label_components(leftover, conn8=False)
+        areas = np.bincount(lab_cc.reshape(-1), minlength=n + 1)
+        leftover_blobs = int((areas[1:] >= 4).sum())
+
+    fg_px = int(fg.sum())
+    total = int(h * w)
+    stats: dict[str, Any] = {
+        "frame": int(index),
+        "removed_px": int(bg.sum()),
+        "removed_ratio": round(float(bg.mean()), 4),
+        "fg_px": fg_px,
+        "fg_ratio": round(fg_px / max(1, total), 4),
+        "holes_removed": int(hole_info["accepted"]),
+        "hole_px": hole_px,
+        "holes_rejected": int(hole_info["rejected"]),
+        "leftover_bg_px": leftover_px,
+        "leftover_bg_blobs": leftover_blobs,
+        "edge_px": edge_px,
+        "edge_residue_px": edge_residue_px,
+        "edge_residue_ratio": round(edge_residue_px / edge_px, 4) if edge_px else 0.0,
+        "edge_soft_px": edge_soft_px,
+        "edge_soft_ratio": round(edge_soft_px / edge_px, 4) if edge_px else 0.0,
+        "glow_px": glow_px,
+    }
+    if hole_info["rejected_detail"]:
+        stats["holes_rejected_detail"] = hole_info["rejected_detail"]
+
+    uncertain = None
+    if edge_px and edge_residue_px / edge_px > EDGE_RESIDUE_MAX_RATIO:
+        uncertain = (f"edge residue {edge_residue_px}/{edge_px} opaque edge px still "
+                     f"within tau_soft of the background")
+    elif edge_px and edge_soft_px / edge_px > EDGE_SOFT_MAX_RATIO:
+        uncertain = (f"the cut runs through a gradient: {edge_soft_px}/{edge_px} opaque "
+                     f"edge px are within {EDGE_SOFT_MULT:g}x tau of the background")
+    elif fg_px and leftover_px > LEFTOVER_BG_MAX_RATIO * fg_px:
+        uncertain = (f"leftover background {leftover_px} px ({leftover_blobs} blobs) "
+                     f"remained inside the foreground")
+
+    out_rgba = rgba.copy()
+    a8 = np.clip(np.round(alpha * 255.0), 0, 255).astype(np.uint8)
+    a8[bg] = 0
+    out_rgba[:, :, 3] = a8
+    out_rgba[:, :, :3] = np.clip(np.round(rgb_out), 0, 255).astype(np.uint8)
+    return BgFrameOutcome(index=int(index), rgba=out_rgba, fg=fg, stats=stats,
+                          uncertain=uncertain)
+
+
+# ----------------------------------------------------------------------------
+# plan (model + gate over the whole set)
+# ----------------------------------------------------------------------------
+
+@dataclass
+class BgPlan:
+    requested: str = "auto"
+    chosen: str = "auto"             # remove | keep | alpha | auto
+    model: BgModel | None = None
+    source: str = "a0"               # a0 | ref_frame
+    frames: list[dict[str, Any]] = field(default_factory=list)
+    prepared: list[BgFrameOutcome | None] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    fallback_reason: str | None = None
+    auto_modes: dict[str, int] = field(default_factory=dict)
+    auto_ref_mode: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "requested": self.requested,
+            "chosen": self.chosen,
+            "source": self.source,
+            "fallback": self.fallback_reason is not None,
+        }
+        if self.fallback_reason:
+            out["fallback_reason"] = self.fallback_reason
+        if self.model is not None:
+            out.update(self.model.to_dict())
+        if self.auto_ref_mode is not None:
+            out["ref_bg_mode"] = self.auto_ref_mode
+            out["frame_bg_modes"] = dict(self.auto_modes)
+        if self.frames:
+            out["frames"] = self.frames
+            out["summary"] = {
+                "frames": len(self.frames),
+                "removed_ratio_min": min(f["removed_ratio"] for f in self.frames),
+                "removed_ratio_median": round(float(np.median(
+                    [f["removed_ratio"] for f in self.frames])), 4),
+                "holes_removed": int(sum(f["holes_removed"] for f in self.frames)),
+                "leftover_bg_px": int(sum(f["leftover_bg_px"] for f in self.frames)),
+                "leftover_bg_blobs": int(sum(f["leftover_bg_blobs"] for f in self.frames)),
+                "edge_residue_px": int(sum(f["edge_residue_px"] for f in self.frames)),
+                "edge_soft_px": int(sum(f.get("edge_soft_px", 0) for f in self.frames)),
+                "edge_px": int(sum(f["edge_px"] for f in self.frames)),
+                "glow_px": int(sum(f["glow_px"] for f in self.frames)),
+            }
+        return out
+
+
+def _keep_plan(requested: str, n: int, reason: str) -> BgPlan:
+    return BgPlan(requested=requested, chosen="keep", source="request",
+                  prepared=[None] * n, warnings=[f"background: {reason}"])
+
+
+def keep_a0(rgba: np.ndarray) -> A0Result:
+    """A0 for ``--background keep``: no background removal, alpha still respected."""
+    a0 = step_a0(rgba)
+    a = rgba[:, :, 3].astype(np.int32)
+    if not ((a < ALPHA_TRANSPARENT).any() and (a >= ALPHA_TRANSPARENT).mean() < 0.999):
+        a0.fg = np.ones(a0.fg.shape, dtype=bool)
+    a0.bg_mode = "keep"
+    a0.bg_confidence = 1.0
+    a0.warnings = []
+    return a0
+
+
+def plan_background(anim, ref_index: int, requested: str) -> BgPlan:
+    """Decide (once, for the whole set) what to do with the background."""
+    n = anim.count
+    if requested == "auto":
+        return BgPlan(requested="auto", chosen="auto", source="a0",
+                      prepared=[None] * n)
+    if requested == "keep":
+        return BgPlan(requested="keep", chosen="keep", source="request",
+                      prepared=[None] * n)
+
+    # requested == "remove"
+    ref_rgba = anim.frames[ref_index].rgba
+    models = build_bg_models(ref_rgba)
+    if not models:
+        reason = "no background model fits the border band"
+        plan = _keep_plan("remove", n, reason)
+        plan.model = BgModel(kind="uncertain", reason=reason)
+        plan.source = "ref_frame"
+        plan.fallback_reason = reason
+        plan.warnings = [f"background_remove_uncertain: {reason} (fell back to keep)"]
+        return plan
+    if models[0].kind == "alpha":
+        return BgPlan(requested="remove", chosen="alpha", model=models[0], source="ref_frame",
+                      prepared=[None] * n,
+                      warnings=["background: frames already carry transparency; "
+                                "nothing to remove"])
+
+    first_reason: str | None = None
+    first_stats: list[dict[str, Any]] = []
+    first_model: BgModel | None = None
+    for model in models:
+        outcomes: list[BgFrameOutcome | None] = []
+        stats: list[dict[str, Any]] = []
+        for i in range(n):
+            oc = apply_bg_model(anim.frames[i].rgba, model, index=i)
+            outcomes.append(oc)
+            stats.append(oc.stats)
+
+        reasons: list[str] = []
+        removed = [s["removed_ratio"] for s in stats]
+        fg = [s["fg_ratio"] for s in stats]
+        med_removed = float(np.median(removed)) if removed else 0.0
+        if med_removed < MIN_REMOVED_RATIO:
+            reasons.append(f"the model removed almost nothing (median {med_removed:.3f} of the frame)")
+        if max(fg) < MIN_FG_RATIO:
+            reasons.append(f"the model removed everything (largest fg ratio {max(fg):.3f})")
+        for oc in outcomes:
+            if oc is not None and oc.uncertain:
+                reasons.append(f"frame {oc.index}: {oc.uncertain}")
+                break
+
+        if not reasons:
+            return BgPlan(requested="remove", chosen="remove", model=model, source="ref_frame",
+                          frames=stats, prepared=outcomes, warnings=[])
+        if first_reason is None:
+            first_reason = "; ".join(reasons)
+            first_stats = stats
+            first_model = model
+
+    reason = first_reason or "background model was not confident"
+    plan = _keep_plan("remove", n, reason)
+    plan.model = first_model
+    plan.source = "ref_frame"
+    plan.frames = first_stats
+    plan.fallback_reason = reason
+    plan.warnings = [f"background_remove_uncertain: {reason} (fell back to keep)"]
+    return plan
+
+
+def fill_auto_plan(plan: BgPlan, ref_mode: str, modes: dict[str, int]) -> BgPlan:
+    """After an ``auto`` run: record what A0 actually chose."""
+    plan.auto_ref_mode = ref_mode
+    plan.auto_modes = dict(modes)
+    if ref_mode == "needs_hitl":
+        plan.chosen = "keep"
+        plan.warnings = [f"background: auto kept the background (A0 needs_hitl on the "
+                         f"reference frame); pass --background remove to remove it"]
+    elif ref_mode == "alpha":
+        plan.chosen = "alpha"
+        plan.warnings = ["background: auto — the frames already carry transparency"]
+    else:
+        plan.chosen = "remove"
+        plan.warnings = [f"background: auto removed the background (A0 bg_mode={ref_mode})"]
+    return plan

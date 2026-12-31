@@ -22,10 +22,11 @@ from typing import Any
 
 import numpy as np
 
+from .anim_bg import (BG_MODES, BgPlan, fill_auto_plan, keep_a0, plan_background)
 from .anim_input import AnimError, AnimSet
 from .cancel import BudgetExceeded
 from .pipeline import StageAResult, run_stage_a
-from .preprocess import InputError
+from .preprocess import A0Result, InputError
 
 
 @dataclass
@@ -50,6 +51,7 @@ class AnimSetResult:
     warnings: list[str] = field(default_factory=list)
     frame_errors: list[dict[str, Any]] = field(default_factory=list)
     partial: bool = False
+    background: dict[str, Any] = field(default_factory=dict)
 
 
 def pick_ref_frame(anim: AnimSet, override: int | None = None) -> int:
@@ -72,7 +74,7 @@ def pick_ref_frame(anim: AnimSet, override: int | None = None) -> int:
 
 
 def _run_frame(anim: AnimSet, i: int, *, manual_pitch=None, grid_override=None,
-               palette_size=None, palette_lock=None) -> StageAResult:
+               palette_size=None, palette_lock=None, a0_result=None) -> StageAResult:
     try:
         return run_stage_a(
             anim.frames[i].rgba,
@@ -80,6 +82,7 @@ def _run_frame(anim: AnimSet, i: int, *, manual_pitch=None, grid_override=None,
             palette_lock=palette_lock,
             manual_pitch=manual_pitch,
             grid_override=grid_override,
+            a0_result=a0_result,
         )
     except BudgetExceeded as e:
         det = e.details()
@@ -94,6 +97,17 @@ def _is_ambiguous(res: StageAResult) -> bool:
     return bool(res.grid.ambiguous or res.report.warnings.count("bg_needs_hitl") > 0)
 
 
+def _a0_for(anim: AnimSet, i: int, plan: BgPlan, background: str):
+    """A0 override for ``--background keep|remove`` (``auto`` keeps Stage A's own A0)."""
+    if background == "auto":
+        return None
+    oc = plan.prepared[i] if i < len(plan.prepared) else None
+    if plan.chosen == "remove" and oc is not None and oc.rgba is not None:
+        return A0Result(rgba=oc.rgba, fg=oc.fg, bg_mode=plan.model.kind,
+                        bg_confidence=plan.model.confidence, warnings=[])
+    return keep_a0(anim.frames[i].rgba)
+
+
 def run_anim_set(
     anim: AnimSet,
     *,
@@ -104,8 +118,13 @@ def run_anim_set(
     palette_lock: list[tuple[int, int, int]] | None = None,
     palette_mode: str = "shared_union",
     continue_on_error: bool = False,
+    background: str = "auto",
 ) -> AnimSetResult:
     """Run Stage A over every frame on one locked grid (spec §2) and one palette (spec §3)."""
+    if background not in BG_MODES:
+        raise AnimError("E_ANIM_BG_MODE",
+                        f"background must be one of {', '.join(BG_MODES)} (got {background!r})",
+                        {"background": str(background)})
     if anim.count == 0:
         raise AnimError("E_ANIM_NO_FRAMES", "animation has no frames", {"frames": 0})
     if palette_mode not in ("shared_union", "per_frame"):
@@ -125,14 +144,31 @@ def run_anim_set(
             palette_source = "union"
     palette_lock = set_lock
     ref = pick_ref_frame(anim, ref_frame)
+    plan = plan_background(anim, ref, background)
     ref_res = _run_frame(anim, ref, manual_pitch=pitch, palette_size=palette_size,
-                         palette_lock=palette_lock)
-    if _is_ambiguous(ref_res):
+                         palette_lock=palette_lock,
+                         a0_result=_a0_for(anim, ref, plan, background))
+    # An explicit --pitch is the user's answer to the ambiguity question: the grid
+    # is no longer guessed, so the ambiguity gate is skipped (owner re-check
+    # 2026-12-31: --pitch 4 + --pitch-lock still raised E_AMBIGUOUS_GRID because the
+    # gate also fired on bg_needs_hitl).
+    if pitch is None and _is_ambiguous(ref_res):
         cands = list(ref_res.grid.top_pairs or ref_res.grid.candidates or [])[:8]
+        cause = "background" if ref_res.report.warnings.count("bg_needs_hitl") else "grid"
+        hints: list[str] = []
+        if pitch is None:
+            hints.append("--pitch K")
+        if ref_frame is None:
+            hints.append("--ref-frame N")
+        msg = f"grid is ambiguous on the reference frame {ref}"
+        if cause == "background":
+            msg += " (background unclear: bg_needs_hitl)"
+            hints.append("--background remove|keep")
+        if hints:
+            msg += "; pass " + " or ".join(hints)
         raise AnimError(
-            "E_AMBIGUOUS_GRID",
-            f"grid is ambiguous on the reference frame {ref}; pass --pitch K or --ref-frame N",
-            {"frame_index": ref, "candidates": cands,
+            "E_AMBIGUOUS_GRID", msg,
+            {"frame_index": ref, "candidates": cands, "cause": cause,
              "pitch": [round(float(ref_res.grid.pitch_x), 4), round(float(ref_res.grid.pitch_y), 4)]},
         )
     grid = ref_res.grid
@@ -150,10 +186,12 @@ def run_anim_set(
         try:
             if phase_per_frame:
                 res = _run_frame(anim, i, manual_pitch=(grid.pitch_x, grid.pitch_y),
-                                 palette_size=palette_size, palette_lock=palette_lock)
+                                 palette_size=palette_size, palette_lock=palette_lock,
+                                 a0_result=_a0_for(anim, i, plan, background))
             else:
                 res = _run_frame(anim, i, grid_override=locked,
-                                 palette_size=palette_size, palette_lock=palette_lock)
+                                 palette_size=palette_size, palette_lock=palette_lock,
+                                 a0_result=_a0_for(anim, i, plan, background))
         except AnimError as e:
             if not continue_on_error:
                 raise
@@ -163,7 +201,13 @@ def run_anim_set(
         out[i] = AnimFrameResult(index=i, result=res)
 
     frames = [f for f in out if f is not None]
-    warnings: list[str] = []
+    if background == "auto":
+        modes: dict[str, int] = {}
+        for f in frames:
+            m = str(getattr(f.result.report, "bg_mode", "unknown"))
+            modes[m] = modes.get(m, 0) + 1
+        fill_auto_plan(plan, str(getattr(ref_res.report, "bg_mode", "unknown")), modes)
+    warnings: list[str] = list(plan.warnings)
     for f in frames:
         for w in f.result.report.warnings:
             warnings.append(f"frame {f.index}: {w}")
@@ -191,4 +235,5 @@ def run_anim_set(
         warnings=warnings,
         frame_errors=frame_errors,
         partial=bool(frame_errors),
+        background=plan.to_dict(),
     )

@@ -967,7 +967,8 @@ def _cmd_animate_impl(args) -> int:
                        phase_per_frame=bool(args.pitch_lock),
                        palette_size=palette_size, palette_lock=palette_lock,
                        palette_mode=args.palette_mode or "shared_union",
-                       continue_on_error=bool(args.continue_on_error))
+                       continue_on_error=bool(args.continue_on_error),
+                       background=args.background or "auto")
 
     ok_frames = res.frames
     pos_of = {f.index: k for k, f in enumerate(ok_frames)}
@@ -1081,6 +1082,7 @@ def _cmd_animate_impl(args) -> int:
         "palette_count": len(pal_hex),
         "drift": res.drift,
         "frame_lint": frame_lint,
+        "background": res.background,
         "align": aligned.meta(),
         "parts": ({"count": len(parts_res.names), "names": parts_res.names,
                    "tracks": parts_res.tracks, "review": parts_res.review,
@@ -1279,6 +1281,9 @@ def build_parser() -> argparse.ArgumentParser:
     an.add_argument("--continue-on-error", dest="continue_on_error", action="store_true")
     an.add_argument("--dedupe-frames", dest="dedupe_frames", action="store_true",
                     help="merge consecutive identical frames (default off)")
+    an.add_argument("--background", default="auto", choices=["auto", "keep", "remove"],
+                    help="background handling: auto (Stage A A0, default) | keep (leave it) "
+                         "| remove (one model from the reference frame, applied to every frame)")
     an.set_defaults(func=cmd_animate)
 
     mc = sub.add_parser("mcp", parents=[common],

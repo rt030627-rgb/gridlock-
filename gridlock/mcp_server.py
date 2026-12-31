@@ -148,7 +148,11 @@ def build_server() -> Any:
             "drift, align, parts, warnings, error). Exit 3 = ambiguous grid or a "
             "partial run (continue_on_error=True; partial=true + frames_ok/frames_failed), "
             "7 = dense-grid budget, 2 = bad input. dedupe_frames=True merges consecutive "
-            "identical frames; frame_lint carries the per-frame advisory quality lint."
+            "identical frames; frame_lint carries the per-frame advisory quality lint. "
+            "background: auto (default, Stage A A0 decides per frame) | keep (leave the "
+            "background) | remove (one background model from the reference frame, applied "
+            "to every frame; per-frame removed/holes/leftover/edge numbers in the "
+            "background object; falls back to keep with a warning when not confident)."
         ),
     )
     def animate(
@@ -173,6 +177,7 @@ def build_server() -> Any:
         max_frames: int = 64,
         continue_on_error: bool = False,
         dedupe_frames: bool = False,
+        background: str = "auto",
     ) -> dict[str, Any]:
         return mcp_tools.animate(
             input, output, input_kind=input_kind, sheet_json=sheet_json, grid=grid,
@@ -181,6 +186,7 @@ def build_server() -> Any:
             palette_file=palette_file, align=align, airborne=airborne, export=export,
             scale=scale, gif=gif, parts=parts, max_frames=max_frames,
             continue_on_error=continue_on_error, dedupe_frames=dedupe_frames,
+            background=background,
         )
 
     @mcp.tool(
