@@ -75,6 +75,17 @@ SUBJECT_KEEP_MIN = 0.5          # share of the moving subject that must survive 
 STATIC_EXPLAIN_MIN = 0.5        # share of the static backdrop the model must explain
 MIN_SUBJECT_FRAC = 0.002        # below this share of the frame the motion gate is skipped
 
+# --- soft edge (--background-edge soft) --------------------------------------
+# Hard cut: a pixel at d <= tau is background, anything further is opaque.  When the
+# subject is a soft glow fading into the background, that cut leaves a halo of
+# near-background pixels at full opacity.  Soft edge fades the rim band instead:
+# alpha ramps 0 -> 1 across tau .. tau_soft.  The un-multiply is capped so a tiny
+# alpha cannot blow the colour up to white.
+BG_EDGE_MODES = ("hard", "soft")
+FADE_MIN_ALPHA = 0.25           # floor for the un-multiply (colour = B + (C-B)/a)
+FADE_KEEP_ALPHA = 0.5           # a faded rim px counts as kept above this alpha
+FADE_MAX_FG_RATIO = 0.5         # more of the foreground faded than this -> not a rim
+
 
 # ----------------------------------------------------------------------------
 # small helpers
@@ -462,7 +473,8 @@ def _max_neighbour(rgb: np.ndarray, d: np.ndarray, radius: int = BLEND_RADIUS):
 
 
 def apply_bg_model(rgba: np.ndarray, model: BgModel, *, index: int = 0,
-                   motion: MotionInfo | None = None) -> BgFrameOutcome:
+                   motion: MotionInfo | None = None,
+                   edge_mode: str = "hard") -> BgFrameOutcome:
     """Remove ``model``'s background from one frame (same model → same cut every frame)."""
     h, w = rgba.shape[:2]
     lab = rgb8_to_oklab_arr(rgba[:, :, :3])
@@ -504,6 +516,20 @@ def apply_bg_model(rgba: np.ndarray, model: BgModel, *, index: int = 0,
                     alpha[ok] = t[ok]
                     rgb_out[ok] = np.clip(B[ok] + wv[ok] / t[ok][:, None], 0.0, 255.0)
                     glow_px = int(ok.sum())
+
+    # --- soft edge: fade the rim band instead of a hard cut --------------------
+    fade_px = 0
+    if edge_mode == "soft" and fg.any() and bg.any():
+        band = fg & (d <= tau_soft) & (alpha >= 1.0)
+        if band.any():
+            span = max(1e-6, tau_soft - tau)
+            ramp = np.clip((d - tau) / span, 0.0, 1.0)
+            a = np.maximum(ramp, FADE_MIN_ALPHA)
+            B = model.bg_srgb(h, w)
+            wv = rgb_in - B
+            alpha[band] = ramp[band]
+            rgb_out[band] = np.clip(B[band] + wv[band] / a[band][:, None], 0.0, 255.0)
+            fade_px = int(band.sum())
 
     # --- per-frame numbers ----------------------------------------------------
     edge = fg & _dilate(bg, 1)
@@ -568,6 +594,8 @@ def apply_bg_model(rgba: np.ndarray, model: BgModel, *, index: int = 0,
         "edge_soft_px": edge_soft_px,
         "edge_soft_ratio": round(edge_soft_px / edge_px, 4) if edge_px else 0.0,
         "glow_px": glow_px,
+        "fade_px": fade_px,
+        "fade_fg_ratio": round(fade_px / fg_px, 4) if fg_px else 0.0,
         "subject_px": subject_px,
         "subject_kept_px": subject_kept_px,
         "subject_kept_ratio": subject_kept_ratio,
@@ -618,12 +646,14 @@ class BgPlan:
     auto_ref_mode: str | None = None
     motion: dict[str, Any] | None = None
     moving_kept: dict[str, Any] | None = None
+    edge_mode: str = "hard"
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
             "requested": self.requested,
             "chosen": self.chosen,
             "source": self.source,
+            "edge_mode": self.edge_mode,
             "fallback": self.fallback_reason is not None,
         }
         if self.fallback_reason:
@@ -678,15 +708,16 @@ def keep_a0(rgba: np.ndarray) -> A0Result:
     return a0
 
 
-def plan_background(anim, ref_index: int, requested: str) -> BgPlan:
+def plan_background(anim, ref_index: int, requested: str,
+                    edge_mode: str = "hard") -> BgPlan:
     """Decide (once, for the whole set) what to do with the background."""
     n = anim.count
     if requested == "auto":
         return BgPlan(requested="auto", chosen="auto", source="a0",
-                      prepared=[None] * n)
+                      prepared=[None] * n, edge_mode=edge_mode)
     if requested == "keep":
         return BgPlan(requested="keep", chosen="keep", source="request",
-                      prepared=[None] * n)
+                      prepared=[None] * n, edge_mode=edge_mode)
 
     # requested == "remove"
     mot = motion_map(anim.frames)
@@ -707,6 +738,7 @@ def plan_background(anim, ref_index: int, requested: str) -> BgPlan:
         reason = ("no background model fits the static border band"
                   if mot.moving_px else "no background model fits the border band")
         plan = _keep_plan("remove", n, reason)
+        plan.edge_mode = edge_mode
         plan.model = BgModel(kind="uncertain", reason=reason)
         plan.source = "ref_frame"
         plan.motion = mot.to_dict()
@@ -715,7 +747,7 @@ def plan_background(anim, ref_index: int, requested: str) -> BgPlan:
         return plan
     if models[0].kind == "alpha":
         return BgPlan(requested="remove", chosen="alpha", model=models[0], source="ref_frame",
-                      prepared=[None] * n,
+                      prepared=[None] * n, edge_mode=edge_mode,
                       warnings=["background: frames already carry transparency; "
                                 "nothing to remove"])
 
@@ -727,7 +759,8 @@ def plan_background(anim, ref_index: int, requested: str) -> BgPlan:
         outcomes: list[BgFrameOutcome | None] = []
         stats: list[dict[str, Any]] = []
         for i in range(n):
-            oc = apply_bg_model(anim.frames[i].rgba, model, index=i, motion=mot)
+            oc = apply_bg_model(anim.frames[i].rgba, model, index=i, motion=mot,
+                                edge_mode=edge_mode)
             outcomes.append(oc)
             stats.append(oc.stats)
 
@@ -768,6 +801,12 @@ def plan_background(anim, ref_index: int, requested: str) -> BgPlan:
             reasons.append(
                 f"the model does not explain the static backdrop: only "
                 f"{st_match / st_total:.0%} of static px are within tau of it")
+        if edge_mode == "soft" and stats:
+            fade_med = float(np.median([s.get("fade_fg_ratio", 0.0) for s in stats]))
+            if fade_med > FADE_MAX_FG_RATIO:
+                reasons.append(
+                    f"the soft edge faded most of the foreground: {fade_med:.0%} of the "
+                    f"foreground became semi-transparent (a rim is a thin band, not the body)")
         for oc in outcomes:
             if oc is not None and oc.uncertain:
                 reasons.append(f"frame {oc.index}: {oc.uncertain}")
@@ -776,7 +815,7 @@ def plan_background(anim, ref_index: int, requested: str) -> BgPlan:
         if not reasons:
             return BgPlan(requested="remove", chosen="remove", model=model, source="ref_frame",
                           frames=stats, prepared=outcomes, warnings=[], motion=mot.to_dict(),
-                          moving_kept=mv_dict)
+                          moving_kept=mv_dict, edge_mode=edge_mode)
         if first_mv is None:
             first_mv = mv_dict
         if first_reason is None:
@@ -786,6 +825,7 @@ def plan_background(anim, ref_index: int, requested: str) -> BgPlan:
 
     reason = first_reason or "background model was not confident"
     plan = _keep_plan("remove", n, reason)
+    plan.edge_mode = edge_mode
     plan.model = first_model
     plan.source = "ref_frame"
     plan.frames = first_stats

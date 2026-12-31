@@ -22,7 +22,8 @@ from typing import Any
 
 import numpy as np
 
-from .anim_bg import (BG_MODES, BgPlan, fill_auto_plan, keep_a0, plan_background)
+from .anim_bg import (BG_EDGE_MODES, BG_MODES, BgPlan, fill_auto_plan, keep_a0,
+                      plan_background)
 from .anim_input import AnimError, AnimSet
 from .cancel import BudgetExceeded
 from .pipeline import StageAResult, run_stage_a
@@ -119,12 +120,18 @@ def run_anim_set(
     palette_mode: str = "shared_union",
     continue_on_error: bool = False,
     background: str = "auto",
+    background_edge: str = "hard",
 ) -> AnimSetResult:
     """Run Stage A over every frame on one locked grid (spec §2) and one palette (spec §3)."""
     if background not in BG_MODES:
         raise AnimError("E_ANIM_BG_MODE",
                         f"background must be one of {', '.join(BG_MODES)} (got {background!r})",
                         {"background": str(background)})
+    if background_edge not in BG_EDGE_MODES:
+        raise AnimError("E_ANIM_BG_EDGE",
+                        f"background_edge must be one of {', '.join(BG_EDGE_MODES)} "
+                        f"(got {background_edge!r})",
+                        {"background_edge": str(background_edge)})
     if anim.count == 0:
         raise AnimError("E_ANIM_NO_FRAMES", "animation has no frames", {"frames": 0})
     if palette_mode not in ("shared_union", "per_frame"):
@@ -144,7 +151,7 @@ def run_anim_set(
             palette_source = "union"
     palette_lock = set_lock
     ref = pick_ref_frame(anim, ref_frame)
-    plan = plan_background(anim, ref, background)
+    plan = plan_background(anim, ref, background, edge_mode=background_edge)
     ref_res = _run_frame(anim, ref, manual_pitch=pitch, palette_size=palette_size,
                          palette_lock=palette_lock,
                          a0_result=_a0_for(anim, ref, plan, background))

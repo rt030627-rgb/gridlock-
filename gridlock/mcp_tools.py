@@ -196,7 +196,7 @@ def animate(input: str, output: str, *, input_kind: str = "auto",
             airborne: str | None = None, export: str = "sheet", scale: int = 1,
             gif: bool = False, parts: bool = False, max_frames: int = 64,
             continue_on_error: bool = False, dedupe_frames: bool = False,
-            background: str = "auto") -> dict[str, Any]:
+            background: str = "auto", background_edge: str = "hard") -> dict[str, Any]:
     """Animation frames (GIF / APNG / WebP / folder / sheet+meta) → one clean 1× set.
 
     No motion generation. Reuses the 2.5 locks: one pitch/phase from the
@@ -236,6 +236,8 @@ def animate(input: str, output: str, *, input_kind: str = "auto",
         argv.append("--dedupe-frames")
     if background:
         argv += ["--background", str(background)]
+    if background_edge and background_edge != "hard":
+        argv += ["--background-edge", str(background_edge)]
     payload = _run_cli(argv)
     payload["command"] = "animate"
     return payload

@@ -493,3 +493,116 @@ def test_mcp_animate_passes_the_background_option(tmp_path):
     payload = mcp_tools.animate(str(folder), str(out), pitch="8", background="keep")
     assert payload["background"]["requested"] == "keep"
     assert payload["background"]["chosen"] == "keep"
+
+
+# ----------------------------------------------------------------------------
+# 4) --background-edge soft (owner request 2026-12-31 17:44)
+# ----------------------------------------------------------------------------
+
+def _growing_glow(n: int = 6, size: int = 64) -> list[np.ndarray]:
+    """A soft glow that grows on a dark backdrop — the Necromancy shape.
+
+    Hard cut: the rim is a gradient -> the edge_soft gate falls back to keep.
+    Soft edge: the rim band fades to partial alpha -> remove.
+    """
+    yy, xx = np.mgrid[0:size, 0:size].astype(np.float64)
+    r = np.hypot(yy - size / 2, xx - size / 2)
+    back = np.array([25, 38, 40], np.float64)
+    core = np.array([120, 70, 150], np.float64)
+    out: list[np.ndarray] = []
+    for i in range(n):
+        radius = size * 0.35 + size * 0.25 * i / (n - 1)
+        t = np.clip(1.0 - r / radius, 0.0, 1.0) ** 1.5
+        rgb = np.clip(back + t[..., None] * (core - back), 0, 255).astype(np.uint8)
+        out.append(np.dstack([rgb, np.full((size, size), 255, np.uint8)]))
+    return out
+
+
+def test_background_edge_soft_removes_a_growing_glow_that_hard_refuses():
+    anim = _set(_growing_glow())
+    hard = run_anim_set(anim, pitch=(8.0, 8.0), background="remove")
+    assert hard.background["chosen"] == "keep" and hard.background["fallback"] is True
+    assert "gradient" in hard.background["fallback_reason"]
+    assert hard.background["edge_mode"] == "hard"
+
+    soft = run_anim_set(anim, pitch=(8.0, 8.0), background="remove",
+                        background_edge="soft")
+    bg = soft.background
+    assert bg["edge_mode"] == "soft"
+    assert bg["chosen"] == "remove" and bg["fallback"] is False
+    f0 = bg["frames"][0]
+    assert f0["edge_soft_ratio"] == 0.0          # the rim is faded, not a hard cut
+    assert f0["fade_px"] > 0
+    assert 0.0 < f0["fade_fg_ratio"] < 0.5       # a rim, not the body
+    assert bg["summary"]["subject_kept_ratio_min"] >= 0.5
+    assert bg["moving_kept_ratio"] >= 0.5
+    a = soft.frames[0].result.a0.rgba[:, :, 3]
+    assert ((a > 0) & (a < 255)).any()           # partial alpha really exists
+    assert (a == 255).any()                      # and the core is still solid
+
+
+def test_background_edge_soft_still_keeps_a_dark_skill_inside_tau():
+    # the dark-skill fixture from the moving_kept gate: the skill colour sits
+    # inside tau, so no rim fade can save it — the gate must still refuse.
+    rng = np.random.default_rng(3)
+    noise = rng.normal(0, 9.0, (64, 64, 1))
+    yy, xx = np.mgrid[0:64, 0:64]
+
+    def frame(i: int) -> np.ndarray:
+        img = np.zeros((64, 64, 3))
+        img[:] = BG
+        img = img + noise
+        img[16:48, 6:28] = (92, 86, 80)
+        r = 12 + 3 * np.sin(2 * np.pi * i / 8)
+        img[np.hypot(yy - 32, xx - 46) < r] = (22, 14, 30)
+        return np.dstack([np.clip(img, 0, 255).astype(np.uint8),
+                          np.full((64, 64), 255, np.uint8)])
+
+    res = run_anim_set(_set([frame(i) for i in range(8)]), pitch=(8.0, 8.0),
+                       background="remove", background_edge="soft")
+    bg = res.background
+    assert bg["chosen"] == "keep" and bg["fallback"] is True
+    assert bg["moving_kept_ratio"] < 0.5
+
+
+def test_background_edge_soft_rejects_when_the_whole_foreground_fades():
+    # A block whose colour sits inside tau_soft (d 0.046, tau 0.03) is the whole
+    # foreground: fading it would dissolve the subject, so it must be refused.
+    def frame(i: int) -> np.ndarray:
+        img = np.zeros((64, 64, 4), np.uint8)
+        img[..., :3] = (10, 8, 18)
+        img[..., 3] = 255
+        x = 16 + i * 4
+        img[24:40, x:x + 16, :3] = (22, 16, 30)
+        return img
+
+    res = run_anim_set(_set([frame(i) for i in range(4)]), pitch=(8.0, 8.0),
+                       background="remove", background_edge="soft")
+    bg = res.background
+    assert bg["chosen"] == "keep" and bg["fallback"] is True
+    assert "soft edge faded most of the foreground" in bg["fallback_reason"]
+
+
+def test_background_edge_mode_is_validated():
+    anim = _set([_solid_bg(0)])
+    with pytest.raises(AnimError) as e:
+        run_anim_set(anim, background="remove", background_edge="bogus")
+    assert e.value.code == "E_ANIM_BG_EDGE"
+
+
+def test_cli_animate_background_edge_soft(tmp_path):
+    d = tmp_path / "glow"
+    d.mkdir()
+    for i, f in enumerate(_growing_glow()):
+        Image.fromarray(f, mode="RGBA").save(d / f"frame_{i}.png")
+    out = tmp_path / "out"
+    rc, payload = _run(["animate", str(d), "-o", str(out), "--json", "--pitch", "8",
+                        "--background", "remove", "--background-edge", "soft"])
+    assert rc == 0, payload
+    assert payload["background"]["edge_mode"] == "soft"
+    assert payload["background"]["chosen"] == "remove"
+
+    rc2, payload2 = _run(["animate", str(d), "-o", str(tmp_path / "out2"), "--json",
+                          "--pitch", "8", "--background", "remove"])
+    assert payload2["background"]["edge_mode"] == "hard"
+    assert rc2 == 4 and payload2["background_fallback"] is True

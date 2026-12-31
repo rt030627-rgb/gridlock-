@@ -968,7 +968,8 @@ def _cmd_animate_impl(args) -> int:
                        palette_size=palette_size, palette_lock=palette_lock,
                        palette_mode=args.palette_mode or "shared_union",
                        continue_on_error=bool(args.continue_on_error),
-                       background=args.background or "auto")
+                       background=args.background or "auto",
+                       background_edge=args.background_edge or "hard")
 
     ok_frames = res.frames
     pos_of = {f.index: k for k, f in enumerate(ok_frames)}
@@ -1295,6 +1296,10 @@ def build_parser() -> argparse.ArgumentParser:
     an.add_argument("--continue-on-error", dest="continue_on_error", action="store_true")
     an.add_argument("--dedupe-frames", dest="dedupe_frames", action="store_true",
                     help="merge consecutive identical frames (default off)")
+    an.add_argument("--background-edge", dest="background_edge", default="hard",
+                    choices=["hard", "soft"],
+                    help="boundary cut: hard (default) | soft (fade the rim band "
+                         "tau..tau_soft to partial alpha when the subject is a glow)")
     an.add_argument("--background", default="auto", choices=["auto", "keep", "remove"],
                     help="background handling: auto (Stage A A0, default) | keep (leave it) "
                          "| remove (one model from the reference frame, applied to every frame)")
