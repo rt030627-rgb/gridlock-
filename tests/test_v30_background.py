@@ -324,6 +324,34 @@ def test_background_remove_rejects_a_model_that_matches_the_moving_subject(monke
     assert int((res.frames[0].result.idx == 0).sum()) == 0     # nothing half-removed
 
 
+def test_background_remove_rejects_a_dark_skill_that_falls_inside_tau():
+    # Dark noisy backdrop -> tau ~0.06; a dark purple skill (OKLab ΔE 0.04 from the
+    # backdrop) sits inside tau, so the colour-based subject test cannot see it.
+    # Motion alone must catch that the cut ate the subject (owner re-check 3:
+    # Necromancy kept the stone floor and erased the skill).
+    rng = np.random.default_rng(3)
+    noise = rng.normal(0, 9.0, (64, 64, 1))
+    yy, xx = np.mgrid[0:64, 0:64]
+
+    def frame(i: int) -> np.ndarray:
+        img = np.zeros((64, 64, 3))
+        img[:] = BG
+        img = img + noise
+        img[16:48, 6:28] = (92, 86, 80)                       # stone floor patch
+        r = 12 + 3 * np.sin(2 * np.pi * i / 8)
+        img[np.hypot(yy - 32, xx - 46) < r] = (22, 14, 30)    # dark purple skill
+        return np.dstack([np.clip(img, 0, 255).astype(np.uint8),
+                          np.full((64, 64), 255, np.uint8)])
+
+    anim = _set([frame(i) for i in range(8)])
+    res = run_anim_set(anim, pitch=(8.0, 8.0), background="remove")
+    bg = res.background
+    assert bg["chosen"] == "keep" and bg["fallback"] is True
+    assert "moving subject" in bg["fallback_reason"]
+    assert bg["moving_kept_ratio"] < 0.5
+    assert int((res.frames[0].result.idx == 0).sum()) == 0     # nothing half-removed
+
+
 def test_background_remove_falls_back_to_keep_when_the_model_is_unsure():
     anim = _set([_noise(0), _noise(1)])
     res = run_anim_set(anim, background="remove")
@@ -427,6 +455,36 @@ def test_cli_animate_background_keep_keeps_the_background(tmp_path):
                         "--pitch", "8", "--background", "keep"])
     assert rc == 0, payload
     assert payload["background"]["chosen"] == "keep"
+
+
+def test_cli_animate_background_fallback_is_visible_to_a_person_and_in_the_exit_code(tmp_path):
+    # Owner re-check 3: --background remove fell back to keep and only the JSON said
+    # so.  A person looking at the preview must be told, and the exit code must not
+    # read as a plain success.
+    d = tmp_path / "glow"
+    d.mkdir()
+    for i in range(2):
+        Image.fromarray(_glow(), mode="RGBA").save(d / f"frame_{i}.png")
+    out = tmp_path / "out"
+    err = io.StringIO()
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
+        rc = main(["animate", str(d), "-o", str(out), "--json", "--pitch", "8",
+                   "--background", "remove"])
+    payload = json.loads([l for l in buf.getvalue().splitlines() if l.startswith("{")][-1])
+    assert payload["background"]["fallback"] is True
+    assert payload["background_fallback"] is True
+    assert payload["outcome"] == "background_fallback"
+    assert rc == 4                                   # EXIT_GATE: the gate refused
+    assert "fell back to keep" in err.getvalue()
+    assert "STILL in the output" in err.getvalue()
+
+    # a successful remove stays a plain success
+    folder = _folder(tmp_path)
+    rc2, payload2 = _run(["animate", str(folder), "-o", str(tmp_path / "out2"), "--json",
+                          "--pitch", "8", "--background", "remove"])
+    assert rc2 == 0 and payload2["background_fallback"] is False
+    assert payload2["outcome"] == "ok"
 
 
 def test_mcp_animate_passes_the_background_option(tmp_path):

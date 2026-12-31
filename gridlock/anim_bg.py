@@ -404,6 +404,7 @@ class BgFrameOutcome:
     fg: np.ndarray | None = None
     stats: dict[str, Any] = field(default_factory=dict)
     uncertain: str | None = None
+    active: np.ndarray | None = None      # moving px that show the effect in this frame
 
 
 def _accept_holes(cand: np.ndarray, d: np.ndarray, tau: float) -> tuple[np.ndarray | None, dict[str, Any]]:
@@ -534,6 +535,10 @@ def apply_bg_model(rgba: np.ndarray, model: BgModel, *, index: int = 0,
     subject_kept_ratio = 1.0
     static_px = 0
     static_matched_px = 0
+    active_mask = None
+    if motion is not None and motion.median_lab is not None:
+        dev = np.sqrt(((lab - motion.median_lab) ** 2).sum(-1))
+        active_mask = motion.moving & (dev > MOTION_TAU)
     if motion is not None:
         # Subject = the moving pixels that do not look like the backdrop in this frame.
         subject = motion.moving & (d > tau)
@@ -592,7 +597,7 @@ def apply_bg_model(rgba: np.ndarray, model: BgModel, *, index: int = 0,
     out_rgba[:, :, 3] = a8
     out_rgba[:, :, :3] = np.clip(np.round(rgb_out), 0, 255).astype(np.uint8)
     return BgFrameOutcome(index=int(index), rgba=out_rgba, fg=fg, stats=stats,
-                          uncertain=uncertain)
+                          uncertain=uncertain, active=active_mask)
 
 
 # ----------------------------------------------------------------------------
@@ -612,6 +617,7 @@ class BgPlan:
     auto_modes: dict[str, int] = field(default_factory=dict)
     auto_ref_mode: str | None = None
     motion: dict[str, Any] | None = None
+    moving_kept: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -629,6 +635,8 @@ class BgPlan:
             out["frame_bg_modes"] = dict(self.auto_modes)
         if self.motion is not None:
             out["motion"] = self.motion
+        if self.moving_kept is not None:
+            out.update(self.moving_kept)
         if self.frames:
             out["frames"] = self.frames
             out["summary"] = {
@@ -714,6 +722,7 @@ def plan_background(anim, ref_index: int, requested: str) -> BgPlan:
     first_reason: str | None = None
     first_stats: list[dict[str, Any]] = []
     first_model: BgModel | None = None
+    first_mv: dict[str, Any] | None = None
     for model in models:
         outcomes: list[BgFrameOutcome | None] = []
         stats: list[dict[str, Any]] = []
@@ -721,6 +730,24 @@ def plan_background(anim, ref_index: int, requested: str) -> BgPlan:
             oc = apply_bg_model(anim.frames[i].rgba, model, index=i, motion=mot)
             outcomes.append(oc)
             stats.append(oc.stats)
+
+        # Every moving pixel must survive in at least one frame.  A subject whose colour
+        # sits inside tau (a dark skill on a dark backdrop) is invisible to the
+        # colour-based subject test, so motion alone decides here.
+        active_any = np.zeros_like(mot.moving)
+        kept_any = np.zeros_like(mot.moving)
+        for oc in outcomes:
+            if oc is not None and oc.rgba is not None and oc.active is not None:
+                # The subject = a pixel that shows the effect in some frame (differs from
+                # its temporal median).  It is kept when it is still fully opaque in at
+                # least one of those frames; a glow-blended fringe counts as cut.
+                active_any |= oc.active
+                kept_any |= oc.active & (oc.rgba[:, :, 3] == 255)
+        mv_px = int(active_any.sum())
+        mv_kept = int(kept_any.sum())
+        mv_ratio = (mv_kept / mv_px) if mv_px else 1.0
+        mv_dict = {"subject_active_px": mv_px, "subject_active_kept_px": mv_kept,
+                   "moving_kept_ratio": round(float(mv_ratio), 4)}
 
         reasons: list[str] = []
         removed = [s["removed_ratio"] for s in stats]
@@ -730,6 +757,11 @@ def plan_background(anim, ref_index: int, requested: str) -> BgPlan:
             reasons.append(f"the model removed almost nothing (median {med_removed:.3f} of the frame)")
         if max(fg) < MIN_FG_RATIO:
             reasons.append(f"the model removed everything (largest fg ratio {max(fg):.3f})")
+        if mv_px >= MIN_SUBJECT_FRAC * int(stats[0].get("fg_px", 0) + stats[0].get("removed_px", 0)) \
+                and mv_ratio < SUBJECT_KEEP_MIN:
+            reasons.append(
+                f"the cut removed the moving subject: only {mv_kept} of {mv_px} effect px "
+                f"survive in any frame ({mv_ratio:.0%})")
         st_total = sum(s.get("static_px", 0) for s in stats)
         st_match = sum(s.get("static_matched_px", 0) for s in stats)
         if st_total and st_match / st_total < STATIC_EXPLAIN_MIN:
@@ -743,7 +775,10 @@ def plan_background(anim, ref_index: int, requested: str) -> BgPlan:
 
         if not reasons:
             return BgPlan(requested="remove", chosen="remove", model=model, source="ref_frame",
-                          frames=stats, prepared=outcomes, warnings=[], motion=mot.to_dict())
+                          frames=stats, prepared=outcomes, warnings=[], motion=mot.to_dict(),
+                          moving_kept=mv_dict)
+        if first_mv is None:
+            first_mv = mv_dict
         if first_reason is None:
             first_reason = "; ".join(reasons)
             first_stats = stats
@@ -755,6 +790,7 @@ def plan_background(anim, ref_index: int, requested: str) -> BgPlan:
     plan.source = "ref_frame"
     plan.frames = first_stats
     plan.motion = mot.to_dict()
+    plan.moving_kept = first_mv
     plan.fallback_reason = reason
     plan.warnings = [f"background_remove_uncertain: {reason} (fell back to keep)"]
     return plan
