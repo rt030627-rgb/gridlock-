@@ -598,6 +598,10 @@ def apply_bg_model(rgba: np.ndarray, model: BgModel, *, index: int = 0,
         "edge_residue_ratio": round(edge_residue_px / edge_px, 4) if edge_px else 0.0,
         "edge_soft_px": edge_soft_px,
         "edge_soft_ratio": round(edge_soft_px / edge_px, 4) if edge_px else 0.0,
+        # The cut sits inside a soft gradient (not an object outline).  Whether that
+        # is fatal is decided at plan level: only when the moving subject does not
+        # survive the cut (owner re-check 7, 2026-12-31 19:05).
+        "edge_gradient": bool(edge_px and edge_soft_px / edge_px > EDGE_SOFT_MAX_RATIO),
         "glow_px": glow_px,
         "fade_px": fade_px,
         "fade_fg_ratio": round(fade_px / fg_px, 4) if fg_px else 0.0,
@@ -623,9 +627,6 @@ def apply_bg_model(rgba: np.ndarray, model: BgModel, *, index: int = 0,
     if edge_px and edge_residue_px / edge_px > EDGE_RESIDUE_MAX_RATIO:
         uncertain = (f"edge residue {edge_residue_px}/{edge_px} opaque edge px still "
                      f"within tau_soft of the background")
-    elif edge_px and edge_soft_px / edge_px > EDGE_SOFT_MAX_RATIO:
-        uncertain = (f"the cut runs through a gradient: {edge_soft_px}/{edge_px} opaque "
-                     f"edge px are within {EDGE_SOFT_MULT:g}x tau of the background")
     elif fg_px and leftover_px > LEFTOVER_BG_MAX_RATIO * fg_px:
         uncertain = (f"leftover background {leftover_px} px ({leftover_blobs} blobs) "
                      f"remained inside the foreground")
@@ -833,6 +834,28 @@ def plan_background(anim, ref_index: int, requested: str,
                 reasons.append(
                     f"the cut removed the moving subject: only {mv_kept} of {mv_px} effect px "
                     f"survive in any frame ({mv_ratio:.0%})")
+            grad_frames = [int(s.get("frame", k)) for k, s in enumerate(stats)
+                           if s.get("edge_gradient")]
+            grad_note: str | None = None
+            if grad_frames:
+                # Owner re-check 7 (2026-12-31 19:05): Magic_circle and Shadow_slash were
+                # removed cleanly before, but the gradient gate now blocks them while
+                # Necromancy must stay kept.  edge_soft_ratio alone cannot tell them
+                # apart (77% / 84% / 79%).  Ask instead whether the MOVING subject
+                # survives the cut: if it does, a cut through a glow fringe is fine.
+                has_mv = mv_px >= MIN_SUBJECT_FRAC * int(
+                    stats[0].get("fg_px", 0) + stats[0].get("removed_px", 0))
+                if has_mv and mv_ratio >= SUBJECT_KEEP_MIN:
+                    grad_note = (
+                        f"the cut runs through a gradient on {len(grad_frames)} frame(s) "
+                        f"(first: frame {grad_frames[0]}) but the moving subject survives "
+                        f"({mv_kept}/{mv_px} moving px, {mv_ratio:.0%})")
+                else:
+                    why = (f"no moving subject to check ({mv_px} moving px)" if not has_mv
+                           else f"only {mv_kept}/{mv_px} moving px survive ({mv_ratio:.0%})")
+                    reasons.append(
+                        f"frame {grad_frames[0]}: the cut runs through a gradient and the "
+                        f"moving subject does not survive: {why}")
             st_total = sum(s.get("static_px", 0) for s in stats)
             st_match = sum(s.get("static_matched_px", 0) for s in stats)
             if st_total and st_match / st_total < STATIC_EXPLAIN_MIN:
@@ -873,8 +896,9 @@ def plan_background(anim, ref_index: int, requested: str,
 
             if not reasons:
                 return BgPlan(requested="remove", chosen="remove", model=model, source="ref_frame",
-                              frames=stats, prepared=outcomes, warnings=[], motion=mot.to_dict(),
-                              moving_kept=mv_dict, edge_mode=edge)
+                              frames=stats, prepared=outcomes,
+                              warnings=([f"background: {grad_note}"] if grad_note else []),
+                              motion=mot.to_dict(), moving_kept=mv_dict, edge_mode=edge)
             if first_mv is None:
                 first_mv = mv_dict
             if first_reason is None:

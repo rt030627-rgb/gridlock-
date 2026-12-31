@@ -715,3 +715,58 @@ def test_cli_animate_background_edge_soft_downgrade_is_reported(tmp_path):
     assert payload["outcome"] == "ok"
     assert any("background_edge_downgraded" in w for w in payload["warnings"])
     assert "--background-edge soft was refused" in err.getvalue()
+
+
+def _soft_blob(n: int = 8, size: int = 128) -> list[np.ndarray]:
+    """A bright core inside a wide soft glow: the cut lands in the gradient
+    (edge_soft 1.0) but the moving subject survives -- the Magic_circle shape."""
+    yy, xx = np.mgrid[0:size, 0:size].astype(float)
+    back = np.array([25, 38, 40], float)
+    core = np.array([150, 90, 190], float)
+    out = []
+    for i in range(n):
+        cx = size / 2 + 8 * np.sin(2 * np.pi * i / n)
+        cy = size / 2 + 6 * np.cos(2 * np.pi * i / n)
+        t = np.clip(1 - np.hypot(yy - cy, xx - cx) / 45, 0, 1)
+        img = back + t[..., None] * (core - back)
+        out.append(np.dstack([np.clip(img, 0, 255).astype(np.uint8),
+                              np.full((size, size), 255, np.uint8)]))
+    return out
+
+
+def test_background_gradient_cut_is_allowed_when_the_moving_subject_survives():
+    """Owner re-check 7 (2026-12-31 19:05): Magic_circle / Shadow_slash are cut through
+    a glow gradient (edge_soft 77% / 84%) yet the moving subject survives, while
+    Necromancy's dark skill does not (edge_soft 79% -- the ratio cannot tell them
+    apart).  The gradient gate now follows the moving subject."""
+    res = run_anim_set(_set(_soft_blob()), pitch=(8.0, 8.0), background="remove")
+    bg = res.background
+    assert bg["frames"][0]["edge_gradient"] is True
+    assert bg["frames"][0]["edge_soft_ratio"] > 0.5
+    assert bg["moving_kept_ratio"] >= 0.5
+    assert bg["chosen"] == "remove" and bg["fallback"] is False
+    assert any("moving subject survives" in w for w in res.warnings)
+
+
+def test_background_gradient_cut_keeps_when_the_moving_subject_does_not_survive():
+    """The dark-skill shape: the cut runs through a gradient AND the moving skill
+    is eaten, so the background stays."""
+    rng = np.random.default_rng(3)
+    noise = rng.normal(0, 9.0, (64, 64, 1))
+    yy, xx = np.mgrid[0:64, 0:64]
+
+    def frame(i: int) -> np.ndarray:
+        img = np.zeros((64, 64, 3))
+        img[:] = BG
+        img = img + noise
+        img[16:48, 6:28] = (92, 86, 80)
+        r = 12 + 3 * np.sin(2 * np.pi * i / 8)
+        img[np.hypot(yy - 32, xx - 46) < r] = (22, 14, 30)
+        return np.dstack([np.clip(img, 0, 255).astype(np.uint8),
+                          np.full((64, 64), 255, np.uint8)])
+
+    res = run_anim_set(_set([frame(i) for i in range(8)]), pitch=(8.0, 8.0),
+                       background="remove")
+    bg = res.background
+    assert bg["chosen"] == "keep" and bg["fallback"] is True
+    assert bg["moving_kept_ratio"] < 0.5
