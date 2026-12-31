@@ -628,6 +628,59 @@ def test_background_edge_soft_rejects_when_the_fade_eats_the_moving_glow():
                        background="remove", background_edge="soft")
     bg = res.background
     assert bg["chosen"] == "keep" and bg["fallback"] is True
-    assert "soft fade left only" in bg["fallback_reason"]
-    assert bg["summary"]["moving_opaque_ratio_median"] < 0.5
+    assert "soft fade wiped the moving subject" in bg["fallback_reason"]
+    assert bg["summary"]["moving_opaque_ratio_p10"] < 0.5
     assert int((res.frames[0].result.a0.rgba[:, :, 3] == 255).sum()) == 128 * 128  # untouched
+
+
+def _glow_frame(i: int, n: int, bright: bool) -> np.ndarray:
+    img = np.zeros((128, 128, 3))
+    img[:] = (25, 38, 40)
+    img[16:112, 8:44] = (90, 85, 80)                   # static stone floor
+    cx = 74 + 12 * np.sin(2 * np.pi * i / n)
+    cy = 64 + 8 * np.cos(2 * np.pi * i / n)
+    yy, xx = np.mgrid[0:128, 0:128]
+    r = np.hypot(yy - cy, xx - cx)
+    if bright:
+        t = np.clip(1 - r / 30, 0, 1) ** 1.5
+        col = np.array([25, 38, 40]) + t[..., None] * (np.array([120, 70, 150]) - np.array([25, 38, 40]))
+        img = np.where((r < 30)[..., None], col, img)
+    else:
+        img[r < 30] = (35, 50, 55)
+    return np.dstack([np.clip(img, 0, 255).astype(np.uint8),
+                      np.full((128, 128), 255, np.uint8)])
+
+
+def test_background_edge_soft_rejects_early_frames_wiped_even_with_high_median():
+    """Owner re-check 5 (2026-12-31 18:13): real Necromancy had median 0.67 but
+    frame 0 = 0.06 and 7/64 frames below 0.5.  The distribution gate must catch it."""
+    frames = [_glow_frame(i, 16, bright=(i >= 3)) for i in range(16)]
+    res = run_anim_set(_set(frames), pitch=(8.0, 8.0),
+                       background="remove", background_edge="soft")
+    bg = res.background
+    assert bg["summary"]["moving_opaque_ratio_median"] > 0.5   # median alone would pass
+    assert bg["summary"]["moving_opaque_bad_frame_share"] > 0.05
+    assert bg["chosen"] == "keep" and bg["fallback"] is True
+    assert "soft fade wiped the moving subject" in bg["fallback_reason"]
+
+
+def test_background_edge_soft_keeps_a_normal_fade_in():
+    """A spell that grows in from a small disk: the opening frames have a SMALLER
+    subject (area changes), not a semi-transparent one.  Every frame keeps 100% of
+    its moving foreground opaque, so the soft gate must pass."""
+    yy, xx = np.mgrid[0:128, 0:128]
+    frames = []
+    for i in range(16):
+        img = np.zeros((128, 128, 3))
+        img[:] = (25, 38, 40)
+        rad = 8 + (i / 15) * 22
+        cx = 64 + 10 * np.sin(2 * np.pi * i / 16)
+        cy = 64 + 6 * np.cos(2 * np.pi * i / 16)
+        img[np.hypot(yy - cy, xx - cx) < rad] = (120, 70, 150)
+        frames.append(np.dstack([img.astype(np.uint8), np.full((128, 128), 255, np.uint8)]))
+    res = run_anim_set(_set(frames), pitch=(8.0, 8.0),
+                       background="remove", background_edge="soft")
+    bg = res.background
+    assert bg["chosen"] == "remove"
+    assert bg["summary"]["moving_opaque_ratio_min"] == 1.0
+    assert bg["summary"]["moving_opaque_bad_frame_share"] == 0.0
