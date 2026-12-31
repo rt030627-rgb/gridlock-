@@ -858,7 +858,6 @@ def plan_background(anim, ref_index: int, requested: str,
                 reasons.append(
                     f"the cut removed the moving subject: only {mv_kept} of {mv_px} effect px "
                     f"survive in any frame ({mv_ratio:.0%})")
-
             grad_frames = [int(s.get("frame", k)) for k, s in enumerate(stats)
                            if s.get("edge_gradient")]
             grad_note: str | None = None
@@ -895,6 +894,25 @@ def plan_background(anim, ref_index: int, requested: str,
                 lo_note = (
                     f"leftover background {lo_px} px ({lo_ratio:.0%} of the foreground) "
                     f"remained inside the foreground; kept as a warning")
+            trust_note: str | None = None
+            if not motion_trusted:
+                # Owner re-check 10 (2026-12-31 19:57): the c823397 gate only sat on the
+                # gradient path, so Necromancy slipped through the soft path with
+                # motion_trusted=false and 'smooth background field fits 100% of the
+                # border band'.  When the motion map covers the frame no motion-based
+                # check can say the subject survived, on either edge.  The only basis
+                # left is a flat backdrop colour (a smooth field can absorb a glow --
+                # that is the cut that ate the skill).  Without it: keep.
+                if model.kind == "solid":
+                    trust_note = (
+                        f"the motion map covers {mot_ratio:.0%} of the frame, so the cut "
+                        f"rests on the flat backdrop colour alone (border band fit "
+                        f"{model.border_support:.0%}, leftover {lo_ratio:.0%})")
+                else:
+                    reasons.append(
+                        f"the motion map covers {mot_ratio:.0%} of the frame — too much to "
+                        f"tell the moving subject from the backdrop, and the backdrop model "
+                        f"is a {model.kind} field, not a flat colour — no basis to cut")
             st_total = sum(s.get("static_px", 0) for s in stats)
             st_match = sum(s.get("static_matched_px", 0) for s in stats)
             if st_total and st_match / st_total < STATIC_EXPLAIN_MIN:
@@ -934,7 +952,7 @@ def plan_background(anim, ref_index: int, requested: str,
                     break
 
             if not reasons:
-                notes = [f"background: {x}" for x in (grad_note, lo_note) if x]
+                notes = [f"background: {x}" for x in (grad_note, lo_note, trust_note) if x]
                 return BgPlan(requested="remove", chosen="remove", model=model, source="ref_frame",
                               frames=stats, prepared=outcomes, warnings=notes,
                               motion=mot.to_dict(), moving_kept=mv_dict, edge_mode=edge)

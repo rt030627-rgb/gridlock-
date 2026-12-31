@@ -840,3 +840,36 @@ def test_background_motion_ratio_is_trusted_for_a_normal_glow():
     assert bg["motion_trusted"] is True
     assert bg["moving_ratio"] <= 0.85
     assert bg["chosen"] == "remove"
+
+
+def test_background_solid_backdrop_removes_even_when_the_motion_map_is_untrusted():
+    """Owner re-check 10: with motion untrusted, a flat backdrop colour is still a
+    numeric basis to cut, and the warning says so."""
+    res = run_anim_set(_set([_flash(i) for i in range(6)]), pitch=(8.0, 8.0), background="remove")
+    bg = res.background
+    assert bg["motion_trusted"] is False and bg["model"] == "solid"
+    assert bg["chosen"] == "remove"
+    assert any("flat backdrop colour alone" in w for w in res.warnings)
+
+
+def test_background_field_model_keeps_when_the_motion_map_is_untrusted(monkeypatch):
+    """Owner re-check 10 (2026-12-31 19:57): Necromancy was removed with
+    motion_trusted=false because the soft path never looked at it.  A smooth field
+    model can absorb a glow; with the motion map covering the frame there is no
+    basis left to cut."""
+    import gridlock.anim_bg as ab
+    orig = ab.build_bg_models
+
+    def patched(*a, **k):
+        ms = orig(*a, **k)
+        for m in ms:
+            m.kind = "gradient"
+            m.reason = "smooth background field fits 100% of the border band (range 0.05)"
+        return ms
+
+    monkeypatch.setattr(ab, "build_bg_models", patched)
+    res = run_anim_set(_set(_noisy_blob()), pitch=(8.0, 8.0), background="remove")
+    bg = res.background
+    assert bg["motion_trusted"] is False
+    assert bg["chosen"] == "keep" and bg["fallback"] is True
+    assert "not a flat colour" in bg["fallback_reason"]
