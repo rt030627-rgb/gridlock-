@@ -58,7 +58,9 @@ HOLE_P90_TAU_FRAC = 0.98        # ... and almost every one of its pixels
 # --- confidence gate (set level) ---------------------------------------------
 MIN_REMOVED_RATIO = 0.02        # median share of the frame the model must remove
 MIN_FG_RATIO = 0.02             # the best frame must keep at least this much
-LEFTOVER_BG_MAX_RATIO = 0.05    # leftover bg-coloured fg px / fg px
+LEFTOVER_BG_MAX_RATIO = 0.05    # leftover bg-coloured fg px / fg px -> warning
+LEFTOVER_BG_HARD_RATIO = 0.5     # half the foreground is bg-coloured -> reject
+SUBJECT_FRAGMENT_SHARE_MAX = 0.05  # frames allowed below the moving-survive gate
 EDGE_RESIDUE_MAX_RATIO = 0.5    # opaque edge px still within tau_soft / edge px
 EDGE_SOFT_MAX_RATIO = 0.5       # opaque edge px within 2*tau (cut through a gradient)
 EDGE_SOFT_MULT = 2.0
@@ -593,6 +595,7 @@ def apply_bg_model(rgba: np.ndarray, model: BgModel, *, index: int = 0,
         "holes_rejected": int(hole_info["rejected"]),
         "leftover_bg_px": leftover_px,
         "leftover_bg_blobs": leftover_blobs,
+        "leftover_bg_ratio": round(leftover_px / fg_px, 4) if fg_px else 0.0,
         "edge_px": edge_px,
         "edge_residue_px": edge_residue_px,
         "edge_residue_ratio": round(edge_residue_px / edge_px, 4) if edge_px else 0.0,
@@ -617,6 +620,14 @@ def apply_bg_model(rgba: np.ndarray, model: BgModel, *, index: int = 0,
             round(float((motion.moving & fg & (a8 == 255)).sum())
                   / int((motion.moving & fg).sum()), 4)
             if motion is not None and int((motion.moving & fg).sum()) else 1.0),
+        # Owner re-check 8 (2026-12-31 19:21): "how much of what moved in the SOURCE
+        # is still opaque after the cut, per frame".  The union-over-frames ratio
+        # (moving_kept_ratio) let Necromancy through: a skill that is opaque in a
+        # single frame counted as kept while its body was gone in the rest.
+        "moving_active_px": (int(active_mask.sum()) if active_mask is not None else 0),
+        "moving_survive_ratio": (
+            round(float((active_mask & (a8 == 255)).sum()) / int(active_mask.sum()), 4)
+            if active_mask is not None and int(active_mask.sum()) else 1.0),
         "static_px": static_px,
         "static_matched_px": static_matched_px,
     }
@@ -627,9 +638,6 @@ def apply_bg_model(rgba: np.ndarray, model: BgModel, *, index: int = 0,
     if edge_px and edge_residue_px / edge_px > EDGE_RESIDUE_MAX_RATIO:
         uncertain = (f"edge residue {edge_residue_px}/{edge_px} opaque edge px still "
                      f"within tau_soft of the background")
-    elif fg_px and leftover_px > LEFTOVER_BG_MAX_RATIO * fg_px:
-        uncertain = (f"leftover background {leftover_px} px ({leftover_blobs} blobs) "
-                     f"remained inside the foreground")
     elif subject_px >= MIN_SUBJECT_FRAC * total and subject_kept_ratio < SUBJECT_KEEP_MIN:
         uncertain = (f"the cut removed the moving subject: only {subject_kept_px} of "
                      f"{subject_px} moving px remain ({subject_kept_ratio:.0%})")
@@ -803,23 +811,31 @@ def plan_background(anim, ref_index: int, requested: str,
                 outcomes.append(oc)
                 stats.append(oc.stats)
 
-            # Every moving pixel must survive in at least one frame.  A subject whose colour
-            # sits inside tau (a dark skill on a dark backdrop) is invisible to the
-            # colour-based subject test, so motion alone decides here.
-            active_any = np.zeros_like(mot.moving)
-            kept_any = np.zeros_like(mot.moving)
+            # Owner re-check 8 (2026-12-31 19:21): "the share of the area that moved in
+            # the SOURCE that is still opaque in the output".  The old denominator
+            # (active = moving & dev>MOTION_TAU) let Necromancy through: a skill that
+            # was opaque somewhere counted as kept while its body was gone.  Use the
+            # whole moving mask as the denominator.
+            on_cnt = np.zeros(mot.moving.shape, dtype=np.int32)
+            op_cnt = np.zeros(mot.moving.shape, dtype=np.int32)
             for oc in outcomes:
-                if oc is not None and oc.rgba is not None and oc.active is not None:
-                    # The subject = a pixel that shows the effect in some frame (differs from
-                    # its temporal median).  It is kept when it is still fully opaque in at
-                    # least one of those frames; a glow-blended fringe counts as cut.
-                    active_any |= oc.active
-                    kept_any |= oc.active & (oc.rgba[:, :, 3] == 255)
-            mv_px = int(active_any.sum())
-            mv_kept = int(kept_any.sum())
+                if oc is None or oc.rgba is None or oc.active is None:
+                    continue
+                on_cnt += oc.active.astype(np.int32)
+                op_cnt += (oc.active & (oc.rgba[:, :, 3] == 255)).astype(np.int32)
+            # A pixel that moved in the source counts as kept only when it is opaque in
+            # at least half of the frames where the effect shows there.  A glow that is
+            # opaque in a single bright frame and cut in the rest does not count.
+            kept_mask = (on_cnt > 0) & (op_cnt * 2 >= on_cnt)
+            mv_px = int(mot.moving.sum())
+            mv_kept = int((kept_mask & mot.moving).sum())
             mv_ratio = (mv_kept / mv_px) if mv_px else 1.0
-            mv_dict = {"subject_active_px": mv_px, "subject_active_kept_px": mv_kept,
+            mv_dict = {"moving_px": mv_px, "moving_on_px": int((on_cnt > 0).sum()),
+                       "moving_kept_px": mv_kept,
                        "moving_kept_ratio": round(float(mv_ratio), 4)}
+            has_mv = mv_px >= MIN_SUBJECT_FRAC * int(
+                stats[0].get("fg_px", 0) + stats[0].get("removed_px", 0))
+            subject_ok = has_mv and mv_ratio >= SUBJECT_KEEP_MIN
 
             reasons: list[str] = []
             removed = [s["removed_ratio"] for s in stats]
@@ -829,11 +845,11 @@ def plan_background(anim, ref_index: int, requested: str,
                 reasons.append(f"the model removed almost nothing (median {med_removed:.3f} of the frame)")
             if max(fg) < MIN_FG_RATIO:
                 reasons.append(f"the model removed everything (largest fg ratio {max(fg):.3f})")
-            if mv_px >= MIN_SUBJECT_FRAC * int(stats[0].get("fg_px", 0) + stats[0].get("removed_px", 0)) \
-                    and mv_ratio < SUBJECT_KEEP_MIN:
+            if has_mv and mv_ratio < SUBJECT_KEEP_MIN:
                 reasons.append(
                     f"the cut removed the moving subject: only {mv_kept} of {mv_px} effect px "
                     f"survive in any frame ({mv_ratio:.0%})")
+
             grad_frames = [int(s.get("frame", k)) for k, s in enumerate(stats)
                            if s.get("edge_gradient")]
             grad_note: str | None = None
@@ -843,19 +859,28 @@ def plan_background(anim, ref_index: int, requested: str,
                 # Necromancy must stay kept.  edge_soft_ratio alone cannot tell them
                 # apart (77% / 84% / 79%).  Ask instead whether the MOVING subject
                 # survives the cut: if it does, a cut through a glow fringe is fine.
-                has_mv = mv_px >= MIN_SUBJECT_FRAC * int(
-                    stats[0].get("fg_px", 0) + stats[0].get("removed_px", 0))
-                if has_mv and mv_ratio >= SUBJECT_KEEP_MIN:
+                if subject_ok:
                     grad_note = (
                         f"the cut runs through a gradient on {len(grad_frames)} frame(s) "
                         f"(first: frame {grad_frames[0]}) but the moving subject survives "
-                        f"({mv_kept}/{mv_px} moving px, {mv_ratio:.0%})")
-                else:
-                    why = (f"no moving subject to check ({mv_px} moving px)" if not has_mv
-                           else f"only {mv_kept}/{mv_px} moving px survive ({mv_ratio:.0%})")
+                        f"({mv_kept}/{mv_px} moving px stay opaque, {mv_ratio:.0%})")
+                elif not has_mv:
                     reasons.append(
-                        f"frame {grad_frames[0]}: the cut runs through a gradient and the "
-                        f"moving subject does not survive: {why}")
+                        f"frame {grad_frames[0]}: the cut runs through a gradient and there "
+                        f"is no moving subject to check ({mv_px} moving px)")
+                # when has_mv and not subject_ok the fragment reason above already fires
+            lo_px = sum(int(s.get("leftover_bg_px", 0)) for s in stats)
+            lo_fg = sum(int(s.get("fg_px", 0)) for s in stats)
+            lo_ratio = (lo_px / lo_fg) if lo_fg else 0.0
+            lo_note: str | None = None
+            if lo_ratio > LEFTOVER_BG_HARD_RATIO:
+                reasons.append(
+                    f"leftover background is {lo_ratio:.0%} of the foreground "
+                    f"({lo_px} px) — the cut is not a clean boundary")
+            elif lo_ratio > LEFTOVER_BG_MAX_RATIO:
+                lo_note = (
+                    f"leftover background {lo_px} px ({lo_ratio:.0%} of the foreground) "
+                    f"remained inside the foreground; kept as a warning")
             st_total = sum(s.get("static_px", 0) for s in stats)
             st_match = sum(s.get("static_matched_px", 0) for s in stats)
             if st_total and st_match / st_total < STATIC_EXPLAIN_MIN:
@@ -895,9 +920,9 @@ def plan_background(anim, ref_index: int, requested: str,
                     break
 
             if not reasons:
+                notes = [f"background: {x}" for x in (grad_note, lo_note) if x]
                 return BgPlan(requested="remove", chosen="remove", model=model, source="ref_frame",
-                              frames=stats, prepared=outcomes,
-                              warnings=([f"background: {grad_note}"] if grad_note else []),
+                              frames=stats, prepared=outcomes, warnings=notes,
                               motion=mot.to_dict(), moving_kept=mv_dict, edge_mode=edge)
             if first_mv is None:
                 first_mv = mv_dict

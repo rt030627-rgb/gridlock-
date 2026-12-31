@@ -770,3 +770,41 @@ def test_background_gradient_cut_keeps_when_the_moving_subject_does_not_survive(
     bg = res.background
     assert bg["chosen"] == "keep" and bg["fallback"] is True
     assert bg["moving_kept_ratio"] < 0.5
+
+
+def _speckled_blob(n: int = 6, size: int = 64, step: int = 3) -> list[np.ndarray]:
+    """A bright blob with tiny background specks inside: leftover bg stays, by ratio."""
+    yy, xx = np.mgrid[0:size, 0:size]
+    out = []
+    for i in range(n):
+        img = np.zeros((size, size, 3))
+        img[:] = BG
+        cx = size / 2 + 2 * np.sin(2 * np.pi * i / n)
+        m = (np.abs(yy - size / 2) < 18) & (np.abs(xx - cx) < 18)
+        img[m] = (120, 70, 150)
+        img[m & ((yy % step) == 0) & ((xx % step) == 0)] = BG
+        out.append(np.dstack([img.astype(np.uint8), np.full((size, size), 255, np.uint8)]))
+    return out
+
+
+def test_background_leftover_is_judged_by_ratio_and_kept_as_a_warning():
+    """Owner re-check 8 (2026-12-31 19:21): leftover background must be a share of the
+    foreground, and Magic_circle / Shadow_slash level specks are a warning, not a
+    rejection."""
+    res = run_anim_set(_set(_speckled_blob()), pitch=(8.0, 8.0), background="remove")
+    bg = res.background
+    assert bg["chosen"] == "remove" and bg["fallback"] is False
+    f0 = bg["frames"][0]
+    assert f0["leftover_bg_ratio"] > 0.05
+    assert f0["leftover_bg_ratio"] == round(f0["leftover_bg_px"] / f0["fg_px"], 4)
+    assert any("leftover background" in w and "% of the foreground" in w
+               for w in res.warnings)
+
+
+def test_background_leftover_over_half_the_foreground_is_rejected(monkeypatch):
+    import gridlock.anim_bg as ab
+    monkeypatch.setattr(ab, "LEFTOVER_BG_HARD_RATIO", 0.05)
+    res = run_anim_set(_set(_speckled_blob()), pitch=(8.0, 8.0), background="remove")
+    bg = res.background
+    assert bg["chosen"] == "keep" and bg["fallback"] is True
+    assert "leftover background is" in bg["fallback_reason"]
