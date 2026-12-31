@@ -3,9 +3,11 @@
 ``--background keep|remove|auto`` (MCP ``animate(background=...)``):
 
 * ``keep``   — leave the background alone; nothing is made transparent.
-* ``remove`` — one background model is estimated on the **reference frame** and the
-  same model (colour / colour field + tolerance) is applied to **every** frame, so
-  the background cannot flicker frame by frame.
+* ``remove`` — one background model is estimated from the **whole set** (the
+  temporal median of every pixel, fitted on the border band of the pixels that do
+  not move) and the same model is applied to **every** frame, so the background
+  cannot flicker frame by frame.  Motion across the set tells backdrop from subject:
+  a pixel that changes is the effect, not the backdrop.
 * ``auto``   — the existing behaviour: Stage A's own A0 decides per frame.
 
 Nothing is decided silently.  The chosen mode, the model, the reason and the
@@ -13,8 +15,11 @@ per-frame numbers (removed background, enclosed holes, leftover background
 blobs, edge residue) are reported in the JSON ``background`` object and in
 ``warnings``.
 
-When the model is not confident the run does not half-remove the background:
-it falls back to ``keep`` and says so (``background.fallback`` + warning).
+When the model is not confident — it does not explain the static backdrop, it
+matches the moving subject, the cut runs through a gradient, background is left
+behind — the run does not half-remove anything: it falls back to ``keep`` and
+says so (``background.fallback`` + warning).  Per frame the JSON reports how much
+of the moving subject survived (``subject_kept_ratio``).
 """
 
 from __future__ import annotations
@@ -57,6 +62,18 @@ LEFTOVER_BG_MAX_RATIO = 0.05    # leftover bg-coloured fg px / fg px
 EDGE_RESIDUE_MAX_RATIO = 0.5    # opaque edge px still within tau_soft / edge px
 EDGE_SOFT_MAX_RATIO = 0.5       # opaque edge px within 2*tau (cut through a gradient)
 EDGE_SOFT_MULT = 2.0
+
+# --- motion (whole set) -------------------------------------------------------
+# The backdrop does not move, the effect does.  A pixel that changes across the set
+# is subject, not background — the reference frame alone can be all effect.
+MOTION_MAX_FRAMES = 24          # frames sampled to build the motion map
+MOTION_TAU = 0.06               # OKLab ΔE: a pixel counts as changed at this distance
+MOTION_FRAME_FRAC = 0.10        # changed in at least this share of sampled frames
+MOTION_PEAK_TAU = 0.20          # ... or changed this much at least once
+STATIC_BORDER_MIN_FRAC = 0.15   # share of the border band that must be static
+SUBJECT_KEEP_MIN = 0.5          # share of the moving subject that must survive remove
+STATIC_EXPLAIN_MIN = 0.5        # share of the static backdrop the model must explain
+MIN_SUBJECT_FRAC = 0.002        # below this share of the frame the motion gate is skipped
 
 
 # ----------------------------------------------------------------------------
@@ -280,7 +297,57 @@ def _gradient_model(bl: np.ndarray, band: np.ndarray, h: int, w: int) -> BgModel
     )
 
 
-def build_bg_models(rgba: np.ndarray, *, alpha_threshold: int = ALPHA_TRANSPARENT) -> list[BgModel]:
+@dataclass
+class MotionInfo:
+    """Which pixels move across the whole set (the subject) and which stay put (backdrop)."""
+
+    moving: np.ndarray
+    sampled: int = 0
+    moving_px: int = 0
+    moving_ratio: float = 0.0
+    median_lab: np.ndarray | None = None
+    median_rgb: np.ndarray | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "sampled_frames": int(self.sampled),
+            "moving_px": int(self.moving_px),
+            "moving_ratio": round(float(self.moving_ratio), 4),
+        }
+
+
+def motion_map(frames, max_frames: int = MOTION_MAX_FRAMES) -> MotionInfo:
+    """Pixels that change across the set.
+
+    Per pixel: the OKLab distance from that pixel's temporal median is taken on up to
+    ``max_frames`` evenly spaced frames.  A pixel is *moving* when it differs in at
+    least :data:`MOTION_FRAME_FRAC` of them, or by more than :data:`MOTION_PEAK_TAU`
+    at least once.  A single frame (or a still set) has no motion at all.
+    """
+    n = len(frames)
+    h, w = frames[0].rgba.shape[:2]
+    if n < 2:
+        return MotionInfo(moving=np.zeros((h, w), dtype=bool), sampled=n)
+    idx = np.unique(np.linspace(0, n - 1, min(n, max_frames)).round().astype(int))
+    labs = np.stack([rgb8_to_oklab_arr(frames[int(i)].rgba[:, :, :3]).astype(np.float32)
+                     for i in idx])
+    # Lower order statistic, not the mean of the two middle values: a pixel the
+    # effect covers in exactly half the frames must still resolve to one real
+    # colour (a blend of backdrop and effect would look like motion everywhere).
+    k = (labs.shape[0] - 1) // 2
+    med = np.partition(labs, k, axis=0)[k]
+    d = np.sqrt(((labs - med) ** 2).sum(-1))
+    active = (d > MOTION_TAU).mean(0)
+    peak = d.max(0)
+    moving = (active >= MOTION_FRAME_FRAC) | (peak > MOTION_PEAK_TAU)
+    med64 = med.astype(np.float64)
+    return MotionInfo(moving=moving, sampled=int(len(idx)), moving_px=int(moving.sum()),
+                      moving_ratio=float(moving.mean()), median_lab=med64,
+                      median_rgb=oklab_to_rgb8_arr(med64))
+
+
+def build_bg_models(rgba: np.ndarray, *, alpha_threshold: int = ALPHA_TRANSPARENT,
+                    static_mask: np.ndarray | None = None) -> list[BgModel]:
     """All background models that fit the reference frame, best first.
 
     ``solid``    — the border band is dominated by one colour (an effect may cover part
@@ -297,7 +364,12 @@ def build_bg_models(rgba: np.ndarray, *, alpha_threshold: int = ALPHA_TRANSPAREN
         return [BgModel(kind="alpha", confidence=1.0, border_support=1.0,
                         reason="the frame already has a transparent background")]
     lab = rgb8_to_oklab_arr(rgba[:, :, :3])
-    band = _border_band(h, w, BORDER_BAND)
+    band_all = _border_band(h, w, BORDER_BAND)
+    band = band_all if static_mask is None else (band_all & static_mask)
+    # The border must be mostly static: if the effect sweeps over the border the
+    # reference frame's border colour is the effect, not the backdrop.
+    if int(band.sum()) < max(24, int(STATIC_BORDER_MIN_FRAC * int(band_all.sum()))):
+        return []
     bl = lab[band]
     if bl.shape[0] == 0:
         return []
@@ -311,9 +383,10 @@ def build_bg_models(rgba: np.ndarray, *, alpha_threshold: int = ALPHA_TRANSPAREN
     return out
 
 
-def build_bg_model(rgba: np.ndarray, *, alpha_threshold: int = ALPHA_TRANSPARENT) -> BgModel:
+def build_bg_model(rgba: np.ndarray, *, alpha_threshold: int = ALPHA_TRANSPARENT,
+                   static_mask: np.ndarray | None = None) -> BgModel:
     """The single best background model for a reference frame (or ``uncertain``)."""
-    models = build_bg_models(rgba, alpha_threshold=alpha_threshold)
+    models = build_bg_models(rgba, alpha_threshold=alpha_threshold, static_mask=static_mask)
     if models:
         return models[0]
     return BgModel(kind="uncertain", border_support=0.0, confidence=0.0,
@@ -387,7 +460,8 @@ def _max_neighbour(rgb: np.ndarray, d: np.ndarray, radius: int = BLEND_RADIUS):
     return best_d, best_rgb
 
 
-def apply_bg_model(rgba: np.ndarray, model: BgModel, *, index: int = 0) -> BgFrameOutcome:
+def apply_bg_model(rgba: np.ndarray, model: BgModel, *, index: int = 0,
+                   motion: MotionInfo | None = None) -> BgFrameOutcome:
     """Remove ``model``'s background from one frame (same model → same cut every frame)."""
     h, w = rgba.shape[:2]
     lab = rgb8_to_oklab_arr(rgba[:, :, :3])
@@ -453,6 +527,25 @@ def apply_bg_model(rgba: np.ndarray, model: BgModel, *, index: int = 0) -> BgFra
 
     fg_px = int(fg.sum())
     total = int(h * w)
+
+    # --- did the cut eat the moving subject? ---------------------------------
+    subject_px = 0
+    subject_kept_px = 0
+    subject_kept_ratio = 1.0
+    static_px = 0
+    static_matched_px = 0
+    if motion is not None:
+        # Subject = the moving pixels that do not look like the backdrop in this frame.
+        subject = motion.moving & (d > tau)
+        subject_px = int(subject.sum())
+        subject_kept_px = int((subject & fg).sum())
+        if subject_px:
+            subject_kept_ratio = round(subject_kept_px / subject_px, 4)
+        # The backdrop does not move: the model must explain the static pixels.
+        static = ~motion.moving
+        static_px = int(static.sum())
+        static_matched_px = int((static & (d <= tau)).sum())
+
     stats: dict[str, Any] = {
         "frame": int(index),
         "removed_px": int(bg.sum()),
@@ -470,6 +563,11 @@ def apply_bg_model(rgba: np.ndarray, model: BgModel, *, index: int = 0) -> BgFra
         "edge_soft_px": edge_soft_px,
         "edge_soft_ratio": round(edge_soft_px / edge_px, 4) if edge_px else 0.0,
         "glow_px": glow_px,
+        "subject_px": subject_px,
+        "subject_kept_px": subject_kept_px,
+        "subject_kept_ratio": subject_kept_ratio,
+        "static_px": static_px,
+        "static_matched_px": static_matched_px,
     }
     if hole_info["rejected_detail"]:
         stats["holes_rejected_detail"] = hole_info["rejected_detail"]
@@ -484,6 +582,9 @@ def apply_bg_model(rgba: np.ndarray, model: BgModel, *, index: int = 0) -> BgFra
     elif fg_px and leftover_px > LEFTOVER_BG_MAX_RATIO * fg_px:
         uncertain = (f"leftover background {leftover_px} px ({leftover_blobs} blobs) "
                      f"remained inside the foreground")
+    elif subject_px >= MIN_SUBJECT_FRAC * total and subject_kept_ratio < SUBJECT_KEEP_MIN:
+        uncertain = (f"the cut removed the moving subject: only {subject_kept_px} of "
+                     f"{subject_px} moving px remain ({subject_kept_ratio:.0%})")
 
     out_rgba = rgba.copy()
     a8 = np.clip(np.round(alpha * 255.0), 0, 255).astype(np.uint8)
@@ -510,6 +611,7 @@ class BgPlan:
     fallback_reason: str | None = None
     auto_modes: dict[str, int] = field(default_factory=dict)
     auto_ref_mode: str | None = None
+    motion: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -525,6 +627,8 @@ class BgPlan:
         if self.auto_ref_mode is not None:
             out["ref_bg_mode"] = self.auto_ref_mode
             out["frame_bg_modes"] = dict(self.auto_modes)
+        if self.motion is not None:
+            out["motion"] = self.motion
         if self.frames:
             out["frames"] = self.frames
             out["summary"] = {
@@ -539,6 +643,12 @@ class BgPlan:
                 "edge_soft_px": int(sum(f.get("edge_soft_px", 0) for f in self.frames)),
                 "edge_px": int(sum(f["edge_px"] for f in self.frames)),
                 "glow_px": int(sum(f["glow_px"] for f in self.frames)),
+                "subject_px": int(sum(f.get("subject_px", 0) for f in self.frames)),
+                "subject_kept_ratio_min": round(float(min(
+                    (f.get("subject_kept_ratio", 1.0) for f in self.frames), default=1.0)), 4),
+                "static_matched_ratio": round(float(
+                    sum(f.get("static_matched_px", 0) for f in self.frames)
+                    / max(1, sum(f.get("static_px", 0) for f in self.frames))), 4),
             }
         return out
 
@@ -571,13 +681,27 @@ def plan_background(anim, ref_index: int, requested: str) -> BgPlan:
                       prepared=[None] * n)
 
     # requested == "remove"
-    ref_rgba = anim.frames[ref_index].rgba
-    models = build_bg_models(ref_rgba)
+    mot = motion_map(anim.frames)
+    if mot.median_rgb is not None:
+        # The backdrop is what a pixel shows most of the time: fit on the temporal
+        # median image, not on one frame that may be all effect.
+        fit_rgba = np.dstack([mot.median_rgb,
+                              np.full(mot.median_rgb.shape[:2], 255, dtype=np.uint8)])
+    else:
+        fit_rgba = anim.frames[ref_index].rgba
+    static = ~mot.moving
+    models = build_bg_models(fit_rgba, static_mask=static)
+    if not models and mot.moving_px:
+        # Every border pixel moved at some point (a full-frame flash): the median
+        # image is still the backdrop, so fit on its whole border band.
+        models = build_bg_models(fit_rgba, static_mask=None)
     if not models:
-        reason = "no background model fits the border band"
+        reason = ("no background model fits the static border band"
+                  if mot.moving_px else "no background model fits the border band")
         plan = _keep_plan("remove", n, reason)
         plan.model = BgModel(kind="uncertain", reason=reason)
         plan.source = "ref_frame"
+        plan.motion = mot.to_dict()
         plan.fallback_reason = reason
         plan.warnings = [f"background_remove_uncertain: {reason} (fell back to keep)"]
         return plan
@@ -594,7 +718,7 @@ def plan_background(anim, ref_index: int, requested: str) -> BgPlan:
         outcomes: list[BgFrameOutcome | None] = []
         stats: list[dict[str, Any]] = []
         for i in range(n):
-            oc = apply_bg_model(anim.frames[i].rgba, model, index=i)
+            oc = apply_bg_model(anim.frames[i].rgba, model, index=i, motion=mot)
             outcomes.append(oc)
             stats.append(oc.stats)
 
@@ -606,6 +730,12 @@ def plan_background(anim, ref_index: int, requested: str) -> BgPlan:
             reasons.append(f"the model removed almost nothing (median {med_removed:.3f} of the frame)")
         if max(fg) < MIN_FG_RATIO:
             reasons.append(f"the model removed everything (largest fg ratio {max(fg):.3f})")
+        st_total = sum(s.get("static_px", 0) for s in stats)
+        st_match = sum(s.get("static_matched_px", 0) for s in stats)
+        if st_total and st_match / st_total < STATIC_EXPLAIN_MIN:
+            reasons.append(
+                f"the model does not explain the static backdrop: only "
+                f"{st_match / st_total:.0%} of static px are within tau of it")
         for oc in outcomes:
             if oc is not None and oc.uncertain:
                 reasons.append(f"frame {oc.index}: {oc.uncertain}")
@@ -613,7 +743,7 @@ def plan_background(anim, ref_index: int, requested: str) -> BgPlan:
 
         if not reasons:
             return BgPlan(requested="remove", chosen="remove", model=model, source="ref_frame",
-                          frames=stats, prepared=outcomes, warnings=[])
+                          frames=stats, prepared=outcomes, warnings=[], motion=mot.to_dict())
         if first_reason is None:
             first_reason = "; ".join(reasons)
             first_stats = stats
@@ -624,6 +754,7 @@ def plan_background(anim, ref_index: int, requested: str) -> BgPlan:
     plan.model = first_model
     plan.source = "ref_frame"
     plan.frames = first_stats
+    plan.motion = mot.to_dict()
     plan.fallback_reason = reason
     plan.warnings = [f"background_remove_uncertain: {reason} (fell back to keep)"]
     return plan

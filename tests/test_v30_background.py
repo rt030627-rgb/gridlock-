@@ -116,6 +116,30 @@ def _vignette(size: int = 64) -> np.ndarray:
     return img
 
 
+def _flash(i: int, size: int = 64) -> np.ndarray:
+    """Frame 0 is a full-frame pink flash; later frames are the dark backdrop + an orb."""
+    img = np.zeros((size, size, 4), np.uint8)
+    img[..., 3] = 255
+    img[..., :3] = BG
+    if i == 0:
+        img[..., :3] = (230, 120, 200)
+    else:
+        yy, xx = np.mgrid[0:size, 0:size]
+        cx = 8 + i * 6
+        img[np.hypot(yy - 32, xx - cx) < 8, :3] = (240, 150, 220)
+    return img
+
+
+def _border_block(i: int, size: int = 64) -> np.ndarray:
+    """A gold bar covers the top border on frame 0, then slides away (moving subject)."""
+    img = np.zeros((size, size, 4), np.uint8)
+    img[..., 3] = 255
+    img[..., :3] = BG
+    y = 0 if i == 0 else 10 + i * 4
+    img[y:y + 8, :, :3] = GOLD
+    return img
+
+
 def _noise(seed: int = 0, size: int = 64) -> np.ndarray:
     rng = np.random.default_rng(seed)
     img = np.zeros((size, size, 4), np.uint8)
@@ -257,6 +281,47 @@ def test_background_remove_uses_a_smooth_field_when_the_backdrop_is_a_gradient()
     assert bg["chosen"] == "remove" and bg["model"] == "gradient"
     assert bg["fallback"] is False
     assert bg["frames"][0]["removed_ratio"] > 0.7
+
+
+def test_motion_fit_uses_the_backdrop_when_the_reference_frame_is_a_flash():
+    # frame 0 is all effect: a single-frame fit picks the flash colour and flips
+    # background and subject (owner re-check: Shadow slash kept the floor and erased
+    # the skill).  The temporal median is the backdrop.
+    anim = _set([_flash(i) for i in range(6)])
+    res = run_anim_set(anim, pitch=(8.0, 8.0), background="remove")
+    bg = res.background
+    assert bg["chosen"] == "remove" and bg["model"] == "solid"
+    assert bg["color"] == "#0A0812"                    # the backdrop, not the flash
+    assert bg["motion"]["moving_ratio"] > 0.5
+    assert bg["summary"]["subject_kept_ratio_min"] >= 0.9
+
+
+def test_background_model_ignores_a_subject_that_covers_the_border_in_one_frame():
+    anim = _set([_border_block(i) for i in range(4)])
+    res = run_anim_set(anim, pitch=(8.0, 8.0), background="remove")
+    bg = res.background
+    assert bg["chosen"] == "remove" and bg["color"] == "#0A0812"
+    assert bg["summary"]["subject_kept_ratio_min"] >= 0.9
+    assert bg["frames"][0]["subject_px"] > 0
+
+
+def test_background_remove_rejects_a_model_that_matches_the_moving_subject(monkeypatch):
+    from gridlock import anim_bg
+    from gridlock.anim_bg import BgModel
+    from gridlock.color_arr import rgb8_to_oklab_arr
+
+    lab = rgb8_to_oklab_arr(np.array([[GOLD]], dtype=np.uint8))[0, 0]
+    bad = BgModel(kind="solid", color_lab=(float(lab[0]), float(lab[1]), float(lab[2])),
+                  color_rgb=GOLD, tau=0.03, tau_soft=0.06, noise=0.0,
+                  border_support=1.0, confidence=1.0, reason="test: the subject colour")
+    monkeypatch.setattr(anim_bg, "build_bg_models", lambda *a, **k: [bad])
+    anim = _set([_solid_bg(0), _solid_bg(1), _solid_bg(2)])
+    res = run_anim_set(anim, pitch=(8.0, 8.0), background="remove")
+    bg = res.background
+    assert bg["chosen"] == "keep" and bg["fallback"] is True
+    assert "static backdrop" in bg["fallback_reason"]
+    assert any(w.startswith("background_remove_uncertain") for w in res.warnings)
+    assert int((res.frames[0].result.idx == 0).sum()) == 0     # nothing half-removed
 
 
 def test_background_remove_falls_back_to_keep_when_the_model_is_unsure():
