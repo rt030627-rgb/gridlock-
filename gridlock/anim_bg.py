@@ -85,6 +85,7 @@ BG_EDGE_MODES = ("hard", "soft")
 FADE_MIN_ALPHA = 0.25           # floor for the un-multiply (colour = B + (C-B)/a)
 FADE_KEEP_ALPHA = 0.5           # a faded rim px counts as kept above this alpha
 FADE_MAX_FG_RATIO = 0.5         # more of the foreground faded than this -> not a rim
+SUBJECT_OPAQUE_MIN = 0.5        # share of the moving area still opaque after a soft fade
 
 
 # ----------------------------------------------------------------------------
@@ -531,6 +532,9 @@ def apply_bg_model(rgba: np.ndarray, model: BgModel, *, index: int = 0,
             rgb_out[band] = np.clip(B[band] + wv[band] / a[band][:, None], 0.0, 255.0)
             fade_px = int(band.sum())
 
+    a8 = np.clip(np.round(alpha * 255.0), 0, 255).astype(np.uint8)
+    a8[bg] = 0
+
     # --- per-frame numbers ----------------------------------------------------
     edge = fg & _dilate(bg, 1)
     edge_px = int(edge.sum())
@@ -599,6 +603,15 @@ def apply_bg_model(rgba: np.ndarray, model: BgModel, *, index: int = 0,
         "subject_px": subject_px,
         "subject_kept_px": subject_kept_px,
         "subject_kept_ratio": subject_kept_ratio,
+        "moving_px": int(motion.moving.sum()) if motion is not None else 0,
+        # Of the moving pixels that are foreground in THIS frame (the subject as it
+        # is drawn now), how many are still fully opaque after the cut/fade?
+        "moving_opaque_px": (int((motion.moving & fg & (a8 == 255)).sum())
+                             if motion is not None else 0),
+        "moving_opaque_ratio": (
+            round(float((motion.moving & fg & (a8 == 255)).sum())
+                  / int((motion.moving & fg).sum()), 4)
+            if motion is not None and int((motion.moving & fg).sum()) else 1.0),
         "static_px": static_px,
         "static_matched_px": static_matched_px,
     }
@@ -620,8 +633,6 @@ def apply_bg_model(rgba: np.ndarray, model: BgModel, *, index: int = 0,
                      f"{subject_px} moving px remain ({subject_kept_ratio:.0%})")
 
     out_rgba = rgba.copy()
-    a8 = np.clip(np.round(alpha * 255.0), 0, 255).astype(np.uint8)
-    a8[bg] = 0
     out_rgba[:, :, 3] = a8
     out_rgba[:, :, :3] = np.clip(np.round(rgb_out), 0, 255).astype(np.uint8)
     return BgFrameOutcome(index=int(index), rgba=out_rgba, fg=fg, stats=stats,
@@ -681,6 +692,10 @@ class BgPlan:
                 "edge_soft_px": int(sum(f.get("edge_soft_px", 0) for f in self.frames)),
                 "edge_px": int(sum(f["edge_px"] for f in self.frames)),
                 "glow_px": int(sum(f["glow_px"] for f in self.frames)),
+                "fade_fg_ratio_median": round(float(np.median(
+                    [f.get("fade_fg_ratio", 0.0) for f in self.frames])), 4),
+                "moving_opaque_ratio_median": round(float(np.median(
+                    [f.get("moving_opaque_ratio", 1.0) for f in self.frames])), 4),
                 "subject_px": int(sum(f.get("subject_px", 0) for f in self.frames)),
                 "subject_kept_ratio_min": round(float(min(
                     (f.get("subject_kept_ratio", 1.0) for f in self.frames), default=1.0)), 4),
@@ -807,6 +822,18 @@ def plan_background(anim, ref_index: int, requested: str,
                 reasons.append(
                     f"the soft edge faded most of the foreground: {fade_med:.0%} of the "
                     f"foreground became semi-transparent (a rim is a thin band, not the body)")
+            # Owner re-check 4 (2026-12-31 17:58): the fade ate the skill while the
+            # stone floor (static, opaque fg) kept fade_fg_ratio low.  Measure the
+            # MOVING area instead: how much of it is still opaque in a frame.
+            mo_px = int(stats[0].get("moving_px", 0))
+            if mo_px >= MIN_SUBJECT_FRAC * int(stats[0].get("fg_px", 0)
+                                               + stats[0].get("removed_px", 0)):
+                mo_med = float(np.median([s.get("moving_opaque_ratio", 1.0)
+                                          for s in stats]))
+                if mo_med < SUBJECT_OPAQUE_MIN:
+                    reasons.append(
+                        f"the soft fade left only {mo_med:.0%} of the moving area opaque "
+                        f"(a frame keeps {mo_med:.0%} of the moving px at alpha 255)")
         for oc in outcomes:
             if oc is not None and oc.uncertain:
                 reasons.append(f"frame {oc.index}: {oc.uncertain}")
