@@ -61,6 +61,11 @@ MIN_FG_RATIO = 0.02             # the best frame must keep at least this much
 LEFTOVER_BG_MAX_RATIO = 0.05    # leftover bg-coloured fg px / fg px -> warning
 LEFTOVER_BG_HARD_RATIO = 0.5     # half the foreground is bg-coloured -> reject
 SUBJECT_FRAGMENT_SHARE_MAX = 0.05  # frames allowed below the moving-survive gate
+# Owner re-check 9 (2026-12-31 19:43): real moving_ratio was 0.7225 / 0.7872 / 0.7450 for
+# Magic_circle / Shadow_slash / Pixel_art (all correct) and 0.9365 for Necromancy, where
+# the motion map had swallowed the floor texture.  Above this share the motion map can
+# no longer tell the subject from the backdrop, so it cannot excuse a gradient cut.
+MOTION_RATIO_MAX = 0.85
 EDGE_RESIDUE_MAX_RATIO = 0.5    # opaque edge px still within tau_soft / edge px
 EDGE_SOFT_MAX_RATIO = 0.5       # opaque edge px within 2*tau (cut through a gradient)
 EDGE_SOFT_MULT = 2.0
@@ -830,9 +835,13 @@ def plan_background(anim, ref_index: int, requested: str,
             mv_px = int(mot.moving.sum())
             mv_kept = int((kept_mask & mot.moving).sum())
             mv_ratio = (mv_kept / mv_px) if mv_px else 1.0
+            mot_ratio = float(mot.moving_ratio)
+            motion_trusted = mot_ratio <= MOTION_RATIO_MAX
             mv_dict = {"moving_px": mv_px, "moving_on_px": int((on_cnt > 0).sum()),
                        "moving_kept_px": mv_kept,
-                       "moving_kept_ratio": round(float(mv_ratio), 4)}
+                       "moving_kept_ratio": round(float(mv_ratio), 4),
+                       "moving_ratio": round(mot_ratio, 4),
+                       "motion_trusted": bool(motion_trusted)}
             has_mv = mv_px >= MIN_SUBJECT_FRAC * int(
                 stats[0].get("fg_px", 0) + stats[0].get("removed_px", 0))
             subject_ok = has_mv and mv_ratio >= SUBJECT_KEEP_MIN
@@ -859,7 +868,12 @@ def plan_background(anim, ref_index: int, requested: str,
                 # Necromancy must stay kept.  edge_soft_ratio alone cannot tell them
                 # apart (77% / 84% / 79%).  Ask instead whether the MOVING subject
                 # survives the cut: if it does, a cut through a glow fringe is fine.
-                if subject_ok:
+                if not motion_trusted:
+                    reasons.append(
+                        f"frame {grad_frames[0]}: the cut runs through a gradient and the "
+                        f"motion map covers {mot_ratio:.0%} of the frame — too much to tell "
+                        f"the moving subject from the backdrop")
+                elif subject_ok:
                     grad_note = (
                         f"the cut runs through a gradient on {len(grad_frames)} frame(s) "
                         f"(first: frame {grad_frames[0]}) but the moving subject survives "

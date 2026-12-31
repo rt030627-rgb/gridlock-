@@ -808,3 +808,35 @@ def test_background_leftover_over_half_the_foreground_is_rejected(monkeypatch):
     bg = res.background
     assert bg["chosen"] == "keep" and bg["fallback"] is True
     assert "leftover background is" in bg["fallback_reason"]
+
+
+def _noisy_blob(sigma: float = 15.0, n: int = 8, size: int = 128) -> list[np.ndarray]:
+    """A bright glow on a backdrop that changes every frame: the motion map swallows
+    the whole frame (the Necromancy shape: floor texture counted as subject)."""
+    rng = np.random.default_rng(7)
+    out = []
+    for f in _soft_blob(n=n, size=size):
+        noise = rng.normal(0, sigma, (size, size, 3))
+        rgb = np.clip(f[:, :, :3].astype(float) + noise, 0, 255).astype(np.uint8)
+        out.append(np.dstack([rgb, np.full((size, size), 255, np.uint8)]))
+    return out
+
+
+def test_background_gradient_cut_is_refused_when_the_motion_map_covers_the_frame():
+    """Owner re-check 9 (2026-12-31 19:43): real moving_ratio was 0.72-0.79 for the
+    good GIFs and 0.9365 for Necromancy, where the floor texture was counted as
+    moving.  Above MOTION_RATIO_MAX the motion map cannot excuse a gradient cut."""
+    res = run_anim_set(_set(_noisy_blob()), pitch=(8.0, 8.0), background="remove")
+    bg = res.background
+    assert bg["moving_ratio"] > 0.85
+    assert bg["motion_trusted"] is False
+    assert bg["chosen"] == "keep" and bg["fallback"] is True
+    assert "motion map covers" in bg["fallback_reason"]
+
+
+def test_background_motion_ratio_is_trusted_for_a_normal_glow():
+    res = run_anim_set(_set(_soft_blob()), pitch=(8.0, 8.0), background="remove")
+    bg = res.background
+    assert bg["motion_trusted"] is True
+    assert bg["moving_ratio"] <= 0.85
+    assert bg["chosen"] == "remove"
