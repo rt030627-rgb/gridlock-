@@ -608,29 +608,33 @@ def test_cli_animate_background_edge_soft(tmp_path):
     assert rc2 == 4 and payload2["background_fallback"] is True
 
 
+def _stone_glow(i: int) -> np.ndarray:
+    img = np.zeros((128, 128, 3))
+    img[:] = (25, 38, 40)                          # dark teal backdrop
+    img[16:112, 8:44] = (90, 85, 80)               # static stone floor (opaque fg)
+    cx = 74 + 12 * np.sin(2 * np.pi * i / 8)
+    cy = 64 + 8 * np.cos(2 * np.pi * i / 8)
+    r = np.hypot(*np.mgrid[0:128, 0:128] - np.array([cy, cx])[:, None, None])
+    img[r < 30] = (35, 50, 55)                     # glow body inside tau..tau_soft
+    img[r < 8] = (60, 110, 120)                    # a small bright core (teal fragment)
+    return np.dstack([img.astype(np.uint8), np.full((128, 128), 255, np.uint8)])
+
+
 def test_background_edge_soft_rejects_when_the_fade_eats_the_moving_glow():
     """Owner re-check 4 (2026-12-31 17:58): the real Necromancy soft run removed the
     skill body and left only teal fragments, exit 0.  The static stone floor kept
     fade_fg_ratio low, so the gate could not see it.  Measure the MOVING area:
     a frame must keep most of its moving foreground opaque."""
-    def frame(i: int) -> np.ndarray:
-        img = np.zeros((128, 128, 3))
-        img[:] = (25, 38, 40)                      # dark teal backdrop
-        img[16:112, 8:44] = (90, 85, 80)           # static stone floor (opaque fg)
-        cx = 74 + 12 * np.sin(2 * np.pi * i / 8)
-        cy = 64 + 8 * np.cos(2 * np.pi * i / 8)
-        r = np.hypot(*np.mgrid[0:128, 0:128] - np.array([cy, cx])[:, None, None])
-        img[r < 30] = (35, 50, 55)                 # glow body inside tau..tau_soft
-        img[r < 8] = (60, 110, 120)                # a small bright core (teal fragment)
-        return np.dstack([img.astype(np.uint8), np.full((128, 128), 255, np.uint8)])
-
-    res = run_anim_set(_set([frame(i) for i in range(8)]), pitch=(8.0, 8.0),
+    res = run_anim_set(_set([_stone_glow(i) for i in range(8)]), pitch=(8.0, 8.0),
                        background="remove", background_edge="soft")
     bg = res.background
-    assert bg["chosen"] == "keep" and bg["fallback"] is True
-    assert "soft fade wiped the moving subject" in bg["fallback_reason"]
-    assert bg["summary"]["moving_opaque_ratio_p10"] < 0.5
-    assert int((res.frames[0].result.a0.rgba[:, :, 3] == 255).sum()) == 128 * 128  # untouched
+    # Owner re-check 6 (2026-12-31 18:29): the soft edge was refused, so the hard
+    # cut takes over -- soft must never be worse than hard.
+    assert bg["chosen"] == "remove"
+    assert bg["edge_requested"] == "soft" and bg["edge_mode"] == "hard"
+    assert bg["edge_downgraded"] is True
+    assert "soft fade wiped the moving subject" in bg["edge_downgrade_reason"]
+    assert any("background_edge_downgraded" in w for w in res.warnings)
 
 
 def _glow_frame(i: int, n: int, bright: bool) -> np.ndarray:
@@ -658,10 +662,10 @@ def test_background_edge_soft_rejects_early_frames_wiped_even_with_high_median()
     res = run_anim_set(_set(frames), pitch=(8.0, 8.0),
                        background="remove", background_edge="soft")
     bg = res.background
+    assert bg["edge_downgraded"] is True
+    assert bg["chosen"] == "remove" and bg["edge_mode"] == "hard"
+    assert "soft fade wiped the moving subject" in bg["edge_downgrade_reason"]
     assert bg["summary"]["moving_opaque_ratio_median"] > 0.5   # median alone would pass
-    assert bg["summary"]["moving_opaque_bad_frame_share"] > 0.05
-    assert bg["chosen"] == "keep" and bg["fallback"] is True
-    assert "soft fade wiped the moving subject" in bg["fallback_reason"]
 
 
 def test_background_edge_soft_keeps_a_normal_fade_in():
@@ -684,3 +688,30 @@ def test_background_edge_soft_keeps_a_normal_fade_in():
     assert bg["chosen"] == "remove"
     assert bg["summary"]["moving_opaque_ratio_min"] == 1.0
     assert bg["summary"]["moving_opaque_bad_frame_share"] == 0.0
+
+
+def test_cli_animate_background_edge_soft_downgrade_is_reported(tmp_path):
+    """Owner re-check 6 (2026-12-31 18:29): when the soft edge is refused and the
+    hard cut takes over, a person and the JSON both see it, and the run is exit 0."""
+    d = tmp_path / "glow"
+    d.mkdir()
+    for i in range(8):
+        Image.fromarray(_stone_glow(i), mode="RGBA").save(d / f"frame_{i}.png")
+    buf, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
+        rc = main(["animate", str(d), "-o", str(tmp_path / "out"), "--json", "--pitch", "8",
+                   "--background", "remove", "--background-edge", "soft"])
+    payload = {}
+    for line in reversed(buf.getvalue().splitlines()):
+        if line.strip().startswith("{"):
+            payload = json.loads(line)
+            break
+    assert rc == 0
+    assert payload["background"]["chosen"] == "remove"
+    assert payload["background"]["edge_downgraded"] is True
+    assert payload["background"]["edge_requested"] == "soft"
+    assert payload["background"]["edge_mode"] == "hard"
+    assert payload["background_edge_downgraded"] is True
+    assert payload["outcome"] == "ok"
+    assert any("background_edge_downgraded" in w for w in payload["warnings"])
+    assert "--background-edge soft was refused" in err.getvalue()

@@ -659,6 +659,9 @@ class BgPlan:
     motion: dict[str, Any] | None = None
     moving_kept: dict[str, Any] | None = None
     edge_mode: str = "hard"
+    edge_requested: str | None = None
+    edge_downgraded: bool = False
+    edge_downgrade_reason: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -666,8 +669,12 @@ class BgPlan:
             "chosen": self.chosen,
             "source": self.source,
             "edge_mode": self.edge_mode,
+            "edge_requested": self.edge_requested or self.edge_mode,
+            "edge_downgraded": bool(self.edge_downgraded),
             "fallback": self.fallback_reason is not None,
         }
+        if self.edge_downgraded and self.edge_downgrade_reason:
+            out["edge_downgrade_reason"] = self.edge_downgrade_reason
         if self.fallback_reason:
             out["fallback_reason"] = self.fallback_reason
         if self.model is not None:
@@ -781,109 +788,126 @@ def plan_background(anim, ref_index: int, requested: str,
                       warnings=["background: frames already carry transparency; "
                                 "nothing to remove"])
 
-    first_reason: str | None = None
-    first_stats: list[dict[str, Any]] = []
-    first_model: BgModel | None = None
-    first_mv: dict[str, Any] | None = None
-    for model in models:
-        outcomes: list[BgFrameOutcome | None] = []
-        stats: list[dict[str, Any]] = []
-        for i in range(n):
-            oc = apply_bg_model(anim.frames[i].rgba, model, index=i, motion=mot,
-                                edge_mode=edge_mode)
-            outcomes.append(oc)
-            stats.append(oc.stats)
+    def _attempt(edge: str) -> BgPlan:
+        first_reason: str | None = None
+        first_stats: list[dict[str, Any]] = []
+        first_model: BgModel | None = None
+        first_mv: dict[str, Any] | None = None
+        for model in models:
+            outcomes: list[BgFrameOutcome | None] = []
+            stats: list[dict[str, Any]] = []
+            for i in range(n):
+                oc = apply_bg_model(anim.frames[i].rgba, model, index=i, motion=mot,
+                                    edge_mode=edge)
+                outcomes.append(oc)
+                stats.append(oc.stats)
 
-        # Every moving pixel must survive in at least one frame.  A subject whose colour
-        # sits inside tau (a dark skill on a dark backdrop) is invisible to the
-        # colour-based subject test, so motion alone decides here.
-        active_any = np.zeros_like(mot.moving)
-        kept_any = np.zeros_like(mot.moving)
-        for oc in outcomes:
-            if oc is not None and oc.rgba is not None and oc.active is not None:
-                # The subject = a pixel that shows the effect in some frame (differs from
-                # its temporal median).  It is kept when it is still fully opaque in at
-                # least one of those frames; a glow-blended fringe counts as cut.
-                active_any |= oc.active
-                kept_any |= oc.active & (oc.rgba[:, :, 3] == 255)
-        mv_px = int(active_any.sum())
-        mv_kept = int(kept_any.sum())
-        mv_ratio = (mv_kept / mv_px) if mv_px else 1.0
-        mv_dict = {"subject_active_px": mv_px, "subject_active_kept_px": mv_kept,
-                   "moving_kept_ratio": round(float(mv_ratio), 4)}
+            # Every moving pixel must survive in at least one frame.  A subject whose colour
+            # sits inside tau (a dark skill on a dark backdrop) is invisible to the
+            # colour-based subject test, so motion alone decides here.
+            active_any = np.zeros_like(mot.moving)
+            kept_any = np.zeros_like(mot.moving)
+            for oc in outcomes:
+                if oc is not None and oc.rgba is not None and oc.active is not None:
+                    # The subject = a pixel that shows the effect in some frame (differs from
+                    # its temporal median).  It is kept when it is still fully opaque in at
+                    # least one of those frames; a glow-blended fringe counts as cut.
+                    active_any |= oc.active
+                    kept_any |= oc.active & (oc.rgba[:, :, 3] == 255)
+            mv_px = int(active_any.sum())
+            mv_kept = int(kept_any.sum())
+            mv_ratio = (mv_kept / mv_px) if mv_px else 1.0
+            mv_dict = {"subject_active_px": mv_px, "subject_active_kept_px": mv_kept,
+                       "moving_kept_ratio": round(float(mv_ratio), 4)}
 
-        reasons: list[str] = []
-        removed = [s["removed_ratio"] for s in stats]
-        fg = [s["fg_ratio"] for s in stats]
-        med_removed = float(np.median(removed)) if removed else 0.0
-        if med_removed < MIN_REMOVED_RATIO:
-            reasons.append(f"the model removed almost nothing (median {med_removed:.3f} of the frame)")
-        if max(fg) < MIN_FG_RATIO:
-            reasons.append(f"the model removed everything (largest fg ratio {max(fg):.3f})")
-        if mv_px >= MIN_SUBJECT_FRAC * int(stats[0].get("fg_px", 0) + stats[0].get("removed_px", 0)) \
-                and mv_ratio < SUBJECT_KEEP_MIN:
-            reasons.append(
-                f"the cut removed the moving subject: only {mv_kept} of {mv_px} effect px "
-                f"survive in any frame ({mv_ratio:.0%})")
-        st_total = sum(s.get("static_px", 0) for s in stats)
-        st_match = sum(s.get("static_matched_px", 0) for s in stats)
-        if st_total and st_match / st_total < STATIC_EXPLAIN_MIN:
-            reasons.append(
-                f"the model does not explain the static backdrop: only "
-                f"{st_match / st_total:.0%} of static px are within tau of it")
-        if edge_mode == "soft" and stats:
-            # Owner re-check 5 (2026-12-31 18:13): a median hides a destroyed opening.
-            # On the real Necromancy the median was 0.67 while frame 0 was 0.06.
-            # Judge the DISTRIBUTION: a soft fade may dip on a few frames (a thin
-            # rim), but it may not wipe a whole run of frames.
-            ff = [float(s.get("fade_fg_ratio", 0.0)) for s in stats]
-            ff_bad = sum(1 for v in ff if v > FADE_MAX_FG_RATIO) / len(ff)
-            if ff_bad > BAD_FRAME_SHARE_MAX or float(np.median(ff)) > FADE_MAX_FG_RATIO:
+            reasons: list[str] = []
+            removed = [s["removed_ratio"] for s in stats]
+            fg = [s["fg_ratio"] for s in stats]
+            med_removed = float(np.median(removed)) if removed else 0.0
+            if med_removed < MIN_REMOVED_RATIO:
+                reasons.append(f"the model removed almost nothing (median {med_removed:.3f} of the frame)")
+            if max(fg) < MIN_FG_RATIO:
+                reasons.append(f"the model removed everything (largest fg ratio {max(fg):.3f})")
+            if mv_px >= MIN_SUBJECT_FRAC * int(stats[0].get("fg_px", 0) + stats[0].get("removed_px", 0)) \
+                    and mv_ratio < SUBJECT_KEEP_MIN:
                 reasons.append(
-                    f"the soft edge faded most of the foreground in {ff_bad:.0%} of "
-                    f"frames (worst {max(ff):.0%}, median {np.median(ff):.0%})")
-            mo_px = sum(int(s.get("moving_px", 0)) for s in stats)
-            fg_total = sum(int(s.get("fg_px", 0)) + int(s.get("removed_px", 0))
-                           for s in stats)
-            if mo_px >= MIN_SUBJECT_FRAC * max(1, fg_total):
-                mo = [float(s.get("moving_opaque_ratio", 1.0)) for s in stats
-                      if int(s.get("moving_px", 0)) > 0]
-                if mo:
-                    mo_bad = sum(1 for v in mo if v < SUBJECT_OPAQUE_MIN) / len(mo)
-                    mo_p10 = float(np.percentile(mo, 10))
-                    mo_med = float(np.median(mo))
-                    if (mo_bad > BAD_FRAME_SHARE_MAX or mo_p10 < SUBJECT_OPAQUE_MIN
-                            or mo_med < SUBJECT_OPAQUE_MIN):
-                        reasons.append(
-                            f"the soft fade wiped the moving subject in {mo_bad:.0%} of "
-                            f"frames (lowest {min(mo):.0%}, p10 {mo_p10:.0%}, median "
-                            f"{mo_med:.0%} of the moving px stay opaque)")
-        for oc in outcomes:
-            if oc is not None and oc.uncertain:
-                reasons.append(f"frame {oc.index}: {oc.uncertain}")
-                break
+                    f"the cut removed the moving subject: only {mv_kept} of {mv_px} effect px "
+                    f"survive in any frame ({mv_ratio:.0%})")
+            st_total = sum(s.get("static_px", 0) for s in stats)
+            st_match = sum(s.get("static_matched_px", 0) for s in stats)
+            if st_total and st_match / st_total < STATIC_EXPLAIN_MIN:
+                reasons.append(
+                    f"the model does not explain the static backdrop: only "
+                    f"{st_match / st_total:.0%} of static px are within tau of it")
+            if edge == "soft" and stats:
+                # Owner re-check 5 (2026-12-31 18:13): a median hides a destroyed opening.
+                # On the real Necromancy the median was 0.67 while frame 0 was 0.06.
+                # Judge the DISTRIBUTION: a soft fade may dip on a few frames (a thin
+                # rim), but it may not wipe a whole run of frames.
+                ff = [float(s.get("fade_fg_ratio", 0.0)) for s in stats]
+                ff_bad = sum(1 for v in ff if v > FADE_MAX_FG_RATIO) / len(ff)
+                if ff_bad > BAD_FRAME_SHARE_MAX or float(np.median(ff)) > FADE_MAX_FG_RATIO:
+                    reasons.append(
+                        f"the soft edge faded most of the foreground in {ff_bad:.0%} of "
+                        f"frames (worst {max(ff):.0%}, median {np.median(ff):.0%})")
+                mo_px = sum(int(s.get("moving_px", 0)) for s in stats)
+                fg_total = sum(int(s.get("fg_px", 0)) + int(s.get("removed_px", 0))
+                               for s in stats)
+                if mo_px >= MIN_SUBJECT_FRAC * max(1, fg_total):
+                    mo = [float(s.get("moving_opaque_ratio", 1.0)) for s in stats
+                          if int(s.get("moving_px", 0)) > 0]
+                    if mo:
+                        mo_bad = sum(1 for v in mo if v < SUBJECT_OPAQUE_MIN) / len(mo)
+                        mo_p10 = float(np.percentile(mo, 10))
+                        mo_med = float(np.median(mo))
+                        if (mo_bad > BAD_FRAME_SHARE_MAX or mo_p10 < SUBJECT_OPAQUE_MIN
+                                or mo_med < SUBJECT_OPAQUE_MIN):
+                            reasons.append(
+                                f"the soft fade wiped the moving subject in {mo_bad:.0%} of "
+                                f"frames (lowest {min(mo):.0%}, p10 {mo_p10:.0%}, median "
+                                f"{mo_med:.0%} of the moving px stay opaque)")
+            for oc in outcomes:
+                if oc is not None and oc.uncertain:
+                    reasons.append(f"frame {oc.index}: {oc.uncertain}")
+                    break
 
-        if not reasons:
-            return BgPlan(requested="remove", chosen="remove", model=model, source="ref_frame",
-                          frames=stats, prepared=outcomes, warnings=[], motion=mot.to_dict(),
-                          moving_kept=mv_dict, edge_mode=edge_mode)
-        if first_mv is None:
-            first_mv = mv_dict
-        if first_reason is None:
-            first_reason = "; ".join(reasons)
-            first_stats = stats
-            first_model = model
+            if not reasons:
+                return BgPlan(requested="remove", chosen="remove", model=model, source="ref_frame",
+                              frames=stats, prepared=outcomes, warnings=[], motion=mot.to_dict(),
+                              moving_kept=mv_dict, edge_mode=edge)
+            if first_mv is None:
+                first_mv = mv_dict
+            if first_reason is None:
+                first_reason = "; ".join(reasons)
+                first_stats = stats
+                first_model = model
 
-    reason = first_reason or "background model was not confident"
-    plan = _keep_plan("remove", n, reason)
-    plan.edge_mode = edge_mode
-    plan.model = first_model
-    plan.source = "ref_frame"
-    plan.frames = first_stats
-    plan.motion = mot.to_dict()
-    plan.moving_kept = first_mv
-    plan.fallback_reason = reason
-    plan.warnings = [f"background_remove_uncertain: {reason} (fell back to keep)"]
+        reason = first_reason or "background model was not confident"
+        plan = _keep_plan("remove", n, reason)
+        plan.edge_mode = edge_mode
+        plan.model = first_model
+        plan.source = "ref_frame"
+        plan.frames = first_stats
+        plan.motion = mot.to_dict()
+        plan.moving_kept = first_mv
+        plan.fallback_reason = reason
+        plan.warnings = [f"background_remove_uncertain: {reason} (fell back to keep)"]
+        return plan
+    plan = _attempt(edge_mode)
+    if edge_mode == "soft" and plan.chosen != "remove":
+        # Owner re-check 6 (2026-12-31 18:29): a soft request must never be worse
+        # than the hard cut.  If the soft edge is rejected, try the hard cut first;
+        # only keep the background when the hard cut fails too.
+        hard = _attempt("hard")
+        if hard.chosen == "remove":
+            hard.edge_mode = "hard"
+            hard.edge_requested = "soft"
+            hard.edge_downgraded = True
+            hard.edge_downgrade_reason = plan.fallback_reason
+            hard.warnings = [
+                f"background_edge_downgraded: the soft edge failed "
+                f"({plan.fallback_reason}); used the hard cut instead"]
+            return hard
     return plan
 
 

@@ -1061,6 +1061,7 @@ def _cmd_animate_impl(args) -> int:
     partial = bool(res.partial)
     bg_info = res.background or {}
     bg_fallback = bool(bg_info.get("fallback")) and bg_info.get("requested") == "remove"
+    bg_downgraded = bool(bg_info.get("edge_downgraded"))
     exit_code = EXIT_GRID if partial else (EXIT_GATE if bg_fallback else EXIT_OK)
     payload = {
         "ok": not partial,
@@ -1070,6 +1071,7 @@ def _cmd_animate_impl(args) -> int:
                     else ("background_fallback" if bg_fallback else "ok")),
         "partial": partial,
         "background_fallback": bg_fallback,
+        "background_edge_downgraded": bg_downgraded,
         "deduped_frames": int(deduped),
         "input": str(args.input),
         "outputs": outputs,
@@ -1103,12 +1105,18 @@ def _cmd_animate_impl(args) -> int:
               file=sys.stderr)
         print("⚠️  the background is STILL in the output (nothing was removed)",
               file=sys.stderr)
+    if bg_downgraded:
+        print(f"⚠️  background: --background-edge soft was refused — "
+              f"{bg_info.get('edge_downgrade_reason') or ''}; used the hard cut instead",
+              file=sys.stderr)
     if _wants_json(args):
         _json_out(payload)
     else:
         print(f"animate: {len(ok_frames)} frame(s) → {', '.join(outputs) or 'no outputs'}")
         if bg_fallback:
             print(f"background: keep (fallback) — {bg_info.get('fallback_reason') or ''}")
+        elif bg_downgraded:
+            print("background: remove (hard cut; the soft edge was refused)")
     return exit_code
 
 
