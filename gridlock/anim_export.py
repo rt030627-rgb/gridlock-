@@ -123,8 +123,11 @@ def build_preview_gif(
         ims.append(im)
     durs = [int(d) for d in durations_ms] if durations_ms else [100] * len(ims)
     buf = io.BytesIO()
+    # optimize=False: Pillow's GIF optimiser drops the transparent index of a frame
+    # that follows a fully opaque one (the frame then shows the previous frame
+    # instead of transparency) — a flash frame 0 would hide every later cut.
     ims[0].save(buf, format="GIF", save_all=True, append_images=ims[1:],
-                duration=durs, loop=0, transparency=0, disposal=2)
+                duration=durs, loop=0, transparency=0, disposal=2, optimize=False)
     return buf.getvalue()
 
 

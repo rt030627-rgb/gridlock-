@@ -104,6 +104,15 @@ def test_preview_gif():
     assert getattr(im, "n_frames", 1) == 2
     im.seek(1)
     assert im.info.get("duration") == 60
+    # frame 0 opaque, frame 1 transparent: the cut must survive in the preview too
+    f_op = np.ones((8, 8), np.uint8)          # frame 0 fully opaque (a flash)
+    f_cut = np.zeros((8, 8), np.uint8)        # frame 1 fully cut away
+    gif2 = build_preview_gif([f_op, f_cut], PAL, durations_ms=[50, 60], scale=4)
+    im2 = Image.open(io.BytesIO(gif2))
+    im2.seek(0)
+    assert (np.array(im2.convert("RGBA"))[..., 3] == 0).mean() == 0.0
+    im2.seek(1)
+    assert (np.array(im2.convert("RGBA"))[..., 3] == 0).mean() == 1.0
 
 
 def test_sheet_zip_gets_the_animation_block_and_durations():
