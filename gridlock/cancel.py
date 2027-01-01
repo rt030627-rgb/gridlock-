@@ -69,7 +69,7 @@ def snap_time_budget(w: int, h: int) -> float | None:
     return 6.0
 
 
-# v2.5 item 3: dense-grid time cap.  Noise / periodic textures on a dense grid
+# v2.5 item 3: dense-grid time cap (2027-01-01: 20 s -> 30 s, owner request).  Noise / periodic textures on a dense grid
 # have no natural stopping point (measured on this VM: 512x512 noise+periodic
 # Snap -> 257x257 cells, 15.1 s total, A3 11.0 s of it).  A Stage A run whose
 # logical grid has at least DENSE_CELL_THRESHOLD cells gets a cooperative
@@ -77,7 +77,7 @@ def snap_time_budget(w: int, h: int) -> float | None:
 # loop, stops at the next check and records the reason (BudgetExceeded.details).
 # This is a cap + record, not an optimisation — no speedup is claimed here.
 DENSE_CELL_THRESHOLD = 65_536
-DENSE_STAGE_BUDGET_S = 20.0
+DENSE_STAGE_BUDGET_S = 30.0
 
 # v2.5 round 13 (owner direction): the auto-attempt cap for Studio candidate
 # cards.  A candidate with at most this many cells is eligible to be rendered on

@@ -304,6 +304,13 @@ def _leader_cluster(ok: np.ndarray, rr_o: np.ndarray, cc_o: np.ndarray, order: n
 # The cell representative was the area-weighted mean only.  When a cell holds
 # a small high-contrast feature (an eye pupil, a 1px highlight) the mean sits
 # between the two colours and the feature is lost before A3 ever sees it.
+# 2027-01-01: the vectorised 2-means path also covers large cells (up to
+# _BATCH_MAX_PATCH pixels, e.g. 10x10 cells of a 2048 px photo) in chunks of
+# about _BATCH_PIXEL_BUDGET pixels, so the scalar fallback is rare.  Same
+# arithmetic per cell -> bit-identical results (checked on the dragon).
+_BATCH_MAX_PATCH = 1024
+_BATCH_PIXEL_BUDGET = 200_000
+
 _MINORITY_VAR_GATE = 0.004
 _MINORITY_NEIGHBOUR_RADIUS = 0.08
 
@@ -339,6 +346,28 @@ def _two_means(ll: np.ndarray, ww: np.ndarray, iters: int = 12):
     return c[1], c[0], w0 / max(1e-12, w0 + w1)
 
 
+def _two_centre_labels(ll: np.ndarray, c: np.ndarray) -> np.ndarray:
+    """argmin of the squared distance to two centres, batched over cells.
+
+    2027-01-01: dot-product form |l|^2 - 2 l.c + |c|^2 (matmul, no (B,n,2,3)
+    broadcast array) with an exact broadcast re-check wherever the two scores
+    are within 1e-9, so the label is the same as
+    ``((ll - c[:, None]) ** 2).sum(-1).argmin(-1)`` (ties pick centre 0).
+    """
+    l2 = (ll * ll).sum(-1)
+    c2 = (c * c).sum(-1)
+    dc = np.matmul(ll, c.transpose(0, 2, 1))
+    dd = l2[:, :, None] - 2.0 * dc + c2[:, None, :]
+    lab = np.argmin(dd, axis=-1)
+    if dd.shape[-1] == 2:
+        amb = np.abs(dd[:, :, 0] - dd[:, :, 1]) <= 1e-9
+        if amb.any():
+            bi, ni = np.nonzero(amb)
+            ex = ((ll[bi, ni][:, None, :] - c[bi]) ** 2).sum(axis=-1)
+            lab[bi, ni] = np.argmin(ex, axis=-1)
+    return lab
+
+
 def _minority_pass_batch(
     ok: np.ndarray,
     var: np.ndarray,
@@ -353,7 +382,7 @@ def _minority_pass_batch(
     y0c: np.ndarray,
     y1c: np.ndarray,
     cell_pixels,
-    max_patch: int = 64,
+    max_patch: int = _BATCH_MAX_PATCH,
 ) -> int:
     """v2.0 Step 3: ``_minority_pass`` with the per-cell 2-means evaluated in
     batches over cells of the same pixel patch size.
@@ -418,93 +447,96 @@ def _minority_pass_batch(
             for i in sel:
                 _scalar(int(rr[i]), int(cc[i]))
             continue
-        r_sel = rr[sel]; c_sel = cc[sel]
-        ys = y0c[r_sel][:, None] + np.arange(hh)[None, :]
-        xs = x0c[c_sel][:, None] + np.arange(ww_)[None, :]
-        Y = np.broadcast_to(ys[:, :, None], (len(sel), hh, ww_))
-        X = np.broadcast_to(xs[:, None, :], (len(sel), hh, ww_))
-        ll = rgb8_to_oklab_arr(rgba[Y, X, :3]).reshape(len(sel), n, 3)
-        wwv = (rgba[Y, X, 3].astype(np.float64) / 255.0
-               * fg[Y, X].astype(np.float64)).reshape(len(sel), n)
-        tot = wwv.sum(axis=1)
-        valid = tot > 0
-        B = len(sel)
-        mu = (ll * wwv[:, :, None]).sum(axis=1) / np.where(valid, tot, 1.0)[:, None]
-        d2 = ((ll - mu[:, None, :]) ** 2).sum(axis=2)
-        far = np.argmax(d2, axis=1)
-        c = np.stack([mu, ll[np.arange(B), far]], axis=1)
-        labl = np.zeros((B, n), dtype=np.int64)
-        # v2.5 speed pass: only the cells that have not converged are evaluated
-        # in each iteration (the old loop re-evaluated the full batch for all 12
-        # iterations — 53k cells x 16 px on a 336x189 grid).  A converged cell
-        # keeps its labels and centroids, so the result is bit-identical.
-        act = np.flatnonzero(valid)
-        for it in range(12):
-            if act.size == 0:
-                break
-            la = ll[act]
-            wa = wwv[act]
-            ca = c[act]
-            dd = ((la[:, :, None, :] - ca[:, None, :, :]) ** 2).sum(axis=-1)
-            new_lab = np.argmin(dd, axis=-1)
-            old_lab = labl[act]
-            conv = np.all(new_lab == old_lab, axis=1) & (it > 0)
-            upd = ~conv
-            if upd.any():
-                ui = np.flatnonzero(upd)
-                la_u = la[ui]
-                wa_u = wa[ui]
-                lab_u = new_lab[ui]
-                ca_u = ca[ui].copy()
-                for kk in range(2):
-                    m = (lab_u == kk)
-                    wsum = (wa_u * m).sum(axis=1)
-                    good = m.any(axis=1) & (wsum > 0)
-                    num = (la_u * (wa_u * m)[:, :, None]).sum(axis=1)
-                    ca_u[:, kk] = np.where(good[:, None],
-                                           num / np.where(good, wsum, 1.0)[:, None], ca_u[:, kk])
-                c[act[ui]] = ca_u
-                labl[act[ui]] = lab_u
-            act = act[upd]
-        w0 = (wwv * (labl == 0)).sum(axis=1)
-        w1 = (wwv * (labl == 1)).sum(axis=1)
-        dom = np.where((w0 >= w1)[:, None], c[:, 0], c[:, 1])
-        mino = np.where((w0 >= w1)[:, None], c[:, 1], c[:, 0])
-        denom = np.maximum(1e-12, w0 + w1)
-        ratio = np.where(w0 >= w1, w1 / denom, w0 / denom)
-        de = np.sqrt(((mino - dom) ** 2).sum(axis=1))
-        okc = valid & (ratio >= ratio_lo) & (ratio <= ratio_hi) & (de >= delta_e)
-        # v2.5 speed pass: the neighbour test is evaluated for every candidate
-        # at once (8 offset passes) instead of one Python loop + up to 8 tiny
-        # numpy sums per cell (316k sum calls, 1.7 s on a 336x189 grid).  The
-        # test reads the pre-adoption snapshot ``means`` only, so the result
-        # does not depend on the order cells are adopted.
-        sel_ok = np.flatnonzero(okc)
-        if sel_ok.size:
-            rs = r_sel[sel_ok]
-            cs = c_sel[sel_ok]
-            mis = mino[sel_ok]
-            hit = np.zeros(sel_ok.size, dtype=bool)
-            for dr in (-1, 0, 1):
-                for dc in (-1, 0, 1):
-                    if dr == 0 and dc == 0:
-                        continue
-                    r2 = rs + dr
-                    c2 = cs + dc
-                    inb = (r2 >= 0) & (r2 < rows) & (c2 >= 0) & (c2 < cols)
-                    if not inb.any():
-                        continue
-                    r2c = np.clip(r2, 0, rows - 1)
-                    c2c = np.clip(c2, 0, cols - 1)
-                    test = inb & opaque[r2c, c2c] & ~hit
-                    if not test.any():
-                        continue
-                    ti = np.flatnonzero(test)
-                    d = np.sqrt(((means[r2c[ti], c2c[ti]] - mis[ti]) ** 2).sum(axis=1))
-                    hit[ti[d < _MINORITY_NEIGHBOUR_RADIUS]] = True
-            for i in sel_ok[hit]:
-                ok[int(r_sel[i]), int(c_sel[i])] = mino[i]
-            adopted += int(hit.sum())
+        r_all = rr[sel]; c_all = cc[sel]
+        step = max(1, _BATCH_PIXEL_BUDGET // n)
+        for s0 in range(0, len(sel), step):
+            r_sel = r_all[s0:s0 + step]
+            c_sel = c_all[s0:s0 + step]
+            ys = y0c[r_sel][:, None] + np.arange(hh)[None, :]
+            xs = x0c[c_sel][:, None] + np.arange(ww_)[None, :]
+            Y = np.broadcast_to(ys[:, :, None], (len(r_sel), hh, ww_))
+            X = np.broadcast_to(xs[:, None, :], (len(r_sel), hh, ww_))
+            ll = rgb8_to_oklab_arr(rgba[Y, X, :3]).reshape(len(r_sel), n, 3)
+            wwv = (rgba[Y, X, 3].astype(np.float64) / 255.0
+                   * fg[Y, X].astype(np.float64)).reshape(len(r_sel), n)
+            tot = wwv.sum(axis=1)
+            valid = tot > 0
+            B = len(r_sel)
+            mu = (ll * wwv[:, :, None]).sum(axis=1) / np.where(valid, tot, 1.0)[:, None]
+            d2 = ((ll - mu[:, None, :]) ** 2).sum(axis=2)
+            far = np.argmax(d2, axis=1)
+            c = np.stack([mu, ll[np.arange(B), far]], axis=1)
+            labl = np.zeros((B, n), dtype=np.int64)
+            # v2.5 speed pass: only the cells that have not converged are evaluated
+            # in each iteration (the old loop re-evaluated the full batch for all 12
+            # iterations — 53k cells x 16 px on a 336x189 grid).  A converged cell
+            # keeps its labels and centroids, so the result is bit-identical.
+            act = np.flatnonzero(valid)
+            for it in range(12):
+                if act.size == 0:
+                    break
+                la = ll[act]
+                wa = wwv[act]
+                ca = c[act]
+                new_lab = _two_centre_labels(la, ca)
+                old_lab = labl[act]
+                conv = np.all(new_lab == old_lab, axis=1) & (it > 0)
+                upd = ~conv
+                if upd.any():
+                    ui = np.flatnonzero(upd)
+                    la_u = la[ui]
+                    wa_u = wa[ui]
+                    lab_u = new_lab[ui]
+                    ca_u = ca[ui].copy()
+                    for kk in range(2):
+                        m = (lab_u == kk)
+                        wsum = (wa_u * m).sum(axis=1)
+                        good = m.any(axis=1) & (wsum > 0)
+                        num = (la_u * (wa_u * m)[:, :, None]).sum(axis=1)
+                        ca_u[:, kk] = np.where(good[:, None],
+                                               num / np.where(good, wsum, 1.0)[:, None], ca_u[:, kk])
+                    c[act[ui]] = ca_u
+                    labl[act[ui]] = lab_u
+                act = act[upd]
+            w0 = (wwv * (labl == 0)).sum(axis=1)
+            w1 = (wwv * (labl == 1)).sum(axis=1)
+            dom = np.where((w0 >= w1)[:, None], c[:, 0], c[:, 1])
+            mino = np.where((w0 >= w1)[:, None], c[:, 1], c[:, 0])
+            denom = np.maximum(1e-12, w0 + w1)
+            ratio = np.where(w0 >= w1, w1 / denom, w0 / denom)
+            de = np.sqrt(((mino - dom) ** 2).sum(axis=1))
+            okc = valid & (ratio >= ratio_lo) & (ratio <= ratio_hi) & (de >= delta_e)
+            # v2.5 speed pass: the neighbour test is evaluated for every candidate
+            # at once (8 offset passes) instead of one Python loop + up to 8 tiny
+            # numpy sums per cell (316k sum calls, 1.7 s on a 336x189 grid).  The
+            # test reads the pre-adoption snapshot ``means`` only, so the result
+            # does not depend on the order cells are adopted.
+            sel_ok = np.flatnonzero(okc)
+            if sel_ok.size:
+                rs = r_sel[sel_ok]
+                cs = c_sel[sel_ok]
+                mis = mino[sel_ok]
+                hit = np.zeros(sel_ok.size, dtype=bool)
+                for dr in (-1, 0, 1):
+                    for dc in (-1, 0, 1):
+                        if dr == 0 and dc == 0:
+                            continue
+                        r2 = rs + dr
+                        c2 = cs + dc
+                        inb = (r2 >= 0) & (r2 < rows) & (c2 >= 0) & (c2 < cols)
+                        if not inb.any():
+                            continue
+                        r2c = np.clip(r2, 0, rows - 1)
+                        c2c = np.clip(c2, 0, cols - 1)
+                        test = inb & opaque[r2c, c2c] & ~hit
+                        if not test.any():
+                            continue
+                        ti = np.flatnonzero(test)
+                        d = np.sqrt(((means[r2c[ti], c2c[ti]] - mis[ti]) ** 2).sum(axis=1))
+                        hit[ti[d < _MINORITY_NEIGHBOUR_RADIUS]] = True
+                for i in sel_ok[hit]:
+                    ok[int(r_sel[i]), int(c_sel[i])] = mino[i]
+                adopted += int(hit.sum())
     return adopted
 
 
@@ -621,7 +653,8 @@ def _mixel_scan(rgba: np.ndarray, fg: np.ndarray,
                 delta_e: float = MIXEL_DELTA_E,
                 max_cells: int = _MIXEL_MAX_CELLS,
                 neigh_tol: float = MIXEL_NEIGH_TOL,
-                within_max: float = MIXEL_WITHIN_MAX) -> dict:
+                within_max: float = MIXEL_WITHIN_MAX,
+                max_patch: int = _BATCH_MAX_PATCH) -> dict:
     """Count interior foreground cells that two colours split without a border reason."""
     rows, cols = opaque.shape
     fg_cells = int(opaque.sum())
@@ -656,8 +689,7 @@ def _mixel_scan(rgba: np.ndarray, fg: np.ndarray,
         n = hh * ww_
         if n < 4:
             continue
-        r_sel = rr[sel]; c_sel = cc[sel]
-        if n > 64:
+        if n > max_patch:
             # large patch: scalar 2-means per cell (rare)
             for i in sel:
                 y0 = int(y0c[rr[i]]); y1 = int(y1c[rr[i]])
@@ -693,69 +725,78 @@ def _mixel_scan(rgba: np.ndarray, fg: np.ndarray,
                                              y0c, y1c, x0c, x1c, neigh_tol):
                     mixed += 1
             continue
-        ys = y0c[r_sel][:, None] + np.arange(hh)[None, :]
-        xs = x0c[c_sel][:, None] + np.arange(ww_)[None, :]
-        Y = np.broadcast_to(ys[:, :, None], (len(sel), hh, ww_))
-        X = np.broadcast_to(xs[:, None, :], (len(sel), hh, ww_))
-        ll = rgb8_to_oklab_arr(rgba[Y, X, :3]).reshape(len(sel), n, 3)
-        wwv = (rgba[Y, X, 3].astype(np.float64) / 255.0
-               * fg[Y, X].astype(np.float64)).reshape(len(sel), n)
-        tot = wwv.sum(axis=1)
-        valid = tot > 0
-        B = len(sel)
-        mu = (ll * wwv[:, :, None]).sum(axis=1) / np.where(valid, tot, 1.0)[:, None]
-        d2 = ((ll - mu[:, None, :]) ** 2).sum(axis=2)
-        far = np.argmax(d2, axis=1)
-        c = np.stack([mu, ll[np.arange(B), far]], axis=1)
-        labl = np.zeros((B, n), dtype=np.int64)
-        active = valid.copy()
-        for it in range(12):
-            # v2.5 round 12: every cell has converged → the remaining iterations
-            # change nothing (upd is all False), so stop early (bit-identical).
-            if not active.any():
-                break
-            dd = ((ll[:, :, None, :] - c[:, None, :, :]) ** 2).sum(axis=-1)
-            new_lab = np.argmin(dd, axis=-1)
-            conv = np.all(new_lab == labl, axis=1) & (it > 0)
-            upd = active & ~conv
-            lab_new = np.where(upd[:, None], new_lab, labl)
-            for kk in range(2):
-                m = (lab_new == kk)
-                wsum = (wwv * m).sum(axis=1)
-                good = upd & m.any(axis=1) & (wsum > 0)
-                num = (ll * (wwv * m)[:, :, None]).sum(axis=1)
-                c[:, kk] = np.where(good[:, None],
-                                    num / np.where(good, wsum, 1.0)[:, None], c[:, kk])
-            labl = lab_new
-            active = active & ~conv
-        w0 = (wwv * (labl == 0)).sum(axis=1)
-        w1 = (wwv * (labl == 1)).sum(axis=1)
-        dom = np.where((w0 >= w1)[:, None], c[:, 0], c[:, 1])
-        mino = np.where((w0 >= w1)[:, None], c[:, 1], c[:, 0])
-        denom = np.maximum(1e-12, w0 + w1)
-        ratio = np.where(w0 >= w1, w1 / denom, w0 / denom)
-        de = np.sqrt(((mino - dom) ** 2).sum(axis=1))
-        # v0.6.5: tightness of the two clusters — a smooth gradient fails this
-        resid = np.where(labl == 0,
-                         np.sqrt(((ll - dom[:, None, :]) ** 2).sum(axis=2)),
-                         np.sqrt(((ll - mino[:, None, :]) ** 2).sum(axis=2)))
-        within = (wwv * resid).sum(axis=1) / np.maximum(1e-12, wwv.sum(axis=1))
-        wd = within / np.maximum(1e-12, de)
-        sel_mask = (valid & (ratio >= ratio_min) & (de >= delta_e)
-                    & (wd <= within_max) & interior[sel])
-        if not sel_mask.any():
-            continue
-        l3 = labl.reshape(B, hh, ww_)
-        tr = ((l3[:, :-1, :] != l3[:, 1:, :]).sum(axis=(1, 2))
-              + (l3[:, :, :-1] != l3[:, :, 1:]).sum(axis=(1, 2)))
-        complex_ = tr >= (hh + ww_)
-        for i in np.flatnonzero(sel_mask):
-            if complex_[i]:
-                mixed += 1
+        r_all = rr[sel]; c_all = cc[sel]
+        step = max(1, _BATCH_PIXEL_BUDGET // n)
+        for s0 in range(0, len(sel), step):
+            r_sel = r_all[s0:s0 + step]
+            c_sel = c_all[s0:s0 + step]
+            sel_c = sel[s0:s0 + step]
+            ys = y0c[r_sel][:, None] + np.arange(hh)[None, :]
+            xs = x0c[c_sel][:, None] + np.arange(ww_)[None, :]
+            Y = np.broadcast_to(ys[:, :, None], (len(r_sel), hh, ww_))
+            X = np.broadcast_to(xs[:, None, :], (len(r_sel), hh, ww_))
+            ll = rgb8_to_oklab_arr(rgba[Y, X, :3]).reshape(len(r_sel), n, 3)
+            wwv = (rgba[Y, X, 3].astype(np.float64) / 255.0
+                   * fg[Y, X].astype(np.float64)).reshape(len(r_sel), n)
+            tot = wwv.sum(axis=1)
+            valid = tot > 0
+            B = len(r_sel)
+            mu = (ll * wwv[:, :, None]).sum(axis=1) / np.where(valid, tot, 1.0)[:, None]
+            d2 = ((ll - mu[:, None, :]) ** 2).sum(axis=2)
+            far = np.argmax(d2, axis=1)
+            c = np.stack([mu, ll[np.arange(B), far]], axis=1)
+            labl = np.zeros((B, n), dtype=np.int64)
+            active = valid.copy()
+            for it in range(12):
+                # v2.5 round 12: every cell has converged → the remaining iterations
+                # change nothing (upd is all False), so stop early (bit-identical).
+                if not active.any():
+                    break
+                new_lab = _two_centre_labels(ll, c)
+                conv = np.all(new_lab == labl, axis=1) & (it > 0)
+                upd = active & ~conv
+                lab_new = np.where(upd[:, None], new_lab, labl)
+                for kk in range(2):
+                    m = (lab_new == kk)
+                    wsum = (wwv * m).sum(axis=1)
+                    good = upd & m.any(axis=1) & (wsum > 0)
+                    num = (ll * (wwv * m)[:, :, None]).sum(axis=1)
+                    c[:, kk] = np.where(good[:, None],
+                                        num / np.where(good, wsum, 1.0)[:, None], c[:, kk])
+                labl = lab_new
+                active = active & ~conv
+            w0 = (wwv * (labl == 0)).sum(axis=1)
+            w1 = (wwv * (labl == 1)).sum(axis=1)
+            dom = np.where((w0 >= w1)[:, None], c[:, 0], c[:, 1])
+            mino = np.where((w0 >= w1)[:, None], c[:, 1], c[:, 0])
+            denom = np.maximum(1e-12, w0 + w1)
+            ratio = np.where(w0 >= w1, w1 / denom, w0 / denom)
+            de = np.sqrt(((mino - dom) ** 2).sum(axis=1))
+            # v0.6.5: tightness of the two clusters — a smooth gradient fails this
+            # 2027-01-01: labels are the nearest-centroid labels of the final
+            # centroids (same as the scalar path's _mixel_labels), not the last
+            # k-means assignment — the two differ for cells that stopped early.
+            d0 = np.sqrt(((ll - dom[:, None, :]) ** 2).sum(axis=2))
+            d1 = np.sqrt(((ll - mino[:, None, :]) ** 2).sum(axis=2))
+            labl = (d1 < d0).astype(np.int64)
+            resid = np.where(labl == 0, d0, d1)
+            within = (wwv * resid).sum(axis=1) / np.maximum(1e-12, wwv.sum(axis=1))
+            wd = within / np.maximum(1e-12, de)
+            sel_mask = (valid & (ratio >= ratio_min) & (de >= delta_e)
+                        & (wd <= within_max) & interior[sel_c])
+            if not sel_mask.any():
                 continue
-            if not _mixel_neigh_explains(rgba, fg, opaque, int(rr[sel[i]]), int(cc[sel[i]]),
-                                         mino[i], y0c, y1c, x0c, x1c, neigh_tol):
-                mixed += 1
+            l3 = labl.reshape(B, hh, ww_)
+            tr = ((l3[:, :-1, :] != l3[:, 1:, :]).sum(axis=(1, 2))
+                  + (l3[:, :, :-1] != l3[:, :, 1:]).sum(axis=(1, 2)))
+            complex_ = tr >= (hh + ww_)
+            for i in np.flatnonzero(sel_mask):
+                if complex_[i]:
+                    mixed += 1
+                    continue
+                if not _mixel_neigh_explains(rgba, fg, opaque, int(rr[sel_c[i]]), int(cc[sel_c[i]]),
+                                             mino[i], y0c, y1c, x0c, x1c, neigh_tol):
+                    mixed += 1
     if scale != 1.0:
         mixed = int(round(mixed * scale))
     return {"mixed_cells": int(mixed), "fg_cells": fg_cells,

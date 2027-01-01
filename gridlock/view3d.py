@@ -181,7 +181,8 @@ def snap_face_texture(rgba: np.ndarray, palette_size: int | None = None):
         return res, float(pair["pitch_x"]), bool(entry.get("escalated"))
     if last_err is not None:
         raise last_err
-    raise BudgetExceeded("dense_grid_budget_exceeded", phase="a1", budget_s=20.0,
+    from .cancel import DENSE_STAGE_BUDGET_S
+    raise BudgetExceeded("dense_grid_budget_exceeded", phase="a1", budget_s=DENSE_STAGE_BUDGET_S,
                          elapsed_s=0.0, grid={"cols": w, "rows": h},
                          hint="면 사진의 격자가 너무 빽빽해요. 더 작은 이미지를 써 보세요.")
 

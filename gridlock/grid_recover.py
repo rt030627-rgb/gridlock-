@@ -346,6 +346,18 @@ def _phase_scan(
     return best_cost, best_x0, best_n, best_b
 
 
+def _uniform_score(P: np.ndarray, k: float, length: int) -> float:
+    """Mean profile value on the uniform-grid positions (2027-01-01: hoisted; the
+    same nested helper was written twice, in recover_grid and the manual-grid path)."""
+    if k <= 1:
+        return 0.0
+    xs_ = np.arange(1, int(round(length / k))) * k
+    xs_ = xs_[xs_ < length]
+    if xs_.size == 0:
+        return 0.0
+    return float(P[np.round(xs_).astype(int)].mean())
+
+
 def recover_grid(
     rgba: np.ndarray,
     fg: np.ndarray,
@@ -612,22 +624,14 @@ def recover_grid(
     pairs.sort(key=lambda t: (-t[0], t[1][1], t[2][1]))
     _pair_score, bx, by = pairs[0]
 
-    def uniform_score(P: np.ndarray, k: float, length: int) -> float:
-        if k <= 1:
-            return 0.0
-        xs_ = np.arange(1, int(round(length / k))) * k
-        xs_ = xs_[xs_ < length]
-        if xs_.size == 0:
-            return 0.0
-        return float(P[np.round(xs_).astype(int)].mean())
 
     cands_report = []
     for sc, k, x0, n, _b in scored_x[:5]:
         cands_report.append({"axis": "x", "pitch": float(k), "score": round(sc, 5),
-                             "score_uniform": uniform_score(Pn_x, float(k), w), "cols": n})
+                             "score_uniform": _uniform_score(Pn_x, float(k), w), "cols": n})
     for sc, k, x0, n, _b in scored_y[:5]:
         cands_report.append({"axis": "y", "pitch": float(k), "score": round(sc, 5),
-                             "score_uniform": uniform_score(Pn_y, float(k), h), "rows": n})
+                             "score_uniform": _uniform_score(Pn_y, float(k), h), "rows": n})
 
     pitch_x = bx[1]
     pitch_y = by[1]
@@ -654,7 +658,7 @@ def recover_grid(
         cols=cols,
         rows=rows,
         score_dp=bx[0],
-        score_uniform=uniform_score(Pn_x, pitch_x, w),
+        score_uniform=_uniform_score(Pn_x, pitch_x, w),
         candidates=cands_report,
         ambiguous=ambiguous,
         top_pairs=top_pairs,
@@ -736,27 +740,19 @@ def recover_grid_manual(
     cost_x, x0, _nx, _bx = _phase_scan(Pn_x, w, px_, w_e, w_w, lambda_cell, cache=cache)
     cost_y, y0, _ny, _by = _phase_scan(Pn_y, h, py_, w_e, w_w, lambda_cell, cache=cache)
 
-    def _uniform(P: np.ndarray, k: float, length: int) -> float:
-        if k <= 1:
-            return 0.0
-        xs_ = np.arange(1, int(round(length / k))) * k
-        xs_ = xs_[xs_ < length]
-        if xs_.size == 0:
-            return 0.0
-        return float(P[np.round(xs_).astype(int)].mean())
 
     cands = [
         {"axis": "x", "pitch": px_, "score": round(float(cost_x), 5),
-         "score_uniform": _uniform(Pn_x, px_, w), "cols": cols_},
+         "score_uniform": _uniform_score(Pn_x, px_, w), "cols": cols_},
         {"axis": "y", "pitch": py_, "score": round(float(cost_y), 5),
-         "score_uniform": _uniform(Pn_y, py_, h), "rows": rows_},
+         "score_uniform": _uniform_score(Pn_y, py_, h), "rows": rows_},
     ]
     pair = {"score": round(float(cost_x + cost_y), 5), "pitch_x": px_, "pitch_y": py_,
             "phase_x": float(x0), "phase_y": float(y0), "cols": cols_, "rows": rows_}
     return GridResult(
         pitch_x=px_, pitch_y=py_, phase_x=float(x0), phase_y=float(y0),
         cols=cols_, rows=rows_, score_dp=float(cost_x + cost_y),
-        score_uniform=_uniform(Pn_x, px_, w), candidates=cands,
+        score_uniform=_uniform_score(Pn_x, px_, w), candidates=cands,
         ambiguous=False, warnings=["manual_grid"], top_pairs=[pair],
     )
 

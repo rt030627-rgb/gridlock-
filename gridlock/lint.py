@@ -125,8 +125,6 @@ def run_lint(
 
     # 2) isolated specks: components of 1 cell
     if n_opaque:
-        from .topology import _runs_cc  # noqa: F401  (kept for parity of imports)
-
         # label 4-connected components of opaque cells via numpy-free BFS on a
         # copy (safe, exact; grids are small in the lint path)
         lab = np.zeros_like(idx, dtype=np.int32)

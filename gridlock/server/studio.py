@@ -829,8 +829,8 @@ def handle_upload(store, pid: str, data: bytes, filename: str, mime: str,
                                int(chosen_res.idx.shape[1]), int(chosen_res.idx.shape[0]),
                                float(orphan_max_delta_e), 0, False, fkey_now),
                 state["result"])
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception:  # noqa: BLE001 - 2027-01-01: record, do not swallow
+            state["result"].setdefault("warnings", []).append("cand_cache_save_failed")
     # v0.3.0 Step 3: the main upload is sheet frame "0"
     try:
         from . import sheet as sheet_mod
@@ -1123,8 +1123,8 @@ def handle_preview(store, pid: str, body: dict[str, Any], fid: str = "0",
         if cache_key is not None:
             try:
                 save_cand_cache(store, pid, fid, ci, cache_key, payload)
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception:  # noqa: BLE001 - 2027-01-01: record, do not swallow
+                payload.setdefault("warnings", []).append("cand_cache_save_failed")
     if cand:
         try:
             save_a1(store, pid, fid, fkey, cand)

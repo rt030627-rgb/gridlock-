@@ -256,7 +256,7 @@ def parts(input: str, output: str | None = None, *, format: str | None = None,
     ``.aseprite`` → multi-layer Aseprite) or ``"none"`` (proposal only).
     """
     from .cancel import BudgetExceeded
-    from .parts import PROPOSE_DEFAULTS, propose_parts
+    from .parts import propose_parts
     from .parts_export import build_aseprite_bytes, build_parts_zip
     from .pipeline import run_stage_a
     from .preprocess import InputError, load_rgba

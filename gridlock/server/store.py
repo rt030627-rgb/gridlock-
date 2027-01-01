@@ -186,8 +186,15 @@ class ProjectStore:
         for jf in self.root.glob("*/jobs/*.json"):
             try:
                 j = json.loads(jf.read_text(encoding="utf-8"))
+                if not isinstance(j, dict) or "job_id" not in j:
+                    raise ValueError("job record has no job_id")
             except Exception:
-                continue
+                # 2027-01-01 safety sweep: a corrupt job file used to be skipped
+                # silently (the job simply disappeared).  Keep a visible FAILED
+                # record instead, with the corrupt file's name as the job id.
+                j = {"job_id": jf.stem, "project_id": jf.parent.parent.name,
+                     "kind": "unknown", "state": "FAILED", "error": "job_file_corrupt",
+                     "payload": {}, "created_at": 0, "progress": 0}
             if j.get("state") == "RUNNING":
                 j["state"] = "FAILED"
                 j["error"] = "interrupted_by_restart"

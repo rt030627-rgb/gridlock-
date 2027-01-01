@@ -369,18 +369,21 @@ def add_frames(store, pid: str, files: list[tuple[bytes, str, str]],
         if auto_info is not None:
             meta["auto_pixelized"] = dict(auto_info)
             _atomic_write(d / "meta.json", json.dumps(meta, ensure_ascii=False).encode())
+        cache_warn = None
         try:
             from . import cache as cache_mod
             from . import studio as studio_mod
 
             studio_mod.save_a1(store, pid, fid, cache_mod.frame_key(store, pid, fid), cands)
-        except Exception:
-            pass
+        except Exception:  # 2027-01-01 safety sweep: record it instead of swallowing
+            cache_warn = "a1_cache_save_failed"
         idx["frames"].append({"fid": fid, "filename": filename, "kind": "frame"})
         entry = {"fid": fid, "filename": filename, "cols": meta["cols"], "rows": meta["rows"],
                  "ambiguous": meta["ambiguous"], "thumb_b64": meta["thumb_b64"]}
         if auto_info is not None:
             entry["auto_pixelized"] = dict(auto_info)
+        if cache_warn:
+            entry.setdefault("warnings", []).append(cache_warn)
         added.append(entry)
         del rgba, res
         maybe_malloc_trim()

@@ -1,0 +1,128 @@
+{
+  "generated_at": "2027-01-01T13:02:23+0000",
+  "inputs": {
+    "small": "64x64 sprite",
+    "large": "1024x1024 upscale",
+    "dragon": "docs/assets/08_aseprite_dragon.png 2048x1222",
+    "gif": "480x270, 64 frames, 32 colours (synthetic)"
+  },
+  "cases": [
+    {
+      "id": "snap_small",
+      "rc": 0,
+      "ms": 56.8,
+      "rss_mb": 43.3,
+      "out_bytes": 199,
+      "feature": "snap",
+      "input": "small 64x64"
+    },
+    {
+      "id": "pixelize_small",
+      "rc": 0,
+      "ms": 24.4,
+      "rss_mb": 43.3,
+      "out_bytes": 185,
+      "feature": "pixelize",
+      "input": "small 64x64"
+    },
+    {
+      "id": "snap_large",
+      "rc": 0,
+      "ms": 845.1,
+      "rss_mb": 106.4,
+      "out_bytes": 220,
+      "feature": "snap",
+      "input": "large 1024x1024"
+    },
+    {
+      "id": "pixelize_large",
+      "rc": 0,
+      "ms": 294.6,
+      "rss_mb": 106.4,
+      "out_bytes": 220,
+      "feature": "pixelize",
+      "input": "large 1024x1024"
+    },
+    {
+      "id": "snap_dragon",
+      "rc": 3,
+      "ms": 3133.0,
+      "rss_mb": 140.8,
+      "out_bytes": 3310,
+      "feature": "snap",
+      "input": "dragon 2048x1222"
+    },
+    {
+      "id": "pixelize_dragon",
+      "rc": 0,
+      "ms": 1383.2,
+      "rss_mb": 140.8,
+      "out_bytes": 796,
+      "feature": "pixelize",
+      "input": "dragon 2048x1222"
+    },
+    {
+      "id": "sheet_4",
+      "rc": 0,
+      "ms": 147.1,
+      "rss_mb": 43.3,
+      "out_bytes": 1387,
+      "feature": "sheet",
+      "input": "4x small 64x64"
+    },
+    {
+      "id": "seam_tile",
+      "rc": 4,
+      "ms": 7.2,
+      "rss_mb": 43.3,
+      "out_bytes": 0,
+      "feature": "seam",
+      "input": "tile 32x32"
+    },
+    {
+      "id": "view3d_small",
+      "rc": 0,
+      "ms": 61.3,
+      "rss_mb": 43.3,
+      "out_bytes": 2873,
+      "feature": "view3d",
+      "input": "small 64x64"
+    },
+    {
+      "id": "batch_4",
+      "rc": 0,
+      "ms": 143.2,
+      "rss_mb": 43.3,
+      "out_bytes": 2076,
+      "feature": "batch",
+      "input": "4x small 64x64"
+    },
+    {
+      "id": "animate_gif_remove",
+      "rc": 0,
+      "ms": 2965.3,
+      "rss_mb": 198.0,
+      "out_bytes": 5712,
+      "feature": "animate",
+      "input": "gif 480x270x64"
+    },
+    {
+      "id": "animate_gif_keep",
+      "rc": 0,
+      "ms": 8048.6,
+      "rss_mb": 237.3,
+      "out_bytes": 57620,
+      "feature": "animate",
+      "input": "gif 480x270x64"
+    },
+    {
+      "id": "animate_gif_parts",
+      "rc": 0,
+      "ms": 2934.1,
+      "rss_mb": 198.4,
+      "out_bytes": 109786,
+      "feature": "animate(parts)",
+      "input": "gif 480x270x64"
+    }
+  ]
+}

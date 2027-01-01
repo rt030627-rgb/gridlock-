@@ -36,7 +36,7 @@ def default_static_dir() -> Path:
     return candidates[-1]
 
 
-from .errors import UPLOAD_ERRORS, upload_error_body  # noqa: E402,F401  (v0.5.9 shared)
+from .errors import upload_error_body  # noqa: E402  (v0.5.9 shared)
 
 
 def create_app(project_root: str | Path, security: Security | None = None,

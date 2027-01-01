@@ -167,13 +167,17 @@ def _stage_result_json(res, *, command: str, input_path: str, output_path: str,
     return payload
 
 
-def _write_bytes(path: str, data: bytes) -> OSError | None:
-    """Write an output file; return the OSError instead of raising (code 8)."""
+def _write_bytes(path: str, data: bytes) -> str | None:
+    """Write an output file; return the error text instead of raising (code 8).
+
+    2027-01-01: this used to be defined twice (once returning OSError, once str);
+    the second definition shadowed the first.  One definition now, returning str.
+    """
     try:
         Path(path).write_bytes(data)
+        return None
     except OSError as e:
-        return e
-    return None
+        return str(e)
 
 
 def cmd_snap(args) -> int:
@@ -895,14 +899,6 @@ def cmd_app(args) -> int:  # A-17
     return serve(port=args.port, no_browser=False, project_dir=args.project,
                  app_mode=True, json_out=_wants_json(args))
 
-
-
-def _write_bytes(path: str, data: bytes) -> str | None:
-    try:
-        Path(path).write_bytes(data)
-        return None
-    except OSError as e:
-        return str(e)
 
 
 _ANIM_EXIT_CODES = {
