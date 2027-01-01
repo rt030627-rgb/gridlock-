@@ -1,1 +1,262 @@
-IiIiR3JpZExvY2sgMy4wIFN0ZXAgMiDigJQgc2V0LWxldmVsIHBpdGNoL3BoYXNlIGxvY2sgKHNwZWMgwqcyKS4KCk9uZSByZWZlcmVuY2UgZnJhbWUgaXMgcGlja2VkICh0aGUgZnJhbWUgd2l0aCB0aGUgbW9zdCBvcGFxdWUgcGl4ZWxzLCBvcgpgYC0tcmVmLWZyYW1lIE5gYCkuICBJdHMgZ3JpZCBpcyByZWNvdmVyZWQgb25jZTsgZXZlcnkgb3RoZXIgZnJhbWUgaXMgdGhlbgpzYW1wbGVkIG9uIHRoYXQgZ3JpZDoKCiogZGVmYXVsdDogcGl0Y2ggKiphbmQqKiBwaGFzZSBhcmUgbG9ja2VkIChgYGdyaWRfb3ZlcnJpZGVgYCkgc28gYW4gYWN0aW9uIHNldAogIGRvZXMgbm90IGppdHRlciBieSAxIHB4IGJldHdlZW4gZnJhbWVzOwoqIGBgcGhhc2VfcGVyX2ZyYW1lPVRydWVgYCAoQ0xJIGBgLS1waXRjaC1sb2NrYGApOiBwaXRjaCBpcyBsb2NrZWQsIGVhY2gKICBmcmFtZSdzIHBoYXNlIGlzIHNjYW5uZWQgYWdhaW4gKGZvciBhIHNoYWtpbmcgY2FtZXJhKTsKKiBgYHBpdGNoPShweCwgcHkpYGAgKENMSSBgYC0tcGl0Y2ggS2BgKTogdGhlIHBpdGNoIGlzIGdpdmVuLCBub3QgZGV0ZWN0ZWQuCgpGYWlsdXJlcyBhcmUgcmFpc2VkIGFzIDpjbGFzczpgQW5pbUVycm9yYCB3aXRoIHRoZSBzcGVjIMKnNyBjb2RlczoKYGBFX0FNQklHVU9VU19HUklEYGAgKHdpdGggdGhlIGNhbmRpZGF0ZSBsaXN0KSwgYGBFX0RFTlNFX0dSSURfQlVER0VUYGAKKHdpdGggdGhlIGZyYW1lIGluZGV4IGFuZCB0aGUgYnVkZ2V0IHJlY29yZCksIGBgRV9BTklNX1JFRl9GUkFNRWBgLgoiIiIKCmZyb20gX19mdXR1cmVfXyBpbXBvcnQgYW5ub3RhdGlvbnMKCmZyb20gZGF0YWNsYXNzZXMgaW1wb3J0IGRhdGFjbGFzcywgZmllbGQKZnJvbSB0eXBpbmcgaW1wb3J0IEFueQoKaW1wb3J0IG51bXB5IGFzIG5wCgpmcm9tIC5hbmltX2JnIGltcG9ydCAoQkdfRURHRV9NT0RFUywgQkdfTU9ERVMsIEJnUGxhbiwgZmlsbF9hdXRvX3BsYW4sIGtlZXBfYTAsCiAgICAgICAgICAgICAgICAgICAgICBwbGFuX2JhY2tncm91bmQpCmZyb20gLmFuaW1faW5wdXQgaW1wb3J0IEFuaW1FcnJvciwgQW5pbVNldApmcm9tIC5jYW5jZWwgaW1wb3J0IEJ1ZGdldEV4Y2VlZGVkCmZyb20gLnBpcGVsaW5lIGltcG9ydCBTdGFnZUFSZXN1bHQsIHJ1bl9zdGFnZV9hCmZyb20gLnByZXByb2Nlc3MgaW1wb3J0IEEwUmVzdWx0LCBJbnB1dEVycm9yCgoKQGRhdGFjbGFzcwpjbGFzcyBBbmltRnJhbWVSZXN1bHQ6CiAgICBpbmRleDogaW50CiAgICByZXN1bHQ6IFN0YWdlQVJlc3VsdAogICAgaXNfcmVmOiBib29sID0gRmFsc2UKCgpAZGF0YWNsYXNzCmNsYXNzIEFuaW1TZXRSZXN1bHQ6CiAgICBmcmFtZXM6IGxpc3RbQW5pbUZyYW1lUmVzdWx0XQogICAgcmVmX2ZyYW1lOiBpbnQKICAgIHBpdGNoX2xvY2tlZDogYm9vbAogICAgcGl0Y2hfc291cmNlOiBzdHIgICAgICAgICAgICAgICAgICAgICMgInJlZiIgfCAibWFudWFsIgogICAgcGl0Y2g6IHR1cGxlW2Zsb2F0LCBmbG9hdF0KICAgIGxvY2tlZF9waGFzZTogdHVwbGVbZmxvYXQsIGZsb2F0XSB8IE5vbmUKICAgIHBoYXNlX3Blcl9mcmFtZTogYm9vbCA9IEZhbHNlCiAgICBwYWxldHRlX3NvdXJjZTogc3RyID0gInBlcl9mcmFtZSIgICAgIyAidW5pb24iIHwgImZpbGUiIHwgInBlcl9mcmFtZSIKICAgIHBhbGV0dGVfaGV4ZXM6IGxpc3Rbc3RyXSA9IGZpZWxkKGRlZmF1bHRfZmFjdG9yeT1saXN0KQogICAgZHJpZnQ6IGxpc3RbZGljdFtzdHIsIEFueV1dID0gZmllbGQoZGVmYXVsdF9mYWN0b3J5PWxpc3QpCiAgICB3YXJuaW5nczogbGlzdFtzdHJdID0gZmllbGQoZGVmYXVsdF9mYWN0b3J5PWxpc3QpCiAgICBmcmFtZV9lcnJvcnM6IGxpc3RbZGljdFtzdHIsIEFueV1dID0gZmllbGQoZGVmYXVsdF9mYWN0b3J5PWxpc3QpCiAgICBwYXJ0aWFsOiBib29sID0gRmFsc2UKICAgIGJhY2tncm91bmQ6IGRpY3Rbc3RyLCBBbnldID0gZmllbGQoZGVmYXVsdF9mYWN0b3J5PWRpY3QpCgoKZGVmIHBpY2tfcmVmX2ZyYW1lKGFuaW06IEFuaW1TZXQsIG92ZXJyaWRlOiBpbnQgfCBOb25lID0gTm9uZSkgLT4gaW50OgogICAgIiIiUmVmZXJlbmNlIGZyYW1lID0gdGhlIGZyYW1lIHdpdGggdGhlIG1vc3Qgb3BhcXVlIHBpeGVscyAodGllczogbG93ZXN0IGluZGV4KS4iIiIKICAgIG4gPSBhbmltLmNvdW50CiAgICBpZiBvdmVycmlkZSBpcyBub3QgTm9uZToKICAgICAgICBpZiBpc2luc3RhbmNlKG92ZXJyaWRlLCBib29sKSBvciBub3QgaXNpbnN0YW5jZShvdmVycmlkZSwgKGludCwgbnAuaW50ZWdlcikpOgogICAgICAgICAgICByYWlzZSBBbmltRXJyb3IoIkVfQU5JTV9SRUZfRlJBTUUiLCBmInJlZiBmcmFtZSBtdXN0IGJlIGFuIGludGVnZXIgKGdvdCB7b3ZlcnJpZGUhcn0pIiwKICAgICAgICAgICAgICAgICAgICAgICAgICAgIHsicmVmX2ZyYW1lIjogc3RyKG92ZXJyaWRlKSwgImZyYW1lcyI6IG59KQogICAgICAgIGlmIG5vdCAoMCA8PSBpbnQob3ZlcnJpZGUpIDwgbik6CiAgICAgICAgICAgIHJhaXNlIEFuaW1FcnJvcigiRV9BTklNX1JFRl9GUkFNRSIsCiAgICAgICAgICAgICAgICAgICAgICAgICAgICBmInJlZiBmcmFtZSB7b3ZlcnJpZGV9IGlzIG91dCBvZiByYW5nZSAoMC4ue24gLSAxfSkiLAogICAgICAgICAgICAgICAgICAgICAgICAgICAgeyJyZWZfZnJhbWUiOiBpbnQob3ZlcnJpZGUpLCAiZnJhbWVzIjogbn0pCiAgICAgICAgcmV0dXJuIGludChvdmVycmlkZSkKICAgIGNvdW50cyA9IFtpbnQoKGYucmdiYVsuLi4sIDNdID4gMCkuc3VtKCkpIGZvciBmIGluIGFuaW0uZnJhbWVzXQogICAgaWYgbm90IGNvdW50cyBvciBtYXgoY291bnRzKSA9PSAwOgogICAgICAgIHJhaXNlIEFuaW1FcnJvcigiRV9BTklNX05PX0ZSQU1FUyIsICJldmVyeSBmcmFtZSBpcyBmdWxseSB0cmFuc3BhcmVudCIsCiAgICAgICAgICAgICAgICAgICAgICAgIHsiZnJhbWVzIjogbn0pCiAgICByZXR1cm4gaW50KG5wLmFyZ21heChjb3VudHMpKQoKCmRlZiBfcnVuX2ZyYW1lKGFuaW06IEFuaW1TZXQsIGk6IGludCwgKiwgbWFudWFsX3BpdGNoPU5vbmUsIGdyaWRfb3ZlcnJpZGU9Tm9uZSwKICAgICAgICAgICAgICAgcGFsZXR0ZV9zaXplPU5vbmUsIHBhbGV0dGVfbG9jaz1Ob25lLCBhMF9yZXN1bHQ9Tm9uZSkgLT4gU3RhZ2VBUmVzdWx0OgogICAgdHJ5OgogICAgICAgIHJldHVybiBydW5fc3RhZ2VfYSgKICAgICAgICAgICAgYW5pbS5mcmFtZXNbaV0ucmdiYSwKICAgICAgICAgICAgcGFsZXR0ZV9zaXplPXBhbGV0dGVfc2l6ZSwKICAgICAgICAgICAgcGFsZXR0ZV9sb2NrPXBhbGV0dGVfbG9jaywKICAgICAgICAgICAgbWFudWFsX3BpdGNoPW1hbnVhbF9waXRjaCwKICAgICAgICAgICAgZ3JpZF9vdmVycmlkZT1ncmlkX292ZXJyaWRlLAogICAgICAgICAgICBhMF9yZXN1bHQ9YTBfcmVzdWx0LAogICAgICAgICkKICAgIGV4Y2VwdCBCdWRnZXRFeGNlZWRlZCBhcyBlOgogICAgICAgIGRldCA9IGUuZGV0YWlscygpCiAgICAgICAgZGV0ID0gZGljdChkZXQpIGlmIGlzaW5zdGFuY2UoZGV0LCBkaWN0KSBlbHNlIHsiZGV0YWlsIjogc3RyKGRldCl9CiAgICAgICAgZGV0WyJmcmFtZV9pbmRleCJdID0gaW50KGkpCiAgICAgICAgcmFpc2UgQW5pbUVycm9yKCJFX0RFTlNFX0dSSURfQlVER0VUIiwgZiJmcmFtZSB7aX06IHtlfSIsIGRldCkKICAgIGV4Y2VwdCBJbnB1dEVycm9yIGFzIGU6CiAgICAgICAgcmFpc2UgQW5pbUVycm9yKGdldGF0dHIoZSwgImNvZGUiLCAiRV9BTklNX0RFQ09ERSIpLCBzdHIoZSksIHsiZnJhbWVfaW5kZXgiOiBpbnQoaSl9KQoKCmRlZiBfaXNfYW1iaWd1b3VzKHJlczogU3RhZ2VBUmVzdWx0KSAtPiBib29sOgogICAgcmV0dXJuIGJvb2wocmVzLmdyaWQuYW1iaWd1b3VzIG9yIHJlcy5yZXBvcnQud2FybmluZ3MuY291bnQoImJnX25lZWRzX2hpdGwiKSA+IDApCgoKZGVmIF9hMF9mb3IoYW5pbTogQW5pbVNldCwgaTogaW50LCBwbGFuOiBCZ1BsYW4sIGJhY2tncm91bmQ6IHN0cik6CiAgICAiIiJBMCBvdmVycmlkZSBmb3IgYGAtLWJhY2tncm91bmQga2VlcHxyZW1vdmVgYCAoYGBhdXRvYGAga2VlcHMgU3RhZ2UgQSdzIG93biBBMCkuIiIiCiAgICBpZiBiYWNrZ3JvdW5kID09ICJhdXRvIjoKICAgICAgICByZXR1cm4gTm9uZQogICAgb2MgPSBwbGFuLnByZXBhcmVkW2ldIGlmIGkgPCBsZW4ocGxhbi5wcmVwYXJlZCkgZWxzZSBOb25lCiAgICBpZiBwbGFuLmNob3NlbiA9PSAicmVtb3ZlIiBhbmQgb2MgaXMgbm90IE5vbmUgYW5kIG9jLnJnYmEgaXMgbm90IE5vbmU6CiAgICAgICAgcmV0dXJuIEEwUmVzdWx0KHJnYmE9b2MucmdiYSwgZmc9b2MuZmcsIGJnX21vZGU9cGxhbi5tb2RlbC5raW5kLAogICAgICAgICAgICAgICAgICAgICAgICBiZ19jb25maWRlbmNlPXBsYW4ubW9kZWwuY29uZmlkZW5jZSwgd2FybmluZ3M9W10pCiAgICByZXR1cm4ga2VlcF9hMChhbmltLmZyYW1lc1tpXS5yZ2JhKQoKCmRlZiBydW5fYW5pbV9zZXQoCiAgICBhbmltOiBBbmltU2V0LAogICAgKiwKICAgIHJlZl9mcmFtZTogaW50IHwgTm9uZSA9IE5vbmUsCiAgICBwaXRjaDogdHVwbGVbZmxvYXQsIGZsb2F0XSB8IE5vbmUgPSBOb25lLAogICAgcGhhc2VfcGVyX2ZyYW1lOiBib29sID0gRmFsc2UsCiAgICBwYWxldHRlX3NpemU6IGludCB8IE5vbmUgPSBOb25lLAogICAgcGFsZXR0ZV9sb2NrOiBsaXN0W3R1cGxlW2ludCwgaW50LCBpbnRdXSB8IE5vbmUgPSBOb25lLAogICAgcGFsZXR0ZV9tb2RlOiBzdHIgPSAic2hhcmVkX3VuaW9uIiwKICAgIGNvbnRpbnVlX29uX2Vycm9yOiBib29sID0gRmFsc2UsCiAgICBiYWNrZ3JvdW5kOiBzdHIgPSAiYXV0byIsCiAgICBiYWNrZ3JvdW5kX2VkZ2U6IHN0ciA9ICJoYXJkIiwKKSAtPiBBbmltU2V0UmVzdWx0OgogICAgIiIiUnVuIFN0YWdlIEEgb3ZlciBldmVyeSBmcmFtZSBvbiBvbmUgbG9ja2VkIGdyaWQgKHNwZWMgwqcyKSBhbmQgb25lIHBhbGV0dGUgKHNwZWMgwqczKS4iIiIKICAgIGlmIGJhY2tncm91bmQgbm90IGluIEJHX01PREVTOgogICAgICAgIHJhaXNlIEFuaW1FcnJvcigiRV9BTklNX0JHX01PREUiLAogICAgICAgICAgICAgICAgICAgICAgICBmImJhY2tncm91bmQgbXVzdCBiZSBvbmUgb2YgeycsICcuam9pbihCR19NT0RFUyl9IChnb3Qge2JhY2tncm91bmQhcn0pIiwKICAgICAgICAgICAgICAgICAgICAgICAgeyJiYWNrZ3JvdW5kIjogc3RyKGJhY2tncm91bmQpfSkKICAgIGlmIGJhY2tncm91bmRfZWRnZSBub3QgaW4gQkdfRURHRV9NT0RFUzoKICAgICAgICByYWlzZSBBbmltRXJyb3IoIkVfQU5JTV9CR19FREdFIiwKICAgICAgICAgICAgICAgICAgICAgICAgZiJiYWNrZ3JvdW5kX2VkZ2UgbXVzdCBiZSBvbmUgb2YgeycsICcuam9pbihCR19FREdFX01PREVTKX0gIgogICAgICAgICAgICAgICAgICAgICAgICBmIihnb3Qge2JhY2tncm91bmRfZWRnZSFyfSkiLAogICAgICAgICAgICAgICAgICAgICAgICB7ImJhY2tncm91bmRfZWRnZSI6IHN0cihiYWNrZ3JvdW5kX2VkZ2UpfSkKICAgIGlmIHBhbGV0dGVfc2l6ZSBpcyBub3QgTm9uZToKICAgICAgICAjIFNhZmV0eSBzd2VlcCAyMDI3LTAxLTAxOiAtLXBhbGV0dGUtc2l6ZSAwIC8gLTUgY3Jhc2hlZCBkZWVwIGluCiAgICAgICAgIyBidWlsZF91bmlvbl9wYWxldHRlIHdpdGggSW5kZXhFcnJvciBhbmQgc3VyZmFjZWQgYXMgRV9JTlRFUk5BTCBleGl0IDUuCiAgICAgICAgIyBTdGFnZSBBIGFscmVhZHkgcmVqZWN0cyBhbiBvdXQtb2YtcmFuZ2UgcGFsZXR0ZSBzaXplIChFX0JBRF9QQUxFVFRFX1NJWkUsCiAgICAgICAgIyBleGl0IDIpOyB0aGUgc2V0IHBhbGV0dGUgbXVzdCBmYWlsIHRoZSBzYW1lIHdheSBiZWZvcmUgaXQgaXMgYnVpbHQuCiAgICAgICAgaWYgKGlzaW5zdGFuY2UocGFsZXR0ZV9zaXplLCBib29sKSBvciBub3QgaXNpbnN0YW5jZShwYWxldHRlX3NpemUsIChpbnQsIG5wLmludGVnZXIpKQogICAgICAgICAgICAgICAgb3IgaW50KHBhbGV0dGVfc2l6ZSkgPCAxIG9yIGludChwYWxldHRlX3NpemUpID4gMjU1KToKICAgICAgICAgICAgcmFpc2UgQW5pbUVycm9yKCJFX0JBRF9QQUxFVFRFX1NJWkUiLAogICAgICAgICAgICAgICAgICAgICAgICAgICAgZiJwYWxldHRlX3NpemUgbXVzdCBiZSAxLi4yNTUgKGdvdCB7cGFsZXR0ZV9zaXplIXJ9KSIsCiAgICAgICAgICAgICAgICAgICAgICAgICAgICB7InBhbGV0dGVfc2l6ZSI6IHN0cihwYWxldHRlX3NpemUpfSkKICAgICAgICBwYWxldHRlX3NpemUgPSBpbnQocGFsZXR0ZV9zaXplKQogICAgaWYgYW5pbS5jb3VudCA9PSAwOgogICAgICAgIHJhaXNlIEFuaW1FcnJvcigiRV9BTklNX05PX0ZSQU1FUyIsICJhbmltYXRpb24gaGFzIG5vIGZyYW1lcyIsIHsiZnJhbWVzIjogMH0pCiAgICBpZiBwYWxldHRlX21vZGUgbm90IGluICgic2hhcmVkX3VuaW9uIiwgInBlcl9mcmFtZSIpOgogICAgICAgIHJhaXNlIEFuaW1FcnJvcigiRV9BTklNX1BBTEVUVEVfTU9ERSIsCiAgICAgICAgICAgICAgICAgICAgICAgIGYicGFsZXR0ZSBtb2RlIG11c3QgYmUgc2hhcmVkX3VuaW9uIG9yIHBlcl9mcmFtZSAoZ290IHtwYWxldHRlX21vZGUhcn0pIikKICAgIHBhbGV0dGVfc291cmNlID0gInBlcl9mcmFtZSIKICAgIHNldF9sb2NrID0gcGFsZXR0ZV9sb2NrCiAgICBpZiBwYWxldHRlX2xvY2sgaXMgbm90IE5vbmU6CiAgICAgICAgcGFsZXR0ZV9zb3VyY2UgPSAiZmlsZSIgICAgICAgICAgIyAtLXBhbGV0dGUtZmlsZSB0YWtlcyBwcmlvcml0eSAoc3BlYyDCpzMpCiAgICBlbGlmIHBhbGV0dGVfbW9kZSA9PSAic2hhcmVkX3VuaW9uIjoKICAgICAgICBmcm9tIC5hbmltX3BhbGV0dGUgaW1wb3J0IERFRkFVTFRfUEFMRVRURV9TSVpFLCBidWlsZF91bmlvbl9wYWxldHRlCgogICAgICAgIGsgPSBpbnQocGFsZXR0ZV9zaXplKSBpZiBwYWxldHRlX3NpemUgaXMgbm90IE5vbmUgZWxzZSBERUZBVUxUX1BBTEVUVEVfU0laRQogICAgICAgIHVwID0gYnVpbGRfdW5pb25fcGFsZXR0ZShhbmltLCBwYWxldHRlX3NpemU9aykKICAgICAgICBpZiB1cCBpcyBub3QgTm9uZSBhbmQgdXAuayA+IDA6CiAgICAgICAgICAgIHNldF9sb2NrID0gWyhpbnQociksIGludChnKSwgaW50KGIpKSBmb3IgciwgZywgYiBpbiB1cC5yZ2JdCiAgICAgICAgICAgIHBhbGV0dGVfc291cmNlID0gInVuaW9uIgogICAgcGFsZXR0ZV9sb2NrID0gc2V0X2xvY2sKICAgIHJlZiA9IHBpY2tfcmVmX2ZyYW1lKGFuaW0sIHJlZl9mcmFtZSkKICAgIHBsYW4gPSBwbGFuX2JhY2tncm91bmQoYW5pbSwgcmVmLCBiYWNrZ3JvdW5kLCBlZGdlX21vZGU9YmFja2dyb3VuZF9lZGdlKQogICAgcmVmX3JlcyA9IF9ydW5fZnJhbWUoYW5pbSwgcmVmLCBtYW51YWxfcGl0Y2g9cGl0Y2gsIHBhbGV0dGVfc2l6ZT1wYWxldHRlX3NpemUsCiAgICAgICAgICAgICAgICAgICAgICAgICBwYWxldHRlX2xvY2s9cGFsZXR0ZV9sb2NrLAogICAgICAgICAgICAgICAgICAgICAgICAgYTBfcmVzdWx0PV9hMF9mb3IoYW5pbSwgcmVmLCBwbGFuLCBiYWNrZ3JvdW5kKSkKICAgICMgQW4gZXhwbGljaXQgLS1waXRjaCBpcyB0aGUgdXNlcidzIGFuc3dlciB0byB0aGUgYW1iaWd1aXR5IHF1ZXN0aW9uOiB0aGUgZ3JpZAogICAgIyBpcyBubyBsb25nZXIgZ3Vlc3NlZCwgc28gdGhlIGFtYmlndWl0eSBnYXRlIGlzIHNraXBwZWQgKG93bmVyIHJlLWNoZWNrCiAgICAjIDIwMjYtMTItMzE6IC0tcGl0Y2ggNCArIC0tcGl0Y2gtbG9jayBzdGlsbCByYWlzZWQgRV9BTUJJR1VPVVNfR1JJRCBiZWNhdXNlIHRoZQogICAgIyBnYXRlIGFsc28gZmlyZWQgb24gYmdfbmVlZHNfaGl0bCkuCiAgICBpZiBwaXRjaCBpcyBOb25lIGFuZCBfaXNfYW1iaWd1b3VzKHJlZl9yZXMpOgogICAgICAgIGNhbmRzID0gbGlzdChyZWZfcmVzLmdyaWQudG9wX3BhaXJzIG9yIHJlZl9yZXMuZ3JpZC5jYW5kaWRhdGVzIG9yIFtdKVs6OF0KICAgICAgICBjYXVzZSA9ICJiYWNrZ3JvdW5kIiBpZiByZWZfcmVzLnJlcG9ydC53YXJuaW5ncy5jb3VudCgiYmdfbmVlZHNfaGl0bCIpIGVsc2UgImdyaWQiCiAgICAgICAgaGludHM6IGxpc3Rbc3RyXSA9IFtdCiAgICAgICAgaWYgcGl0Y2ggaXMgTm9uZToKICAgICAgICAgICAgaGludHMuYXBwZW5kKCItLXBpdGNoIEsiKQogICAgICAgIGlmIHJlZl9mcmFtZSBpcyBOb25lOgogICAgICAgICAgICBoaW50cy5hcHBlbmQoIi0tcmVmLWZyYW1lIE4iKQogICAgICAgIG1zZyA9IGYiZ3JpZCBpcyBhbWJpZ3VvdXMgb24gdGhlIHJlZmVyZW5jZSBmcmFtZSB7cmVmfSIKICAgICAgICBpZiBjYXVzZSA9PSAiYmFja2dyb3VuZCI6CiAgICAgICAgICAgIG1zZyArPSAiIChiYWNrZ3JvdW5kIHVuY2xlYXI6IGJnX25lZWRzX2hpdGwpIgogICAgICAgICAgICBoaW50cy5hcHBlbmQoIi0tYmFja2dyb3VuZCByZW1vdmV8a2VlcCIpCiAgICAgICAgaWYgaGludHM6CiAgICAgICAgICAgIG1zZyArPSAiOyBwYXNzICIgKyAiIG9yICIuam9pbihoaW50cykKICAgICAgICByYWlzZSBBbmltRXJyb3IoCiAgICAgICAgICAgICJFX0FNQklHVU9VU19HUklEIiwgbXNnLAogICAgICAgICAgICB7ImZyYW1lX2luZGV4IjogcmVmLCAiY2FuZGlkYXRlcyI6IGNhbmRzLCAiY2F1c2UiOiBjYXVzZSwKICAgICAgICAgICAgICJwaXRjaCI6IFtyb3VuZChmbG9hdChyZWZfcmVzLmdyaWQucGl0Y2hfeCksIDQpLCByb3VuZChmbG9hdChyZWZfcmVzLmdyaWQucGl0Y2hfeSksIDQpXX0sCiAgICAgICAgKQogICAgZ3JpZCA9IHJlZl9yZXMuZ3JpZAogICAgbG9ja2VkID0gewogICAgICAgICJwaXRjaF94IjogZmxvYXQoZ3JpZC5waXRjaF94KSwgInBpdGNoX3kiOiBmbG9hdChncmlkLnBpdGNoX3kpLAogICAgICAgICJwaGFzZV94IjogZmxvYXQoZ3JpZC5waGFzZV94KSwgInBoYXNlX3kiOiBmbG9hdChncmlkLnBoYXNlX3kpLAogICAgICAgICJjb2xzIjogaW50KGdyaWQuY29scyksICJyb3dzIjogaW50KGdyaWQucm93cyksCiAgICB9CiAgICBvdXQ6IGxpc3RbQW5pbUZyYW1lUmVzdWx0IHwgTm9uZV0gPSBbTm9uZV0gKiBhbmltLmNvdW50CiAgICBvdXRbcmVmXSA9IEFuaW1GcmFtZVJlc3VsdChpbmRleD1yZWYsIHJlc3VsdD1yZWZfcmVzLCBpc19yZWY9VHJ1ZSkKICAgIGZyYW1lX2Vycm9yczogbGlzdFtkaWN0W3N0ciwgQW55XV0gPSBbXQogICAgZm9yIGkgaW4gcmFuZ2UoYW5pbS5jb3VudCk6CiAgICAgICAgaWYgaSA9PSByZWY6CiAgICAgICAgICAgIGNvbnRpbnVlCiAgICAgICAgdHJ5OgogICAgICAgICAgICBpZiBwaGFzZV9wZXJfZnJhbWU6CiAgICAgICAgICAgICAgICByZXMgPSBfcnVuX2ZyYW1lKGFuaW0sIGksIG1hbnVhbF9waXRjaD0oZ3JpZC5waXRjaF94LCBncmlkLnBpdGNoX3kpLAogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICBwYWxldHRlX3NpemU9cGFsZXR0ZV9zaXplLCBwYWxldHRlX2xvY2s9cGFsZXR0ZV9sb2NrLAogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICBhMF9yZXN1bHQ9X2EwX2ZvcihhbmltLCBpLCBwbGFuLCBiYWNrZ3JvdW5kKSkKICAgICAgICAgICAgZWxzZToKICAgICAgICAgICAgICAgIHJlcyA9IF9ydW5fZnJhbWUoYW5pbSwgaSwgZ3JpZF9vdmVycmlkZT1sb2NrZWQsCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIHBhbGV0dGVfc2l6ZT1wYWxldHRlX3NpemUsIHBhbGV0dGVfbG9jaz1wYWxldHRlX2xvY2ssCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIGEwX3Jlc3VsdD1fYTBfZm9yKGFuaW0sIGksIHBsYW4sIGJhY2tncm91bmQpKQogICAgICAgIGV4Y2VwdCBBbmltRXJyb3IgYXMgZToKICAgICAgICAgICAgaWYgbm90IGNvbnRpbnVlX29uX2Vycm9yOgogICAgICAgICAgICAgICAgcmFpc2UKICAgICAgICAgICAgZnJhbWVfZXJyb3JzLmFwcGVuZCh7ImZyYW1lX2luZGV4IjogaW50KGkpLCAiY29kZSI6IGUuY29kZSwKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIm1lc3NhZ2UiOiBlLm1lc3NhZ2UsICJkZXRhaWxzIjogZS5kZXRhaWxzfSkKICAgICAgICAgICAgY29udGludWUKICAgICAgICBvdXRbaV0gPSBBbmltRnJhbWVSZXN1bHQoaW5kZXg9aSwgcmVzdWx0PXJlcykKCiAgICBmcmFtZXMgPSBbZiBmb3IgZiBpbiBvdXQgaWYgZiBpcyBub3QgTm9uZV0KICAgIGlmIGJhY2tncm91bmQgPT0gImF1dG8iOgogICAgICAgIG1vZGVzOiBkaWN0W3N0ciwgaW50XSA9IHt9CiAgICAgICAgZm9yIGYgaW4gZnJhbWVzOgogICAgICAgICAgICBtID0gc3RyKGdldGF0dHIoZi5yZXN1bHQucmVwb3J0LCAiYmdfbW9kZSIsICJ1bmtub3duIikpCiAgICAgICAgICAgIG1vZGVzW21dID0gbW9kZXMuZ2V0KG0sIDApICsgMQogICAgICAgIGZpbGxfYXV0b19wbGFuKHBsYW4sIHN0cihnZXRhdHRyKHJlZl9yZXMucmVwb3J0LCAiYmdfbW9kZSIsICJ1bmtub3duIikpLCBtb2RlcykKICAgIHdhcm5pbmdzOiBsaXN0W3N0cl0gPSBsaXN0KHBsYW4ud2FybmluZ3MpCiAgICBpZiBwYWxldHRlX2xvY2sgaXMgbm90IE5vbmUgYW5kIHBhbGV0dGVfbW9kZSA9PSAicGVyX2ZyYW1lIjoKICAgICAgICAjIFNhZmV0eSBzd2VlcCAyMDI3LTAxLTAxOiAtLXBhbGV0dGUtZmlsZSB0YWtlcyBwcmlvcml0eSBvdmVyIHRoZSBtb2RlIChzcGVjIMKnMyksCiAgICAgICAgIyB3aGljaCB1c2VkIHRvIGxlYXZlIC0tcGFsZXR0ZS1tb2RlIHBlcl9mcmFtZSBzaWxlbnRseSBpZ25vcmVkLgogICAgICAgIHdhcm5pbmdzLmFwcGVuZCgicGFsZXR0ZTogLS1wYWxldHRlLWZpbGUgdGFrZXMgcHJpb3JpdHkgb3ZlciAtLXBhbGV0dGUtbW9kZSBwZXJfZnJhbWUgIgogICAgICAgICAgICAgICAgICAgICAgICAiKGV2ZXJ5IGZyYW1lIHVzZXMgdGhlIHBhbGV0dGUgZmlsZSkiKQogICAgZm9yIGYgaW4gZnJhbWVzOgogICAgICAgIGZvciB3IGluIGYucmVzdWx0LnJlcG9ydC53YXJuaW5nczoKICAgICAgICAgICAgd2FybmluZ3MuYXBwZW5kKGYiZnJhbWUge2YuaW5kZXh9OiB7d30iKQogICAgcGFsZXR0ZV9oZXhlczogbGlzdFtzdHJdID0gW10KICAgIGRyaWZ0OiBsaXN0W2RpY3Rbc3RyLCBBbnldXSA9IFtdCiAgICBpZiBwYWxldHRlX2xvY2s6CiAgICAgICAgZnJvbSAuYW5pbV9wYWxldHRlIGltcG9ydCBkcmlmdF9yZXBvcnQsIGRyaWZ0X3dhcm5pbmdzCiAgICAgICAgZnJvbSAucGFsZXR0ZSBpbXBvcnQgcGFsZXR0ZV9mcm9tX3JnYgoKICAgICAgICBwYWwgPSBwYWxldHRlX2Zyb21fcmdiKHBhbGV0dGVfbG9jaykKICAgICAgICBwYWxldHRlX2hleGVzID0gbGlzdChwYWwuaGV4ZXMpCiAgICAgICAgZHJpZnQgPSBkcmlmdF9yZXBvcnQoYW5pbSwgcGFsKQogICAgICAgIHdhcm5pbmdzLmV4dGVuZChkcmlmdF93YXJuaW5ncyhkcmlmdCkpCiAgICByZXR1cm4gQW5pbVNldFJlc3VsdCgKICAgICAgICBmcmFtZXM9ZnJhbWVzLAogICAgICAgIHJlZl9mcmFtZT1yZWYsCiAgICAgICAgcGl0Y2hfbG9ja2VkPVRydWUsCiAgICAgICAgcGl0Y2hfc291cmNlPSJtYW51YWwiIGlmIHBpdGNoIGlzIG5vdCBOb25lIGVsc2UgInJlZiIsCiAgICAgICAgcGl0Y2g9KGZsb2F0KGdyaWQucGl0Y2hfeCksIGZsb2F0KGdyaWQucGl0Y2hfeSkpLAogICAgICAgIGxvY2tlZF9waGFzZT1Ob25lIGlmIHBoYXNlX3Blcl9mcmFtZSBlbHNlIChmbG9hdChncmlkLnBoYXNlX3gpLCBmbG9hdChncmlkLnBoYXNlX3kpKSwKICAgICAgICBwaGFzZV9wZXJfZnJhbWU9Ym9vbChwaGFzZV9wZXJfZnJhbWUpLAogICAgICAgIHBhbGV0dGVfc291cmNlPXBhbGV0dGVfc291cmNlLAogICAgICAgIHBhbGV0dGVfaGV4ZXM9cGFsZXR0ZV9oZXhlcywKICAgICAgICBkcmlmdD1kcmlmdCwKICAgICAgICB3YXJuaW5ncz13YXJuaW5ncywKICAgICAgICBmcmFtZV9lcnJvcnM9ZnJhbWVfZXJyb3JzLAogICAgICAgIHBhcnRpYWw9Ym9vbChmcmFtZV9lcnJvcnMpLAogICAgICAgIGJhY2tncm91bmQ9cGxhbi50b19kaWN0KCksCiAgICApCg==
+"""GridLock 3.0 Step 2 — set-level pitch/phase lock (spec §2).
+
+One reference frame is picked (the frame with the most opaque pixels, or
+``--ref-frame N``).  Its grid is recovered once; every other frame is then
+sampled on that grid:
+
+* default: pitch **and** phase are locked (``grid_override``) so an action set
+  does not jitter by 1 px between frames;
+* ``phase_per_frame=True`` (CLI ``--pitch-lock``): pitch is locked, each
+  frame's phase is scanned again (for a shaking camera);
+* ``pitch=(px, py)`` (CLI ``--pitch K``): the pitch is given, not detected.
+
+Failures are raised as :class:`AnimError` with the spec §7 codes:
+``E_AMBIGUOUS_GRID`` (with the candidate list), ``E_DENSE_GRID_BUDGET``
+(with the frame index and the budget record), ``E_ANIM_REF_FRAME``.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+
+from .anim_bg import (BG_EDGE_MODES, BG_MODES, BgPlan, fill_auto_plan, keep_a0,
+                      plan_background)
+from .anim_input import AnimError, AnimSet
+from .cancel import BudgetExceeded
+from .pipeline import StageAResult, run_stage_a
+from .preprocess import A0Result, InputError
+
+
+@dataclass
+class AnimFrameResult:
+    index: int
+    result: StageAResult
+    is_ref: bool = False
+
+
+@dataclass
+class AnimSetResult:
+    frames: list[AnimFrameResult]
+    ref_frame: int
+    pitch_locked: bool
+    pitch_source: str                    # "ref" | "manual"
+    pitch: tuple[float, float]
+    locked_phase: tuple[float, float] | None
+    phase_per_frame: bool = False
+    palette_source: str = "per_frame"    # "union" | "file" | "per_frame"
+    palette_hexes: list[str] = field(default_factory=list)
+    drift: list[dict[str, Any]] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    frame_errors: list[dict[str, Any]] = field(default_factory=list)
+    partial: bool = False
+    background: dict[str, Any] = field(default_factory=dict)
+
+
+def pick_ref_frame(anim: AnimSet, override: int | None = None) -> int:
+    """Reference frame = the frame with the most opaque pixels (ties: lowest index)."""
+    n = anim.count
+    if override is not None:
+        if isinstance(override, bool) or not isinstance(override, (int, np.integer)):
+            raise AnimError("E_ANIM_REF_FRAME", f"ref frame must be an integer (got {override!r})",
+                            {"ref_frame": str(override), "frames": n})
+        if not (0 <= int(override) < n):
+            raise AnimError("E_ANIM_REF_FRAME",
+                            f"ref frame {override} is out of range (0..{n - 1})",
+                            {"ref_frame": int(override), "frames": n})
+        return int(override)
+    counts = [int((f.rgba[..., 3] > 0).sum()) for f in anim.frames]
+    if not counts or max(counts) == 0:
+        raise AnimError("E_ANIM_NO_FRAMES", "every frame is fully transparent",
+                        {"frames": n})
+    return int(np.argmax(counts))
+
+
+def _run_frame(anim: AnimSet, i: int, *, manual_pitch=None, grid_override=None,
+               palette_size=None, palette_lock=None, a0_result=None) -> StageAResult:
+    try:
+        return run_stage_a(
+            anim.frames[i].rgba,
+            palette_size=palette_size,
+            palette_lock=palette_lock,
+            manual_pitch=manual_pitch,
+            grid_override=grid_override,
+            a0_result=a0_result,
+        )
+    except BudgetExceeded as e:
+        det = e.details()
+        det = dict(det) if isinstance(det, dict) else {"detail": str(det)}
+        det["frame_index"] = int(i)
+        raise AnimError("E_DENSE_GRID_BUDGET", f"frame {i}: {e}", det)
+    except InputError as e:
+        raise AnimError(getattr(e, "code", "E_ANIM_DECODE"), str(e), {"frame_index": int(i)})
+
+
+def _is_ambiguous(res: StageAResult) -> bool:
+    return bool(res.grid.ambiguous or res.report.warnings.count("bg_needs_hitl") > 0)
+
+
+def _a0_for(anim: AnimSet, i: int, plan: BgPlan, background: str):
+    """A0 override for ``--background keep|remove`` (``auto`` keeps Stage A's own A0)."""
+    if background == "auto":
+        return None
+    oc = plan.prepared[i] if i < len(plan.prepared) else None
+    if plan.chosen == "remove" and oc is not None and oc.rgba is not None:
+        return A0Result(rgba=oc.rgba, fg=oc.fg, bg_mode=plan.model.kind,
+                        bg_confidence=plan.model.confidence, warnings=[])
+    return keep_a0(anim.frames[i].rgba)
+
+
+def run_anim_set(
+    anim: AnimSet,
+    *,
+    ref_frame: int | None = None,
+    pitch: tuple[float, float] | None = None,
+    phase_per_frame: bool = False,
+    palette_size: int | None = None,
+    palette_lock: list[tuple[int, int, int]] | None = None,
+    palette_mode: str = "shared_union",
+    continue_on_error: bool = False,
+    background: str = "auto",
+    background_edge: str = "hard",
+) -> AnimSetResult:
+    """Run Stage A over every frame on one locked grid (spec §2) and one palette (spec §3)."""
+    if background not in BG_MODES:
+        raise AnimError("E_ANIM_BG_MODE",
+                        f"background must be one of {', '.join(BG_MODES)} (got {background!r})",
+                        {"background": str(background)})
+    if background_edge not in BG_EDGE_MODES:
+        raise AnimError("E_ANIM_BG_EDGE",
+                        f"background_edge must be one of {', '.join(BG_EDGE_MODES)} "
+                        f"(got {background_edge!r})",
+                        {"background_edge": str(background_edge)})
+    if palette_size is not None:
+        # Safety sweep 2027-01-01: --palette-size 0 / -5 crashed deep in
+        # build_union_palette with IndexError and surfaced as E_INTERNAL exit 5.
+        # Stage A already rejects an out-of-range palette size (E_BAD_PALETTE_SIZE,
+        # exit 2); the set palette must fail the same way before it is built.
+        if (isinstance(palette_size, bool) or not isinstance(palette_size, (int, np.integer))
+                or int(palette_size) < 1 or int(palette_size) > 255):
+            raise AnimError("E_BAD_PALETTE_SIZE",
+                            f"palette_size must be 1..255 (got {palette_size!r})",
+                            {"palette_size": str(palette_size)})
+        palette_size = int(palette_size)
+    if anim.count == 0:
+        raise AnimError("E_ANIM_NO_FRAMES", "animation has no frames", {"frames": 0})
+    if palette_mode not in ("shared_union", "per_frame"):
+        raise AnimError("E_ANIM_PALETTE_MODE",
+                        f"palette mode must be shared_union or per_frame (got {palette_mode!r})")
+    palette_source = "per_frame"
+    set_lock = palette_lock
+    if palette_lock is not None:
+        palette_source = "file"          # --palette-file takes priority (spec §3)
+    elif palette_mode == "shared_union":
+        from .anim_palette import DEFAULT_PALETTE_SIZE, build_union_palette
+
+        k = int(palette_size) if palette_size is not None else DEFAULT_PALETTE_SIZE
+        up = build_union_palette(anim, palette_size=k)
+        if up is not None and up.k > 0:
+            set_lock = [(int(r), int(g), int(b)) for r, g, b in up.rgb]
+            palette_source = "union"
+    palette_lock = set_lock
+    ref = pick_ref_frame(anim, ref_frame)
+    plan = plan_background(anim, ref, background, edge_mode=background_edge)
+    ref_res = _run_frame(anim, ref, manual_pitch=pitch, palette_size=palette_size,
+                         palette_lock=palette_lock,
+                         a0_result=_a0_for(anim, ref, plan, background))
+    # An explicit --pitch is the user's answer to the ambiguity question: the grid
+    # is no longer guessed, so the ambiguity gate is skipped (owner re-check
+    # 2026-12-31: --pitch 4 + --pitch-lock still raised E_AMBIGUOUS_GRID because the
+    # gate also fired on bg_needs_hitl).
+    if pitch is None and _is_ambiguous(ref_res):
+        cands = list(ref_res.grid.top_pairs or ref_res.grid.candidates or [])[:8]
+        cause = "background" if ref_res.report.warnings.count("bg_needs_hitl") else "grid"
+        hints: list[str] = []
+        if pitch is None:
+            hints.append("--pitch K")
+        if ref_frame is None:
+            hints.append("--ref-frame N")
+        msg = f"grid is ambiguous on the reference frame {ref}"
+        if cause == "background":
+            msg += " (background unclear: bg_needs_hitl)"
+            hints.append("--background remove|keep")
+        if hints:
+            msg += "; pass " + " or ".join(hints)
+        raise AnimError(
+            "E_AMBIGUOUS_GRID", msg,
+            {"frame_index": ref, "candidates": cands, "cause": cause,
+             "pitch": [round(float(ref_res.grid.pitch_x), 4), round(float(ref_res.grid.pitch_y), 4)]},
+        )
+    grid = ref_res.grid
+    locked = {
+        "pitch_x": float(grid.pitch_x), "pitch_y": float(grid.pitch_y),
+        "phase_x": float(grid.phase_x), "phase_y": float(grid.phase_y),
+        "cols": int(grid.cols), "rows": int(grid.rows),
+    }
+    out: list[AnimFrameResult | None] = [None] * anim.count
+    out[ref] = AnimFrameResult(index=ref, result=ref_res, is_ref=True)
+    frame_errors: list[dict[str, Any]] = []
+    for i in range(anim.count):
+        if i == ref:
+            continue
+        try:
+            if phase_per_frame:
+                res = _run_frame(anim, i, manual_pitch=(grid.pitch_x, grid.pitch_y),
+                                 palette_size=palette_size, palette_lock=palette_lock,
+                                 a0_result=_a0_for(anim, i, plan, background))
+            else:
+                res = _run_frame(anim, i, grid_override=locked,
+                                 palette_size=palette_size, palette_lock=palette_lock,
+                                 a0_result=_a0_for(anim, i, plan, background))
+        except AnimError as e:
+            if not continue_on_error:
+                raise
+            frame_errors.append({"frame_index": int(i), "code": e.code,
+                                 "message": e.message, "details": e.details})
+            continue
+        out[i] = AnimFrameResult(index=i, result=res)
+
+    frames = [f for f in out if f is not None]
+    if background == "auto":
+        modes: dict[str, int] = {}
+        for f in frames:
+            m = str(getattr(f.result.report, "bg_mode", "unknown"))
+            modes[m] = modes.get(m, 0) + 1
+        fill_auto_plan(plan, str(getattr(ref_res.report, "bg_mode", "unknown")), modes)
+    warnings: list[str] = list(plan.warnings)
+    if palette_lock is not None and palette_mode == "per_frame":
+        # Safety sweep 2027-01-01: --palette-file takes priority over the mode (spec §3),
+        # which used to leave --palette-mode per_frame silently ignored.
+        warnings.append("palette: --palette-file takes priority over --palette-mode per_frame "
+                        "(every frame uses the palette file)")
+    for f in frames:
+        for w in f.result.report.warnings:
+            warnings.append(f"frame {f.index}: {w}")
+    palette_hexes: list[str] = []
+    drift: list[dict[str, Any]] = []
+    if palette_lock:
+        from .anim_palette import drift_report, drift_warnings
+        from .palette import palette_from_rgb
+
+        pal = palette_from_rgb(palette_lock)
+        palette_hexes = list(pal.hexes)
+        drift = drift_report(anim, pal)
+        warnings.extend(drift_warnings(drift))
+    return AnimSetResult(
+        frames=frames,
+        ref_frame=ref,
+        pitch_locked=True,
+        pitch_source="manual" if pitch is not None else "ref",
+        pitch=(float(grid.pitch_x), float(grid.pitch_y)),
+        locked_phase=None if phase_per_frame else (float(grid.phase_x), float(grid.phase_y)),
+        phase_per_frame=bool(phase_per_frame),
+        palette_source=palette_source,
+        palette_hexes=palette_hexes,
+        drift=drift,
+        warnings=warnings,
+        frame_errors=frame_errors,
+        partial=bool(frame_errors),
+        background=plan.to_dict(),
+    )

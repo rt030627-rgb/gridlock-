@@ -1,1 +1,134 @@
-IiIiR3JpZExvY2sgMy4wIFN0ZXAgMyDigJQgc2V0LXdpZGUgcGFsZXR0ZSAoYGBzaGFyZWRfdW5pb25gYCkgYW5kIGRyaWZ0IHJlcG9ydCAoc3BlYyDCpzMpLgoKYGBzaGFyZWRfdW5pb25gYCBidWlsZHMgb25lIHBhbGV0dGUgZnJvbSBldmVyeSBmcmFtZSdzIG9wYXF1ZSBwaXhlbHMgKGFyZWEKd2VpZ2h0ZWQpIGFuZCBsb2NrcyBhbGwgZnJhbWVzIHRvIGl0LCBzbyBhIGNvbG91ciB0aGF0IG9ubHkgc2hvd3MgdXAgaW4gYSBsYXRlcgpmcmFtZSBzdGlsbCBoYXMgYSBzbG90IGFuZCB0aGUgcGVyLWZyYW1lIGNvbG91ciBqaXR0ZXIgb2YgQUktZ2VuZXJhdGVkIGZyYW1lcyBpcwphYnNvcmJlZCBpbnRvIG9uZSBwYWxldHRlLgoKYGAtLXBhbGV0dGUtZmlsZWBgIChhbiBleHBsaWNpdCBwYWxldHRlKSB0YWtlcyBwcmlvcml0eTogdGhlIGNhbGxlciBwYXNzZXMgaXRzCmNvbG91cnMgYXMgYGBwYWxldHRlX2xvY2tgYCBhbmQgdGhpcyBtb2R1bGUgaXMgbm90IGNvbnN1bHRlZC4KClRoZSBkcmlmdCByZXBvcnQgbWVhc3VyZXMgaG93IGZhciBlYWNoIGZyYW1lJ3Mgb3duIGNvbG91cnMgc2l0IGZyb20gdGhlIHNldApwYWxldHRlOiBtZWFuIE9LTGFiIM6URSAoMC4uMSBzY2FsZSwgdGhlIHNjYWxlIHRoaXMgY29kZWJhc2UgdXNlcykgYW5kIHRoZSBzaGFyZQpvZiBvcGFxdWUgcGl4ZWxzIHdob3NlIG5lYXJlc3QgcGFsZXR0ZSBjb2xvdXIgaXMgbW9yZSB0aGFuCmBgRFJJRlRfUElYRUxfREVMVEFfRWBgIGF3YXkuICBBIGZyYW1lIG92ZXIgdGhlIHRocmVzaG9sZCBnZXRzIGEKYGBwYWxldHRlX2RyaWZ0YGAgd2FybmluZzsgaXQgbmV2ZXIgc3RvcHMgdGhlIHJ1biBieSBpdHNlbGYuCiIiIgoKZnJvbSBfX2Z1dHVyZV9fIGltcG9ydCBhbm5vdGF0aW9ucwoKZnJvbSB0eXBpbmcgaW1wb3J0IEFueQoKaW1wb3J0IG51bXB5IGFzIG5wCgpmcm9tIC5hbmltX2lucHV0IGltcG9ydCBBbmltU2V0CmZyb20gLmNvbG9yX2FyciBpbXBvcnQgcmdiOF90b19va2xhYl9hcnIKZnJvbSAucGFsZXR0ZSBpbXBvcnQgUGFsZXR0ZVJlc3VsdCwgYnVpbGRfcGFsZXR0ZQoKREVGQVVMVF9QQUxFVFRFX1NJWkUgPSAxNgpNQVhfVU5JT05fU0FNUExFX1BJWEVMUyA9IDQwMF8wMDAKRFJJRlRfTUVBTl9USFJFU0hPTEQgPSAwLjA1ICAgICAgIyBPS0xhYiDOlEUsIDAuLjEgc2NhbGUKRFJJRlRfUElYRUxfREVMVEFfRSA9IDAuMTAKRFJJRlRfUElYRUxfUkFUSU8gPSAwLjAyCl9DSFVOSyA9IDE2XzM4NAoKCmRlZiBidWlsZF91bmlvbl9wYWxldHRlKAogICAgYW5pbTogQW5pbVNldCwKICAgIHBhbGV0dGVfc2l6ZTogaW50ID0gREVGQVVMVF9QQUxFVFRFX1NJWkUsCiAgICBzZWVkOiBpbnQgPSA0MiwKKSAtPiBQYWxldHRlUmVzdWx0IHwgTm9uZToKICAgICIiIk9uZSBwYWxldHRlIG92ZXIgZXZlcnkgZnJhbWUncyBvcGFxdWUgcGl4ZWxzICh3ZWlnaHRzID0gcGl4ZWwgY291bnRzKS4iIiIKICAgIHRvdGFsID0gc3VtKGludCgoZi5yZ2JhWy4uLiwgM10gPiAwKS5zdW0oKSkgZm9yIGYgaW4gYW5pbS5mcmFtZXMpCiAgICBpZiB0b3RhbCA9PSAwOgogICAgICAgIHJldHVybiBOb25lCiAgICBzdHJpZGUgPSBtYXgoMSwgaW50KG5wLmNlaWwodG90YWwgLyBmbG9hdChNQVhfVU5JT05fU0FNUExFX1BJWEVMUykpKSkKICAgIGxhYnMgPSBbXQogICAgd2VpZ2h0cyA9IFtdCiAgICBmb3IgZiBpbiBhbmltLmZyYW1lczoKICAgICAgICBtYXNrID0gZi5yZ2JhWy4uLiwgM10gPiAwCiAgICAgICAgbiA9IGludChtYXNrLnN1bSgpKQogICAgICAgIGlmIG4gPT0gMDoKICAgICAgICAgICAgY29udGludWUKICAgICAgICByZ2IgPSBmLnJnYmFbLi4uLCA6M11bbWFza11bOjpzdHJpZGVdCiAgICAgICAgaWYgbGVuKHJnYikgPT0gMDoKICAgICAgICAgICAgY29udGludWUKICAgICAgICBsYWJzLmFwcGVuZChyZ2I4X3RvX29rbGFiX2FycihyZ2IpKQogICAgICAgIHdlaWdodHMuYXBwZW5kKG5wLmZ1bGwobGVuKHJnYiksIGZsb2F0KHN0cmlkZSksIGR0eXBlPW5wLmZsb2F0NjQpKQogICAgaWYgbm90IGxhYnM6CiAgICAgICAgcmV0dXJuIE5vbmUKICAgIHB0cyA9IG5wLmNvbmNhdGVuYXRlKGxhYnMsIGF4aXM9MCkKICAgIHcgPSBucC5jb25jYXRlbmF0ZSh3ZWlnaHRzLCBheGlzPTApCiAgICByZXR1cm4gYnVpbGRfcGFsZXR0ZSgKICAgICAgICBwdHMucmVzaGFwZSgtMSwgMSwgMyksCiAgICAgICAgdy5yZXNoYXBlKC0xLCAxKSwKICAgICAgICBwYWxldHRlX3NpemU9aW50KHBhbGV0dGVfc2l6ZSksCiAgICAgICAgc2VlZD1zZWVkLAogICAgKQoKCmRlZiBfbmVhcmVzdF9kZWx0YV9lKGxhYjogbnAubmRhcnJheSwgcGFsX2xhYjogbnAubmRhcnJheSkgLT4gbnAubmRhcnJheToKICAgIG91dCA9IG5wLmVtcHR5KGxlbihsYWIpLCBkdHlwZT1ucC5mbG9hdDY0KQogICAgZm9yIHMgaW4gcmFuZ2UoMCwgbGVuKGxhYiksIF9DSFVOSyk6CiAgICAgICAgYmxvY2sgPSBsYWJbcyA6IHMgKyBfQ0hVTktdCiAgICAgICAgZCA9IG5wLnNxcnQoKChibG9ja1s6LCBOb25lLCA6XSAtIHBhbF9sYWJbTm9uZSwgOiwgOl0pICoqIDIpLnN1bShheGlzPS0xKSkubWluKGF4aXM9MSkKICAgICAgICBvdXRbcyA6IHMgKyBfQ0hVTktdID0gZAogICAgcmV0dXJuIG91dAoKCmRlZiBfdW5pcXVlX3JnYl9pbmRpY2VzKHJnYjogbnAubmRhcnJheSkgLT4gdHVwbGVbbnAubmRhcnJheSwgbnAubmRhcnJheV06CiAgICAiIiJQYWNrIGFuIChOLDMpIHVpbnQ4IGNvbG91ciBsaXN0IGludG8gdW5pcXVlIGNvbG91cnMgKyBpbnZlcnNlIGluZGljZXMuCgogICAgU3BlZWQgKDIwMjctMDEtMDEpOiBhIDQ4MHgyNzAgcGl4ZWwtYXJ0IGZyYW1lIGhhcyB+MTAwayBvcGFxdWUgcGl4ZWxzIGJ1dCBvbmx5IGEKICAgIGhhbmRmdWwgb2YgZGlzdGluY3QgY29sb3Vycy4gIFRoZSBwZXItcGl4ZWwgbmVhcmVzdC1wYWxldHRlIHNlYXJjaCBvdmVyIGFsbCBvZgogICAgdGhlbSB3YXMgaGFsZiB0aGUgcnVudGltZSBvZiBgYGFuaW1hdGUgLS1iYWNrZ3JvdW5kIHJlbW92ZWBgLiAgQ29tcHV0aW5nIHRoZQogICAgZGlzdGFuY2Ugb25jZSBwZXIgdW5pcXVlIGNvbG91ciBhbmQgbWFwcGluZyBpdCBiYWNrIHRocm91Z2ggYGBpbnZgYCBnaXZlcyB0aGUKICAgIHNhbWUgcGVyLXBpeGVsIGFycmF5IChzYW1lIHZhbHVlcywgc2FtZSBvcmRlciksIHNvIG1lYW4gYW5kIHJhdGlvIGFyZSB1bmNoYW5nZWQuCiAgICAiIiIKICAgIHBhY2tlZCA9IChyZ2JbOiwgMF0uYXN0eXBlKG5wLmludDMyKSA8PCAxNikgfCAocmdiWzosIDFdLmFzdHlwZShucC5pbnQzMikgPDwgOCkgfCByZ2JbOiwgMl0uYXN0eXBlKG5wLmludDMyKQogICAgdW5pcSwgaW52ID0gbnAudW5pcXVlKHBhY2tlZCwgcmV0dXJuX2ludmVyc2U9VHJ1ZSkKICAgIHVyZ2IgPSBucC5lbXB0eSgobGVuKHVuaXEpLCAzKSwgZHR5cGU9bnAudWludDgpCiAgICB1cmdiWzosIDBdID0gKHVuaXEgPj4gMTYpICYgMHhGRgogICAgdXJnYls6LCAxXSA9ICh1bmlxID4+IDgpICYgMHhGRgogICAgdXJnYls6LCAyXSA9IHVuaXEgJiAweEZGCiAgICByZXR1cm4gdXJnYiwgaW52CgoKZGVmIGRyaWZ0X3JlcG9ydChhbmltOiBBbmltU2V0LCBwYWxldHRlOiBQYWxldHRlUmVzdWx0KSAtPiBsaXN0W2RpY3Rbc3RyLCBBbnldXToKICAgICIiIlBlci1mcmFtZSBkaXN0YW5jZSBvZiB0aGUgZnJhbWUncyBvd24gY29sb3VycyB0byB0aGUgc2V0IHBhbGV0dGUuIiIiCiAgICBvdXQ6IGxpc3RbZGljdFtzdHIsIEFueV1dID0gW10KICAgIHBhbF9sYWIgPSBucC5hc2FycmF5KHBhbGV0dGUub2tsYWIsIGR0eXBlPW5wLmZsb2F0NjQpCiAgICBmb3IgaSwgZiBpbiBlbnVtZXJhdGUoYW5pbS5mcmFtZXMpOgogICAgICAgIG1hc2sgPSBmLnJnYmFbLi4uLCAzXSA+IDAKICAgICAgICBuID0gaW50KG1hc2suc3VtKCkpCiAgICAgICAgaWYgbiA9PSAwIG9yIGxlbihwYWxfbGFiKSA9PSAwOgogICAgICAgICAgICBvdXQuYXBwZW5kKHsiZnJhbWUiOiBpLCAib3BhcXVlX3B4IjogbiwgIm1lYW5fZGVsdGFfZSI6IDAuMCwKICAgICAgICAgICAgICAgICAgICAgICAgIm92ZXJfcmF0aW8iOiAwLjAsICJzYW1wbGVkX3B4IjogMH0pCiAgICAgICAgICAgIGNvbnRpbnVlCiAgICAgICAgcmdiID0gZi5yZ2JhWy4uLiwgOjNdW21hc2tdCiAgICAgICAgc3RyaWRlID0gbWF4KDEsIGludChucC5jZWlsKG4gLyBmbG9hdChNQVhfVU5JT05fU0FNUExFX1BJWEVMUykpKSkKICAgICAgICByZ2IgPSByZ2JbOjpzdHJpZGVdCiAgICAgICAgdXJnYiwgaW52ID0gX3VuaXF1ZV9yZ2JfaW5kaWNlcyhyZ2IpCiAgICAgICAgZCA9IF9uZWFyZXN0X2RlbHRhX2UocmdiOF90b19va2xhYl9hcnIodXJnYiksIHBhbF9sYWIpW2ludl0KICAgICAgICBvdXQuYXBwZW5kKHsKICAgICAgICAgICAgImZyYW1lIjogaSwKICAgICAgICAgICAgIm9wYXF1ZV9weCI6IG4sCiAgICAgICAgICAgICJzYW1wbGVkX3B4IjogaW50KGxlbihkKSksCiAgICAgICAgICAgICJtZWFuX2RlbHRhX2UiOiByb3VuZChmbG9hdChkLm1lYW4oKSksIDQpLAogICAgICAgICAgICAib3Zlcl9yYXRpbyI6IHJvdW5kKGZsb2F0KChkID4gRFJJRlRfUElYRUxfREVMVEFfRSkubWVhbigpKSwgNCksCiAgICAgICAgfSkKICAgIHJldHVybiBvdXQKCgpkZWYgZHJpZnRfd2FybmluZ3MoZHJpZnQ6IGxpc3RbZGljdFtzdHIsIEFueV1dKSAtPiBsaXN0W3N0cl06CiAgICAiIiJgYHBhbGV0dGVfZHJpZnRgYCB3YXJuaW5nIHBlciBmcmFtZSBvdmVyIHRoZSB0aHJlc2hvbGRzIChzcGVjIMKnMykuIiIiCiAgICBvdXQ6IGxpc3Rbc3RyXSA9IFtdCiAgICBmb3IgZCBpbiBkcmlmdDoKICAgICAgICBpZiBkLmdldCgib3BhcXVlX3B4IiwgMCkgPT0gMDoKICAgICAgICAgICAgY29udGludWUKICAgICAgICBpZiBkWyJtZWFuX2RlbHRhX2UiXSA+IERSSUZUX01FQU5fVEhSRVNIT0xEIG9yIGRbIm92ZXJfcmF0aW8iXSA+IERSSUZUX1BJWEVMX1JBVElPOgogICAgICAgICAgICBvdXQuYXBwZW5kKAogICAgICAgICAgICAgICAgZiJmcmFtZSB7ZFsnZnJhbWUnXX06IHBhbGV0dGVfZHJpZnQgKG1lYW4gzpRFIHtkWydtZWFuX2RlbHRhX2UnXTouM2Z9LCAiCiAgICAgICAgICAgICAgICBmIntkWydvdmVyX3JhdGlvJ10gKiAxMDA6LjFmfSUgb3ZlciDOlEUge0RSSUZUX1BJWEVMX0RFTFRBX0U6LjJmfSkiCiAgICAgICAgICAgICkKICAgIHJldHVybiBvdXQK
+"""GridLock 3.0 Step 3 — set-wide palette (``shared_union``) and drift report (spec §3).
+
+``shared_union`` builds one palette from every frame's opaque pixels (area
+weighted) and locks all frames to it, so a colour that only shows up in a later
+frame still has a slot and the per-frame colour jitter of AI-generated frames is
+absorbed into one palette.
+
+``--palette-file`` (an explicit palette) takes priority: the caller passes its
+colours as ``palette_lock`` and this module is not consulted.
+
+The drift report measures how far each frame's own colours sit from the set
+palette: mean OKLab ΔE (0..1 scale, the scale this codebase uses) and the share
+of opaque pixels whose nearest palette colour is more than
+``DRIFT_PIXEL_DELTA_E`` away.  A frame over the threshold gets a
+``palette_drift`` warning; it never stops the run by itself.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+
+from .anim_input import AnimSet
+from .color_arr import rgb8_to_oklab_arr
+from .palette import PaletteResult, build_palette
+
+DEFAULT_PALETTE_SIZE = 16
+MAX_UNION_SAMPLE_PIXELS = 400_000
+DRIFT_MEAN_THRESHOLD = 0.05      # OKLab ΔE, 0..1 scale
+DRIFT_PIXEL_DELTA_E = 0.10
+DRIFT_PIXEL_RATIO = 0.02
+_CHUNK = 16_384
+
+
+def build_union_palette(
+    anim: AnimSet,
+    palette_size: int = DEFAULT_PALETTE_SIZE,
+    seed: int = 42,
+) -> PaletteResult | None:
+    """One palette over every frame's opaque pixels (weights = pixel counts)."""
+    total = sum(int((f.rgba[..., 3] > 0).sum()) for f in anim.frames)
+    if total == 0:
+        return None
+    stride = max(1, int(np.ceil(total / float(MAX_UNION_SAMPLE_PIXELS))))
+    labs = []
+    weights = []
+    for f in anim.frames:
+        mask = f.rgba[..., 3] > 0
+        n = int(mask.sum())
+        if n == 0:
+            continue
+        rgb = f.rgba[..., :3][mask][::stride]
+        if len(rgb) == 0:
+            continue
+        labs.append(rgb8_to_oklab_arr(rgb))
+        weights.append(np.full(len(rgb), float(stride), dtype=np.float64))
+    if not labs:
+        return None
+    pts = np.concatenate(labs, axis=0)
+    w = np.concatenate(weights, axis=0)
+    return build_palette(
+        pts.reshape(-1, 1, 3),
+        w.reshape(-1, 1),
+        palette_size=int(palette_size),
+        seed=seed,
+    )
+
+
+def _nearest_delta_e(lab: np.ndarray, pal_lab: np.ndarray) -> np.ndarray:
+    out = np.empty(len(lab), dtype=np.float64)
+    for s in range(0, len(lab), _CHUNK):
+        block = lab[s : s + _CHUNK]
+        d = np.sqrt(((block[:, None, :] - pal_lab[None, :, :]) ** 2).sum(axis=-1)).min(axis=1)
+        out[s : s + _CHUNK] = d
+    return out
+
+
+def _unique_rgb_indices(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Pack an (N,3) uint8 colour list into unique colours + inverse indices.
+
+    Speed (2027-01-01): a 480x270 pixel-art frame has ~100k opaque pixels but only a
+    handful of distinct colours.  The per-pixel nearest-palette search over all of
+    them was half the runtime of ``animate --background remove``.  Computing the
+    distance once per unique colour and mapping it back through ``inv`` gives the
+    same per-pixel array (same values, same order), so mean and ratio are unchanged.
+    """
+    packed = (rgb[:, 0].astype(np.int32) << 16) | (rgb[:, 1].astype(np.int32) << 8) | rgb[:, 2].astype(np.int32)
+    uniq, inv = np.unique(packed, return_inverse=True)
+    urgb = np.empty((len(uniq), 3), dtype=np.uint8)
+    urgb[:, 0] = (uniq >> 16) & 0xFF
+    urgb[:, 1] = (uniq >> 8) & 0xFF
+    urgb[:, 2] = uniq & 0xFF
+    return urgb, inv
+
+
+def drift_report(anim: AnimSet, palette: PaletteResult) -> list[dict[str, Any]]:
+    """Per-frame distance of the frame's own colours to the set palette."""
+    out: list[dict[str, Any]] = []
+    pal_lab = np.asarray(palette.oklab, dtype=np.float64)
+    for i, f in enumerate(anim.frames):
+        mask = f.rgba[..., 3] > 0
+        n = int(mask.sum())
+        if n == 0 or len(pal_lab) == 0:
+            out.append({"frame": i, "opaque_px": n, "mean_delta_e": 0.0,
+                        "over_ratio": 0.0, "sampled_px": 0})
+            continue
+        rgb = f.rgba[..., :3][mask]
+        stride = max(1, int(np.ceil(n / float(MAX_UNION_SAMPLE_PIXELS))))
+        rgb = rgb[::stride]
+        urgb, inv = _unique_rgb_indices(rgb)
+        d = _nearest_delta_e(rgb8_to_oklab_arr(urgb), pal_lab)[inv]
+        out.append({
+            "frame": i,
+            "opaque_px": n,
+            "sampled_px": int(len(d)),
+            "mean_delta_e": round(float(d.mean()), 4),
+            "over_ratio": round(float((d > DRIFT_PIXEL_DELTA_E).mean()), 4),
+        })
+    return out
+
+
+def drift_warnings(drift: list[dict[str, Any]]) -> list[str]:
+    """``palette_drift`` warning per frame over the thresholds (spec §3)."""
+    out: list[str] = []
+    for d in drift:
+        if d.get("opaque_px", 0) == 0:
+            continue
+        if d["mean_delta_e"] > DRIFT_MEAN_THRESHOLD or d["over_ratio"] > DRIFT_PIXEL_RATIO:
+            out.append(
+                f"frame {d['frame']}: palette_drift (mean ΔE {d['mean_delta_e']:.3f}, "
+                f"{d['over_ratio'] * 100:.1f}% over ΔE {DRIFT_PIXEL_DELTA_E:.2f})"
+            )
+    return out
